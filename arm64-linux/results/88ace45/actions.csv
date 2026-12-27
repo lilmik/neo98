@@ -1,0 +1,193 @@
+session,reuse,id,action,wall_ms,cpu_ms,visible_ms
+1,0,1,Start menu,63.05,95.41,34.68
+1,0,2,Start menu > Programs,50.04,82.77,
+1,0,3,Start menu,48.33,79.09,29.67
+1,0,4,Start menu > Programs,40.46,72.63,
+1,0,5,Start menu,281.91,98.12,27.97
+1,0,6,Start menu > Programs,38.49,70.84,
+1,0,7,start Notepad,136.83,171.84,118.95
+1,0,8,Notepad: open File menu,377.01,229.87,3.3
+1,0,9,Notepad: Open dialog,115.91,159.47,102.74
+1,0,10,Notepad: type 1000 characters,2223.06,466.35,
+1,0,11,start Notepad,138.51,174.62,124.0
+1,0,12,Notepad: open File menu,184.53,202.82,2.81
+1,0,13,Notepad: Open dialog,186.55,164.95,103.37
+1,0,14,Notepad: type 1000 characters,640.29,276.61,
+1,0,15,start Notepad,137.67,175.41,121.79
+1,0,16,Notepad: open File menu,201.22,206.48,7.88
+1,0,17,Notepad: Open dialog,184.34,167.76,102.96
+1,0,18,Notepad: type 1000 characters,501.11,258.81,
+1,0,19,start WordPad,876.61,506.15,315.56
+1,0,20,start Paint,1329.94,502.22,285.01
+1,0,21,start WordPad,524.88,488.86,309.96
+1,0,22,start Paint,504.94,411.03,289.89
+1,0,23,start WordPad,1689.61,577.84,309.53
+1,0,24,start Paint,793.28,452.36,286.66
+1,0,25,Explorer: open C:\WINDOWS,1060.23,1097.45,439.53
+1,0,26,Explorer: open C:\WINDOWS\SYSTEM,951.13,986.21,395.49
+1,0,27,Explorer: large icons,184.53,219.33,
+1,0,28,Explorer: details,548.6,146.18,
+1,0,29,Explorer: scroll 10 pages,467.94,411.35,
+1,0,30,Explorer: close,48.31,76.5,20.39
+1,0,31,Explorer: open C:\WINDOWS,886.45,928.79,314.64
+1,0,32,Explorer: open C:\WINDOWS\SYSTEM,295.72,326.42,245.45
+1,0,33,Explorer: large icons,639.04,239.68,
+1,0,34,Explorer: details,341.21,110.16,
+1,0,35,Explorer: scroll 10 pages,749.52,363.27,
+1,0,36,Explorer: close,18.06,47.32,17.47
+1,0,37,Explorer: open C:\WINDOWS,1115.13,946.24,316.01
+1,0,38,Explorer: open C:\WINDOWS\SYSTEM,289.26,327.2,245.75
+1,0,39,Explorer: large icons,438.09,213.01,
+1,0,40,Explorer: details,44.97,78.88,
+1,0,41,Explorer: scroll 10 pages,407.99,310.38,
+1,0,42,Explorer: close,16.65,50.43,15.86
+1,0,43,Control Panel,1517.63,1556.28,891.06
+1,0,44,Display Properties,478.14,524.59,466.61
+1,0,45,Control Panel,1122.28,1170.91,597.6
+1,0,46,Display Properties,462.79,525.07,440.73
+1,0,47,Control Panel,1465.67,1243.63,589.7
+1,0,48,Display Properties,471.2,526.21,460.27
+2,1,1,Start menu,67.72,98.8,42.41
+2,1,2,Start menu > Programs,50.42,85.26,
+2,1,3,Start menu,48.82,78.47,32.04
+2,1,4,Start menu > Programs,40.4,67.6,
+2,1,5,Start menu,296.61,101.5,27.35
+2,1,6,Start menu > Programs,37.94,67.42,
+2,1,7,start Notepad,317.07,158.79,98.64
+2,1,8,Notepad: open File menu,160.35,198.76,4.28
+2,1,9,Notepad: Open dialog,876.38,228.12,79.06
+2,1,10,Notepad: type 1000 characters,1670.32,392.44,
+2,1,11,start Notepad,503.5,180.48,99.38
+2,1,12,Notepad: open File menu,165.57,207.09,7.89
+2,1,13,Notepad: Open dialog,224.76,128.33,57.62
+2,1,14,Notepad: type 1000 characters,679.15,278.62,
+2,1,15,start Notepad,104.7,137.86,100.96
+2,1,16,Notepad: open File menu,145.6,188.22,6.33
+2,1,17,Notepad: Open dialog,1009.96,220.79,59.12
+2,1,18,Notepad: type 1000 characters,93.69,210.79,
+2,1,19,start WordPad,360.19,393.06,279.57
+2,1,20,start Paint,539.36,338.92,226.12
+2,1,21,start WordPad,273.88,304.36,200.79
+2,1,22,start Paint,549.58,320.34,203.04
+2,1,23,start WordPad,258.76,290.1,186.32
+2,1,24,start Paint,378.7,294.67,202.32
+2,1,25,Explorer: open C:\WINDOWS,794.92,826.42,382.55
+2,1,26,Explorer: open C:\WINDOWS\SYSTEM,833.74,674.06,333.91
+2,1,27,Explorer: large icons,167.1,201.4,
+2,1,28,Explorer: details,51.63,87.34,
+2,1,29,Explorer: scroll 10 pages,401.04,408.91,
+2,1,30,Explorer: close,46.73,73.46,43.59
+2,1,31,Explorer: open C:\WINDOWS,1320.82,701.36,255.7
+2,1,32,Explorer: open C:\WINDOWS\SYSTEM,276.37,306.87,228.14
+2,1,33,Explorer: large icons,149.35,179.02,
+2,1,34,Explorer: details,245.54,101.34,
+2,1,35,Explorer: scroll 10 pages,264.52,300.85,
+2,1,36,Explorer: close,17.13,46.39,16.95
+2,1,37,Explorer: open C:\WINDOWS,1085.1,656.02,256.16
+2,1,38,Explorer: open C:\WINDOWS\SYSTEM,276.04,309.79,226.1
+2,1,39,Explorer: large icons,255.77,196.79,
+2,1,40,Explorer: details,419.37,120.2,
+2,1,41,Explorer: scroll 10 pages,413.42,318.56,
+2,1,42,Explorer: close,16.58,47.95,15.72
+2,1,43,Control Panel,1193.33,1233.97,811.28
+2,1,44,Display Properties,839.7,520.52,405.1
+2,1,45,Control Panel,793.45,842.75,519.98
+2,1,46,Display Properties,378.71,424.21,365.19
+2,1,47,Control Panel,802.52,854.45,523.43
+2,1,48,Display Properties,1231.08,585.21,369.67
+3,1,1,Start menu,66.44,95.96,41.17
+3,1,2,Start menu > Programs,50.75,83.59,
+3,1,3,Start menu,49.37,80.51,30.65
+3,1,4,Start menu > Programs,39.24,69.02,
+3,1,5,Start menu,47.72,76.8,27.78
+3,1,6,Start menu > Programs,36.53,66.49,
+3,1,7,start Notepad,299.19,162.58,98.12
+3,1,8,Notepad: open File menu,201.88,212.17,3.26
+3,1,9,Notepad: Open dialog,687.6,199.11,81.05
+3,1,10,Notepad: type 1000 characters,415.59,250.04,
+3,1,11,start Notepad,101.21,136.96,100.99
+3,1,12,Notepad: open File menu,175.55,208.16,19.04
+3,1,13,Notepad: Open dialog,154.8,121.85,59.69
+3,1,14,Notepad: type 1000 characters,338.91,241.04,
+3,1,15,start Notepad,101.06,135.73,99.86
+3,1,16,Notepad: open File menu,257.37,210.69,18.11
+3,1,17,Notepad: Open dialog,222.94,128.84,60.61
+3,1,18,Notepad: type 1000 characters,59.75,209.63,
+3,1,19,start WordPad,1390.36,516.96,281.99
+3,1,20,start Paint,956.16,394.84,224.44
+3,1,21,start WordPad,289.35,287.9,190.19
+3,1,22,start Paint,405.06,307.56,200.79
+3,1,23,start WordPad,254.36,295.42,196.6
+3,1,24,start Paint,609.47,330.04,203.09
+3,1,25,Explorer: open C:\WINDOWS,952.3,830.94,376.47
+3,1,26,Explorer: open C:\WINDOWS\SYSTEM,1413.5,744.91,335.41
+3,1,27,Explorer: large icons,859.47,282.83,
+3,1,28,Explorer: details,884.37,181.71,
+3,1,29,Explorer: scroll 10 pages,378.6,409.6,
+3,1,30,Explorer: close,49.75,76.79,45.99
+3,1,31,Explorer: open C:\WINDOWS,553.19,592.82,261.05
+3,1,32,Explorer: open C:\WINDOWS\SYSTEM,273.39,307.3,228.16
+3,1,33,Explorer: large icons,446.21,223.55,
+3,1,34,Explorer: details,44.05,78.83,
+3,1,35,Explorer: scroll 10 pages,267.24,301.39,
+3,1,36,Explorer: close,19.03,46.99,18.63
+3,1,37,Explorer: open C:\WINDOWS,644.03,612.83,257.73
+3,1,38,Explorer: open C:\WINDOWS\SYSTEM,279.14,310.63,229.63
+3,1,39,Explorer: large icons,669.55,236.31,
+3,1,40,Explorer: details,44.99,78.62,
+3,1,41,Explorer: scroll 10 pages,368.32,308.11,
+3,1,42,Explorer: close,18.61,47.94,11.19
+3,1,43,Control Panel,1184.05,1235.37,790.71
+3,1,44,Display Properties,413.75,462.81,401.76
+3,1,45,Control Panel,785.23,836.12,517.5
+3,1,46,Display Properties,372.41,423.53,362.09
+3,1,47,Control Panel,2373.6,1124.12,534.92
+3,1,48,Display Properties,699.83,500.75,390.8
+4,0,1,Start menu,67.8,97.23,40.15
+4,0,2,Start menu > Programs,51.56,81.22,
+4,0,3,Start menu,53.54,82.33,30.85
+4,0,4,Start menu > Programs,251.01,90.63,
+4,0,5,Start menu,51.13,79.29,28.05
+4,0,6,Start menu > Programs,38.85,70.07,
+4,0,7,start Notepad,256.55,189.6,118.83
+4,0,8,Notepad: open File menu,165.8,202.48,10.18
+4,0,9,Notepad: Open dialog,193.58,170.28,109.39
+4,0,10,Notepad: type 1000 characters,11.96,211.9,
+4,0,11,start Notepad,137.38,172.71,121.98
+4,0,12,Notepad: open File menu,158.07,194.84,3.83
+4,0,13,Notepad: Open dialog,115.41,160.54,102.52
+4,0,14,Notepad: type 1000 characters,839.61,299.61,
+4,0,15,start Notepad,142.74,176.68,125.76
+4,0,16,Notepad: open File menu,642.9,250.4,3.85
+4,0,17,Notepad: Open dialog,495.93,206.16,106.38
+4,0,18,Notepad: type 1000 characters,722.3,293.02,
+4,0,19,start WordPad,501.23,481.14,316.94
+4,0,20,start Paint,401.6,400.58,284.35
+4,0,21,start WordPad,416.41,448.23,306.57
+4,0,22,start Paint,569.12,431.12,292.79
+4,0,23,start WordPad,612.81,474.31,307.53
+4,0,24,start Paint,371.8,410.22,295.27
+4,0,25,Explorer: open C:\WINDOWS,1121.24,1112.03,447.26
+4,0,26,Explorer: open C:\WINDOWS\SYSTEM,1489.51,1067.51,396.55
+4,0,27,Explorer: large icons,190.51,225.31,
+4,0,28,Explorer: details,504.71,145.9,
+4,0,29,Explorer: scroll 10 pages,397.23,398.59,
+4,0,30,Explorer: close,51.5,80.92,12.19
+4,0,31,Explorer: open C:\WINDOWS,1548.89,1013.06,316.21
+4,0,32,Explorer: open C:\WINDOWS\SYSTEM,297.06,328.69,244.61
+4,0,33,Explorer: large icons,164.18,194.59,
+4,0,34,Explorer: details,45.05,79.78,
+4,0,35,Explorer: scroll 10 pages,1210.04,404.84,
+4,0,36,Explorer: close,18.53,47.85,11.22
+4,0,37,Explorer: open C:\WINDOWS,1036.13,973.86,316.6
+4,0,38,Explorer: open C:\WINDOWS\SYSTEM,1336.08,434.61,242.49
+4,0,39,Explorer: large icons,145.55,178.75,
+4,0,40,Explorer: details,292.92,105.12,
+4,0,41,Explorer: scroll 10 pages,529.38,321.37,
+4,0,42,Explorer: close,16.7,48.24,16.54
+4,0,43,Control Panel,1517.66,1565.71,882.77
+4,0,44,Display Properties,487.99,531.77,473.69
+4,0,45,Control Panel,1164.02,1214.24,611.03
+4,0,46,Display Properties,467.38,513.66,453.95
+4,0,47,Control Panel,1379.18,1235.65,597.07
+4,0,48,Display Properties,481.01,539.73,470.63

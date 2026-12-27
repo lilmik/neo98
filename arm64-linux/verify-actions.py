@@ -40,6 +40,11 @@ def make_plan(rounds, output, subset, shots, visibility=False):
             if step.split('=')[0] in ('idle', 'wait', 'waitchild'):
                 count += 1
 
+    if visibility:
+        # Explorer may restore My Computer on logon. Close it in this private
+        # session and verify the desktop colour before starting any timers.
+        add(['close=我的电脑', f'idle={SETTLE_MS}', 'wait=440,250,008080'])
+
     for i, (name, before, work, after) in enumerate(actions(rounds)):
         if subset and i not in subset:
             continue
