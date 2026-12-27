@@ -55,3 +55,23 @@ CSV 中的 `session` 是登录序号，`reuse` 为 0 或 1，分别代表关闭�
 python3 arm64-linux/verify-actions.py "$C" --compare --visibility \
   --only $(seq 1 48) --output "$out/actions"
 ```
+
+## 29 早期 Direct3D 像素对照
+
+**通过** · 07:07:19–07:07:53 · [逐帧 SHA-256 清单](scenes.json) · [验收脚本](../../verify-scenes.py)
+
+FEXCore 和 Unicorn 各运行 5 种模式、107 个场景，分别读取 331 个像素样本。两边的客机程序均报告 `wrong=0`，**107 对 PPM 文件的 SHA-256 全部一致**。两个 Direct3D 7 模式还确认了 Vulkan 直接呈现。
+
+| 模式 | 接口或设备 | 每个引擎的场景数 | 每个引擎的像素采样数 | 整帧结果 |
+| --- | --- | ---: | ---: | --- |
+| `COMPAT-one` | Device1 | 1 | 1 | 全部一致 |
+| `COMPAT-hal` | Device1/2/3 · HAL | 9 | 11 | 全部一致 |
+| `COMPAT-rgb` | Device1/2/3 · RGB | 9 | 11 | 全部一致 |
+| `D3DHAL-hal` | Direct3D 7 · HAL | 44 | 154 | 全部一致 |
+| `D3DHAL-tnl` | Direct3D 7 · T&L HAL | 44 | 154 | 全部一致 |
+
+同一个场景在不同设备模式下分别计数。脚本检查客机给出的预期颜色、采样数量、图像尺寸和字节数，逐模式比较文件。清单只保留每对相同文件的一份摘要。该对照检验了同一套图形实现下两种 CPU 引擎的一致性，未与原生 Windows 显卡输出做比较。
+
+```bash
+python3 arm64-linux/verify-scenes.py "$C" --output "$out/scenes"
+```
