@@ -1,0 +1,550 @@
+{
+  "cpu": "fex",
+  "seconds": 16,
+  "uncapped": false,
+  "warmup_seconds": 2,
+  "cases": {
+    "STAR8": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 17.0,
+      "p95_ms": 17.24,
+      "p99_ms": 17.33,
+      "max_ms": 18.38,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "STAR16": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.43,
+      "p95_ms": 17.5,
+      "p99_ms": 17.89,
+      "max_ms": 19.76,
+      "over_25ms": 0,
+      "direct_percent": 0.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "STAR32": {
+      "fps": 60.01,
+      "frames": 839,
+      "p50_ms": 16.52,
+      "p95_ms": 17.6,
+      "p99_ms": 17.86,
+      "max_ms": 19.43,
+      "over_25ms": 0,
+      "direct_percent": 0.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "DEMO3D": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.85,
+      "p95_ms": 17.4,
+      "p99_ms": 17.58,
+      "max_ms": 18.38,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1024,
+        768
+      ]
+    },
+    "D3D7": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.63,
+      "p95_ms": 17.59,
+      "p99_ms": 17.7,
+      "max_ms": 17.82,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "D3D8": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.66,
+      "p95_ms": 16.94,
+      "p99_ms": 17.69,
+      "max_ms": 19.43,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "D3D9": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.68,
+      "p95_ms": 16.97,
+      "p99_ms": 17.69,
+      "max_ms": 17.96,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "SHADER9": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.76,
+      "p95_ms": 17.01,
+      "p99_ms": 17.12,
+      "max_ms": 17.52,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "GLPYR": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.5,
+      "p95_ms": 17.36,
+      "p99_ms": 17.74,
+      "max_ms": 19.25,
+      "over_25ms": 0,
+      "direct_percent": 0.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "GLTEXT": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.38,
+      "p95_ms": 17.42,
+      "p99_ms": 17.93,
+      "max_ms": 19.13,
+      "over_25ms": 0,
+      "direct_percent": 0.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "GLIDE": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.64,
+      "p95_ms": 18.83,
+      "p99_ms": 19.39,
+      "max_ms": 21.78,
+      "over_25ms": 0,
+      "direct_percent": 0.0,
+      "picture": [
+        800,
+        600
+      ]
+    },
+    "DEMO3D-FHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.82,
+      "p95_ms": 17.51,
+      "p99_ms": 18.22,
+      "max_ms": 20.26,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ]
+    },
+    "DEMO3D-WIDE": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.47,
+      "p95_ms": 17.44,
+      "p99_ms": 17.6,
+      "max_ms": 17.81,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        2048,
+        1152
+      ],
+      "output": [
+        2048,
+        1152
+      ]
+    },
+    "SCALE8-FHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.88,
+      "p95_ms": 17.26,
+      "p99_ms": 17.46,
+      "max_ms": 17.92,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "readbacks": 0,
+      "blits": 0
+    },
+    "SCALE8-UHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.6,
+      "p95_ms": 17.77,
+      "p99_ms": 17.93,
+      "max_ms": 18.35,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ],
+      "readbacks": 0,
+      "blits": 0
+    },
+    "SCALE16-FHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.54,
+      "p95_ms": 17.55,
+      "p99_ms": 17.67,
+      "max_ms": 17.76,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "readbacks": 3,
+      "blits": 929
+    },
+    "SCALE16-UHD": {
+      "fps": 60.01,
+      "frames": 839,
+      "p50_ms": 16.51,
+      "p95_ms": 17.54,
+      "p99_ms": 17.64,
+      "max_ms": 17.75,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ],
+      "readbacks": 2,
+      "blits": 886
+    },
+    "SCALE32-FHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.65,
+      "p95_ms": 17.59,
+      "p99_ms": 17.78,
+      "max_ms": 17.95,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "readbacks": 2,
+      "blits": 934
+    },
+    "SCALE32-QHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.61,
+      "p95_ms": 17.6,
+      "p99_ms": 17.78,
+      "max_ms": 17.99,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        2560,
+        1440
+      ],
+      "output": [
+        2560,
+        1440
+      ],
+      "readbacks": 1,
+      "blits": 928
+    },
+    "SCALE32-UHD": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.62,
+      "p95_ms": 17.52,
+      "p99_ms": 17.67,
+      "max_ms": 17.97,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ],
+      "readbacks": 1,
+      "blits": 908
+    },
+    "PANEL9-FHD": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.76,
+      "p95_ms": 17.04,
+      "p99_ms": 17.16,
+      "max_ms": 17.51,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "readbacks": 2,
+      "blits": 917
+    },
+    "PANEL9-QHD": {
+      "fps": 60.01,
+      "frames": 839,
+      "p50_ms": 16.75,
+      "p95_ms": 17.03,
+      "p99_ms": 17.2,
+      "max_ms": 17.72,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        2560,
+        1440
+      ],
+      "output": [
+        2560,
+        1440
+      ],
+      "readbacks": 2,
+      "blits": 909
+    },
+    "PANEL9-UHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.78,
+      "p95_ms": 17.08,
+      "p99_ms": 17.21,
+      "max_ms": 17.42,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ],
+      "readbacks": 2,
+      "blits": 886
+    },
+    "PANEL8-FHD": {
+      "fps": 60.01,
+      "frames": 839,
+      "p50_ms": 16.69,
+      "p95_ms": 16.93,
+      "p99_ms": 17.64,
+      "max_ms": 17.73,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ]
+    },
+    "PANEL8-UHD": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.66,
+      "p95_ms": 16.93,
+      "p99_ms": 17.67,
+      "max_ms": 17.76,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ]
+    },
+    "D9FULL-FHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.7,
+      "p95_ms": 16.95,
+      "p99_ms": 17.33,
+      "max_ms": 17.74,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ]
+    },
+    "D9FULL-UHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.69,
+      "p95_ms": 16.98,
+      "p99_ms": 17.67,
+      "max_ms": 17.72,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ]
+    },
+    "GLFULL-FHD": {
+      "fps": 60.0,
+      "frames": 840,
+      "p50_ms": 16.77,
+      "p95_ms": 17.45,
+      "p99_ms": 18.25,
+      "max_ms": 19.71,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "readbacks": 2,
+      "blits": 956
+    },
+    "GLFULL-UHD": {
+      "fps": 59.99,
+      "frames": 839,
+      "p50_ms": 16.62,
+      "p95_ms": 18.09,
+      "p99_ms": 19.0,
+      "max_ms": 20.41,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ],
+      "readbacks": 2,
+      "blits": 936
+    },
+    "GLMULTI-FHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.85,
+      "p95_ms": 17.85,
+      "p99_ms": 18.59,
+      "max_ms": 21.53,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "readbacks": 2,
+      "blits": 944
+    },
+    "GLMULTI-UHD": {
+      "fps": 60.0,
+      "frames": 839,
+      "p50_ms": 16.69,
+      "p95_ms": 16.91,
+      "p99_ms": 17.48,
+      "max_ms": 19.2,
+      "over_25ms": 0,
+      "direct_percent": 100.0,
+      "picture": [
+        3840,
+        2160
+      ],
+      "output": [
+        3712,
+        2088
+      ],
+      "readbacks": 2,
+      "blits": 936
+    }
+  }
+}
