@@ -2,6 +2,7 @@
 #include "platform.h"
 #include <gio/gio.h>
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -183,6 +184,12 @@ class Linux final: public Platform
             Variant fs(g_variant_lookup_value(interfaces,"org.freedesktop.UDisks2.Filesystem",G_VARIANT_TYPE("a{sv}")));
             if(!fs)continue;
             Medium m;m.object=path;m.drive=drive;m.id=Id("media:"+m.object);m.name=String(block.p,"IdLabel");
+#if defined(__aarch64__)
+            // Show the removable device in the tray. Only share it when the
+            // user selects it, unless automatic attachment was requested.
+            const char *automatic=std::getenv("NEO98_AUTO_MEDIA");
+            if(!automatic||strcmp(automatic,"1"))m.flags|=AH_MEDIA_MANUAL;
+#endif
             if(m.name.empty())m.name=String(props.p,"Vendor")+" "+String(props.p,"Model");
             if(m.name.find_first_not_of(' ')==std::string::npos)m.name=optical?"CD-ROM":"Removable Disk";
             if(optical)m.flags|=AH_MEDIA_OPTICAL|AH_MEDIA_READONLY;

@@ -27,10 +27,12 @@ def ini(path):
 
 def main():
     pristine = win98_c.use_pristine()
-    out = ROOT / 'build/native-linux/savestates'
+    out = Path(os.environ.get('NEO98_TEST_OUTPUT') or ROOT / 'build/native-linux/savestates').resolve()
     out.mkdir(parents=True, exist_ok=True)
     source = out / ('source-' + str(os.getpid()))
     subprocess.run(['cp', '-a', '--reflink=auto', str(pristine), str(source)], check=True)
+    if win98_c.journal(pristine).is_file():
+        shutil.copy2(win98_c.journal(pristine), win98_c.journal(source))
     (source / win98_c.PRISTINE_MANIFEST).unlink(missing_ok=True)
     game = source / 'SSGAME'
     for part in ('SUB', 'OTHER', 'FIND'):
@@ -46,6 +48,7 @@ def main():
 int main(int argc, char **argv) {
     HostGameMachine::Request make; make.machine=argv[1]; make.program="C:\\SSGAME\\SSGAME.COM";
     make.name="LinuxStates"; make.source.seamless=false;
+    make.source.online=false; make.source.microphone=false;
     if(argc>3) { make.program="D:\\SSGAME.COM"; make.name="LinuxDStates"; make.source.drives[3]=argv[3]; }
     HostGameMachine::Result result;
     if(!HostGameMachine::Create(make,argv[2],result)) { fprintf(stderr,"%s\n",result.error.c_str()); return 1; }
@@ -54,7 +57,7 @@ int main(int argc, char **argv) {
 ''')
     helper = out / 'create'
     subprocess.run(['clang++', '-std=c++17', '-O1', '-I'+str(ROOT), str(helper_source), '-o', str(helper)], env=env, check=True)
-    binary = ROOT / 'build/native-app/neo98-host'
+    binary = Path(os.environ.get('NEO98_TEST_HOST') or ROOT / 'build/native-app/neo98-host').resolve()
     folder = Path(subprocess.check_output([str(helper), str(source), str(binary)], text=True).strip())
     layer = folder / 'C-Schicht'
     env = dict(os.environ, SDL_VIDEODRIVER='x11', SDL_AUDIODRIVER='dummy', NEO98_HOST_INPUT_ONCE='1', NEO98_CLIPBOARD='private',

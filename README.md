@@ -4,7 +4,16 @@
 
 <p align="center">Windows 98 programs and games on your Apple Silicon Mac and on Linux.</p>
 
-<p align="center"><a href="https://github.com/horvath456/neo98/releases/latest"><b>Download</b></a> · <a href="#getting-started">Getting started</a> · <a href="#building-from-source">Building from source</a></p>
+<p align="center"><a href="arm64-linux/README.md"><b>Linux ARM64 简体中文指南</b></a> · <a href="arm64-linux/RESULTS.md">测试与限制</a> · <a href="https://github.com/horvath456/neo98/releases/latest">Upstream releases</a></p>
+
+## Linux ARM64 · Windows 98 SE 简体中文
+
+这个 fork 在 [上游 Neo98](https://github.com/horvath456/neo98/tree/9d49fe5) 的基础上增加了 Linux ARM64 支持，已在 Deepin 25 上运行简体中文版 Windows 98 SE。32 位 x86 程序使用 FEXCore，16 位代码按需切换到 Unicorn，DOS 程序使用 DOSBox Pure。图形加速使用 Vulkan。
+
+- [编译、安装、中文输入和图形演示](arm64-linux/README.md)
+- [当前进度、实测性能和已知限制](arm64-linux/RESULTS.md)
+
+This fork adds an experimental Linux AArch64 port and Simplified Chinese Windows 98 SE support. Build it from source on Deepin 25 ARM64 with `bash arm64-linux/rebuild.sh`, then run `./neo98-arm64 --setup-linux`. Supply your own licensed installation media and product key. The macOS and Linux x86-64 downloads below are maintained by the upstream project.
 
 ![Paint, Explorer, Notepad and the Windows 98 taskbar on a Mac desktop in seamless mode](docs/images/seamless.png)
 
@@ -12,7 +21,7 @@ Neo98 brings the software of the late 90s back to your computer. You install you
 
 ## Features
 
-- **No virtual PC.** Neo98 brings its own implementation of the core of Windows. On the Mac it translates each program's x86 code to ARM while it runs; on a Linux PC the code runs directly on the processor.
+- **No virtual PC.** Neo98 implements the core of Windows. On Apple Silicon and ARM64 Linux it translates x86 instructions to ARM at run time. On x86-64 Linux the code runs directly on the processor.
 - **The real Windows 98.** Explorer, the Start menu, the dialogs and the system programs come from your own CD and run unchanged, so everything looks and behaves the way you remember it.
 - **Seamless mode.** The Windows desktop steps aside and every program gets its own window on your Mac or Linux desktop. Or keep the whole Windows desktop in one window, or in fullscreen.
 - **3D games** that use Direct3D 5 to 9, DirectDraw, OpenGL or 3dfx Glide.
@@ -36,7 +45,7 @@ The project is young. Plenty of programs already work, some don't yet. If you ru
 
 ## Getting started
 
-You need:
+For the ARM64 Linux build, see the [ARM64 setup guide](arm64-linux/README.md#从源码重建). For the upstream packages, you need
 
 - A Mac with Apple Silicon (M1 or newer) and macOS 15 or later, or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
 - A Windows 98 Second Edition CD image in English, German or Spanish. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
@@ -63,7 +72,7 @@ When Setup is done, the Windows 98 desktop appears. From now on, Neo98 starts ri
 
 **Do you still have the Windows of an old PC?** Copy its whole drive C: into a folder on the Mac and choose that folder with **Use existing installation…** in the setup assistant. Neo98 makes its own copy and starts Windows from it, with your programs, files and desktop. The folder itself stays as it is, and you need no CD image and no product key.
 
-### On Linux
+### On x86-64 Linux
 
 Download `Neo98-x86_64.AppImage` from the [latest release](https://github.com/horvath456/neo98/releases/latest), make it executable and start it:
 
@@ -145,7 +154,11 @@ python3 neo98.py app
 
 This builds `build/Neo98.app`. The first build fetches and compiles a few dependencies, so give it some time.
 
-### Linux
+### Linux ARM64
+
+The [ARM64 guide](arm64-linux/README.md#从源码重建) lists the build tools, supported hardware and setup steps. The launcher is `./neo98-arm64`.
+
+### Linux x86-64
 
 On Ubuntu 24.04:
 

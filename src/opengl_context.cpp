@@ -2444,7 +2444,11 @@ void Executor::Get(U pname, float *out, int &n, bool &is_bool)
     case 0xd33: put({2048}); return;                           // MAX_TEXTURE_SIZE
     case 0x81a8: put({float(s.client.lock_first)}); return;
     case 0x81a9: put({float(s.client.lock_count)}); return;
-    case 0xd3a: put({2048, 2048}); return;                     // MAX_VIEWPORT_DIMS
+    case 0xd3a: {                                              // MAX_VIEWPORT_DIMS
+        const float limit = float(s.backend.ViewportLimit());
+        put({limit, limit});
+        return;
+    }
     case 0xd30: put({8}); return;                              // MAX_EVAL_ORDER
     case 0xd34: put({256}); return;                            // MAX_PIXEL_MAP_TABLE
     case 0xd37: put({64}); return;                             // MAX_NAME_STACK_DEPTH

@@ -318,6 +318,9 @@ class Cpu
         (void)in;
         return false;
     }
+    // A run of MapHost calls with no intervening guest memory accesses.
+    // A secondary engine may rebuild its address translation tables once.
+    virtual void BatchHostMaps(bool) {}
   private:
     struct ImageDataGroup { unsigned base, read_only; ImageDataGroup *next; };
     ImageDataGroup *image_data_groups = nullptr;

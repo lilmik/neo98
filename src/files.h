@@ -14,6 +14,8 @@ constexpr U DataCapacity = 32u*1024*1024;
 constexpr U NodeCapacity = 256u;
 struct TimeStamp {U date=0,time=0,hundredths=0;};
 void SetClock(TimeStamp(*)());
+// Hosts running quietly need not hash every successful WriteFile buffer.
+inline bool TraceWrites = true;
 // Volume size, chosen before the first use of System. The defaults are the
 // RAM volume's own 256 nodes and 32 MiB. A mounted Win98 tree needs room for
 // the directories a guest enumerates and for the originals it reads, so the

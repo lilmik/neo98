@@ -4,6 +4,7 @@
 // segment:offset, because USER32 only thunks them down to the 16-bit side.
 #include "x86_app.h"
 #include "win98_broadcast.h"
+#include "win98_ansi.h"
 #include "win98_display_reposition.h"
 #include "user_settings.h"
 #include <stdlib.h>
@@ -118,8 +119,8 @@ bool Application::ConvertDialogTemplate(const unsigned char *source, unsigned si
         }
         for (;;)
         {
-            unsigned ch = 0;
-            if (!byte(ch)) return false;
+            if (at >= size) return false;
+            const unsigned ch = Win98Ansi::TemplateCharacter(source, size, at);
             if (!emit16(ch)) return false;
             if (!ch) return true;
         }

@@ -4900,6 +4900,115 @@ bool Application::Win16KernelCall(unsigned ordinal, const Win16Frame &frame, uns
         words = 0;
         if (!Win16KernelConstant(178, result)) return false;
         return true;
+    case 208: // Local32Init(selector, initial, maximum, flags), retf 14
+    {
+        words = 7;
+        const unsigned selector = frame.Word(6), initial = frame.Long(4), maximum = frame.Long(2);
+        if (!selector || selector == Register(Reg::Ss) || initial > maximum ||
+            maximum < 16 || maximum > 0x1000000 || frame.Long(0) != 2)
+            return true;
+        // Keep the 16-bit heap at the bottom of the same selector. The
+        // Simplified Chinese IMM addresses the extension with DS:[ECX].
+        auto *segment = Win16GlobalBlock(selector);
+        auto *entry = selectors.Find(selector << 16);
+        if (!segment || !entry || !segment->segment || segment->size != 65536 || !segment->memory)
+            return true;
+        for (unsigned i = 0; i < machine.module_count; ++i)
+        {
+            auto &m = machine.modules[i];
+            if (m.instance != selector || !m.image.AutoDataSegment() || m.local32_bytes)
+                continue;
+            const unsigned size = ((maximum + 4095) & ~4095u) + 65536;
+            const unsigned address = Allocate(size);
+            if (!address)
+                return true;
+            const unsigned old = segment->memory, old_limit = entry->limit;
+            for (unsigned at = 0; at < 65536; at += 1024)
+            {
+                unsigned char bytes[1024];
+                if (!Read(old + at, bytes, sizeof bytes) || !Store(address + at, bytes, sizeof bytes))
+                {
+                    Free(address);
+                    return false;
+                }
+            }
+            Win16Clear(address + 65536, size - 65536);
+            entry->base = address;
+            entry->limit = size - 1;
+            if (!Win16Descriptor(selector))
+            {
+                entry->base = old;
+                entry->limit = old_limit;
+                Free(address);
+                return false;
+            }
+            segment->memory = m.memory[m.image.AutoDataSegment()] = address;
+            segment->size = size;
+            m.local32_bytes = size - 65536;
+            if (Register(Reg::Ds) == selector) Register(Reg::Ds, selector);
+            if (Register(Reg::Es) == selector) Register(Reg::Es, selector);
+            Free(old);
+            result = address + 65536;
+            // One free extent. Bit 0 of a size marks a live allocation.
+            Write32(result, m.local32_bytes);
+            break;
+        }
+        return state != Failed;
+    }
+    case 209: // Local32Alloc(heap, size, flags, type)
+    case 211: // Local32Free(heap, offset, type)
+    {
+        const bool allocate = ordinal == 209;
+        words = allocate ? 7 : 5;
+        const unsigned heap = frame.Long(words - 2), value = frame.Long(words - 4);
+        // Type 3 returns an offset from the extended data selector.
+        if (!heap || frame.Word(0) != 3)
+            return true;
+        for (unsigned i = 0; i < machine.module_count; ++i)
+        {
+            const auto &m = machine.modules[i];
+            if (!m.local32_bytes || heap != Win16Linear(m.instance, 0) + 65536)
+                continue;
+            const unsigned bytes = m.local32_bytes;
+            if (allocate && value > bytes - 8)
+                return true;
+            const unsigned need = ((value ? value : 1) + 15u) & ~7u;
+            unsigned previous = 0;
+            for (unsigned at = 0; at < bytes;)
+            {
+                const unsigned header = Read32(heap + at), length = header & ~1u;
+                if (length < 16 || (length & 7) || length > bytes - at)
+                    return true;
+                const unsigned offset = 65536 + at + 8;
+                if (allocate && !(header & 1) && length >= need)
+                {
+                    const unsigned used = length - need < 16 ? length : need;
+                    if (length > used)
+                        Write32(heap + at + used, length - used);
+                    Write32(heap + at, used | 1);
+                    Win16Clear(heap + at + 8, used - 8);
+                    result = offset;
+                    return state != Failed;
+                }
+                if (!allocate && offset == value && (header & 1))
+                {
+                    unsigned total = length;
+                    if (at + length < bytes)
+                    {
+                        const unsigned next = Read32(heap + at + length);
+                        if (!(next & 7) && next <= bytes - at - length)
+                            total += next;
+                    }
+                    Write32(heap + at - previous, total + previous);
+                    result = 1;
+                    return state != Failed;
+                }
+                previous = header & 1 ? 0 : length;
+                at += length;
+            }
+        }
+        return true;
+    }
     case 207: // IsDBCSLeadByte(byte): the same lead-byte table the 32-bit
               // entry reads for the ANSI code page. SETUPX walks INF lines
               // with it.
@@ -6510,7 +6619,12 @@ struct LocalAtoms final : Win98Atoms::Environment
 unsigned Application::Win16LocalOperation(unsigned kind, unsigned a, unsigned b, unsigned c)
 {
     const unsigned selector = Register(Reg::Ds);
-    const unsigned base = Win16Linear(selector, 0), bytes = Win16Limit(selector) + 1;
+    const unsigned base = Win16Linear(selector, 0);
+    unsigned bytes = Win16Limit(selector) + 1;
+    if (bytes > 65536 && win16.state)
+        for (unsigned i = 0; i < win16.state->module_count; ++i)
+            if (win16.state->modules[i].instance == selector && win16.state->modules[i].local32_bytes)
+                bytes = 65536;
     if (!base || bytes > 65536)
         return 0;
     // The name of an atom is read before the segment is staged; it may lie

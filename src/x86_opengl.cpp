@@ -544,7 +544,15 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
         OpenGL::Context *context = OpenGLContext(dhglrc);
         if (!context) return 0;
         OpenGL::Picture picture;
-        if (context->Swap(picture, false)) OpenGLPresent(hwnd, picture);
+        if (context->Swap(picture, false))
+        {
+            OpenGLPresent(hwnd, picture);
+#if defined(__linux__) && defined(__aarch64__)
+            // Use the same guest refresh clock for a completed double
+            // buffer swap as for DirectDraw and Glide. No wait on glFlush.
+            PaceFrame();
+#endif
+        }
         // The window may have changed its size; the next frame follows it.
         int width = 1, height = 1;
         ClientSize(hwnd, width, height);

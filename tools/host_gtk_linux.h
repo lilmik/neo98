@@ -642,6 +642,10 @@ inline bool Create(SDL_Window *window)
                          gtk_drag_finish(context, opened, FALSE, time);
                      }),
                      nullptr);
+    // The offscreen runner still needs a real X11 surface for the Vulkan
+    // swapchain. Keep SDL's original hidden window and avoid taking focus.
+    if (getenv("NEO98_TEST_UNMAPPED") && !strcmp(getenv("NEO98_TEST_UNMAPPED"), "1"))
+        return true;
     gtk_widget_show_all(shell);
     Pump();
     SDL_SysWMinfo info;
@@ -722,7 +726,7 @@ inline bool Create(SDL_Window *window)
 }
 inline void Show()
 {
-    if (!shell)
+    if (!shell || (getenv("NEO98_TEST_UNMAPPED") && !strcmp(getenv("NEO98_TEST_UNMAPPED"), "1")))
         return;
     gtk_widget_show(shell);
     guint32 time = GDK_CURRENT_TIME;

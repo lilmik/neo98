@@ -150,18 +150,50 @@ struct RegionRecord
     uint64_t base, bytes;
     bool imported = false;
 };
-std::vector<RegionRecord> &Regions()
+// Each imported locale string has its own region. Keep both orders as
+// stable indexes so registering and then restoring a large code page does
+// not compare each name with every string previously seen.
+struct RegionIndex
 {
-    static std::vector<RegionRecord> regions;
+    using AddressMap = std::multimap<uint64_t, RegionRecord>;
+    AddressMap addresses;
+    std::map<std::string, AddressMap::iterator, std::less<>> names;
+
+    template<class Name>
+    RegionRecord *Find(const Name &name)
+    {
+        const auto it = names.find(name);
+        return it == names.end() ? nullptr : &it->second->second;
+    }
+    void Set(const char *name, const void *base, uint64_t bytes, bool imported)
+    {
+        const uint64_t address = reinterpret_cast<uint64_t>(base);
+        auto known = names.find(name);
+        if (known != names.end())
+        {
+            auto &old = known->second->second;
+            imported = imported || old.imported;
+            addresses.erase(known->second);
+        }
+        // Insert before the first equal address as the original lower_bound
+        // did, preserving the owner chosen for aliases of the same address.
+        auto entry = addresses.emplace_hint(addresses.lower_bound(address), address,
+                                             RegionRecord{name, address, bytes, imported});
+        if (known != names.end()) known->second = entry;
+        else names.emplace(entry->second.name, entry);
+    }
+};
+RegionIndex &Regions()
+{
+    static RegionIndex regions;
     return regions;
 }
 RegionRecord *RegionAt(uint64_t address)
 {
-    auto &regions = Regions();
-    auto after = std::upper_bound(regions.begin(), regions.end(), address,
-                                 [](uint64_t value, const RegionRecord &r) { return value < r.base; });
+    auto &regions = Regions().addresses;
+    auto after = regions.upper_bound(address);
     if (after == regions.begin()) return nullptr;
-    auto &region = *--after;
+    auto &region = (--after)->second;
     return address - region.base < region.bytes ? &region : nullptr;
 }
 bool ImportedAddress(uint64_t address)
@@ -1353,19 +1385,7 @@ bool HaveLayout()
 }
 void Region(const char *name, void *base, unsigned long long bytes)
 {
-    auto &regions = Regions();
-    bool imported = false;
-    for (auto it = regions.begin(); it != regions.end(); ++it)
-        if (it->name == name)
-        {
-            imported = it->imported;
-            regions.erase(it);
-            break;
-        }
-    const uint64_t address = reinterpret_cast<uint64_t>(base);
-    auto at = std::lower_bound(regions.begin(), regions.end(), address,
-                               [](const RegionRecord &r, uint64_t value) { return r.base < value; });
-    regions.insert(at, {name, address, bytes, imported});
+    Regions().Set(name, base, bytes, false);
 }
 FieldNumbers LastFields()
 {
@@ -1380,15 +1400,12 @@ const char *SymbolOf(unsigned long long address)
 }
 void ImportedRegion(const char *name, const void *base, unsigned long long bytes)
 {
-    Region(name, const_cast<void *>(base), bytes);
-    for (auto &region : Regions())
-        if (region.name == name) region.imported = true;
+    Regions().Set(name, base, bytes, true);
 }
 bool HaveImportedRegion(const char *name, unsigned long long bytes)
 {
-    for (const auto &region : Regions())
-        if (region.imported && region.name == name && region.bytes == bytes) return true;
-    return false;
+    const auto *region = Regions().Find(name);
+    return region && region->imported && region->bytes == bytes;
 }
 unsigned EndPointers()
 {
@@ -1425,16 +1442,13 @@ bool SaveRegions(Sink &sink)
 {
     static constexpr uint64_t Page = 4096;
     auto put = [&](uint64_t value) { return sink.Write(&value, 8); };
-    if (!put(Regions().size()))
+    if (!put(Regions().names.size()))
         return false;
     // Address order speeds up pointer lookup, but names keep the stream
     // identical when ASLR and heap allocation place imports elsewhere.
-    std::vector<const RegionRecord *> ordered;
-    for (const auto &region : Regions()) ordered.push_back(&region);
-    std::sort(ordered.begin(), ordered.end(), [](const auto *a, const auto *b) { return a->name < b->name; });
-    for (const auto *entry : ordered)
+    for (const auto &entry : Regions().names)
     {
-        const auto &region = *entry;
+        const auto &region = entry.second->second;
         const uint64_t length = region.name.size();
         if (!put(length) || !sink.Write(region.name.data(), length) || !put(region.bytes))
             return false;
@@ -1508,10 +1522,7 @@ bool LoadRegions(Source &source, char *error, size_t error_bytes)
         char name[128] = {};
         if (!get(length) || length >= sizeof name || !source.Read(name, length) || !get(bytes))
             return false;
-        RegionRecord *region = nullptr;
-        for (auto &known : Regions())
-            if (known.name == name)
-                region = &known;
+        RegionRecord *region = Regions().Find(name);
         if (!strncmp(name, "windows-import/", 15) && !HaveImportedRegion(name, bytes))
         {
             Say(error, error_bytes, "the state requires different imported Windows data from C:");
@@ -1790,12 +1801,15 @@ bool SavePointer(Sink &sink, const void *pointer, unsigned long long requested_b
     if (const int object = w.FindObject(value); object >= 0 && w.objects[object].address <= value)
         room = w.objects[object].address + w.objects[object].bytes - value;
     else
-        for (const auto &region : Regions())
+        for (const auto &entry : Regions().addresses)
+        {
+            const auto &region = entry.second;
             if (value - region.base < region.bytes)
             {
                 room = region.base + region.bytes - value;
                 break;
             }
+        }
     uint64_t slice = requested_bytes;
     if (room < slice)
         slice = (value & 4095) ? 0 : room & ~uint64_t(4095);
@@ -2140,15 +2154,10 @@ struct FieldReader
             const uint64_t offset = in.U64();
             if (write)
             {
-                bool found = false;
-                for (const auto &region : Regions())
-                    if (region.name == name && offset < region.bytes)
-                    {
-                        value = region.base + offset;
-                        found = true;
-                    }
-                if (!found)
+                const auto *region = Regions().Find(name);
+                if (!region || offset >= region->bytes)
                     return Fail("the state points into a region this NEO98 does not have: " + name);
+                value = region->base + offset;
             }
         }
         else if (tag == ToString)

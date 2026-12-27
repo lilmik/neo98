@@ -484,7 +484,9 @@ inline bool WriteLauncher(const std::string &folder, const std::string &executab
     };
     const auto link = LauncherProgram(folder);
     unlink(link.c_str());
-    if (symlink(executable.c_str(), link.c_str())) return false;
+    // A local ARM64 build uses a wrapper to locate its own libraries and DOS core.
+    const char *launcher = getenv("NEO98_ARM64_LAUNCHER");
+    if (symlink(launcher && *launcher ? launcher : executable.c_str(), link.c_str())) return false;
     return WriteText(Launcher(folder), "[Desktop Entry]\nType=Application\nName=" + Leaf(folder) +
         "\nExec=/usr/bin/env -- " + quote(link) + " --game-machine " + quote(folder) +
         "\nIcon=applications-games\nTerminal=false\nCategories=Game;\n", 0755);

@@ -11,15 +11,23 @@ using U = unsigned;
 template<class E> U Remove(E &e,U descriptor,U flags,U source,U length,U destination,U capacity)
 {
     U written=0;
+    const auto *cp=Win98CompareString::Dbcs(e,descriptor,0);
     for(U i=0;i<length && (!capacity || written<capacity);++i) {
-        U c=e.Read8(source+i),weight=e.Weight(descriptor,c),kind=(weight>>8)&255;
+        U c=e.Read8(source+i);
+        if(cp && cp->Lead(c) && i+1<length && e.Read8(source+i+1)) c=(c<<8)|e.Read8(source+(++i));
+        U weight=e.Weight(descriptor,c),kind=(weight>>8)&255;
         if((flags&4)&&kind>=6&&kind<=11)continue;
         if((flags&2)&&(kind==1||((weight>>16)&255)>2)) {
             if(!(e.Type(descriptor,c)&0x100))continue;
             const U mapped=e.Unaccent(descriptor,c);
             if(mapped)c=mapped;
         }
-        if(capacity)e.Write8(destination+written,c);
+        if(c>255){
+            if(capacity && capacity-written<2)break;
+            if(capacity)e.Write8(destination+written,c>>8);
+            ++written;
+        }
+        if(capacity)e.Write8(destination+written,c&255);
         ++written;
     }
     // Unlike case conversion, this original route returns a truncated byte
@@ -36,11 +44,13 @@ template<class E> U Sort(E &e,U descriptor,U flags,U source,U length,U destinati
     const U mask=0x3f & ~(flags&1?0x18:0) & ~(flags&0x10000?0x20:0) & ~(flags&0x20000?1:0);
     auto ordinary=[&](U w){primary[np++]=(w>>8)&255;primary[np++]=w&255;
         accent[na++]=(w>>16)&255;cases[nc++]=(w>>24)&mask;};
+    const auto *cp=Win98CompareString::Dbcs(e,descriptor,0);
     for(U i=0;i<length;++i) {
-        const U c=e.Read8(source+i);
+        U c=e.Read8(source+i);
+        if(cp && cp->Lead(c) && i+1<length && e.Read8(source+i+1)) c=(c<<8)|e.Read8(source+(++i));
         U w=e.Weight(descriptor,c);
         // Two letters sorted as one (traditional Spanish "ch"), as in CompareStringA.
-        if((w>>30)&&i+1<length)
+        if(!cp&&(w>>30)&&i+1<length)
             if(const U pair=Win98CompareString::Compressed(e,descriptor,c,e.Read8(source+i+1),0,0)){w=pair;++i;}
         const U kind=(w>>8)&255;
         if(kind==1){if(na)accent[na-1]+=w>>16;else accent[na++]=(w>>16)&255;}
@@ -52,7 +62,7 @@ template<class E> U Sort(E &e,U descriptor,U flags,U source,U length,U destinati
             special[ns++]=kind;special[ns++]=w&255;
         }
         else if(kind>=6&&kind<=11){if(!(flags&4))ordinary(w);}
-        else if(kind>11)ordinary(w);
+        else if(kind>11 || (kind==3 && cp))ordinary(w);
         else if(kind==3){free(storage);e.Unsupported("LCMapStringA East Asian sort weights are not installed");return 0;}
     }
     if(flags&2)na=0;

@@ -358,6 +358,7 @@ bool Application::FlatThunkArm(ThunkConnection &connection, unsigned entry)
 unsigned Application::LegacyThunkConnect(const unsigned *a)
 {
  if(!a[4])return 1;
+ if(a[2]==0xcd567 && SameText(ReadString(a[3]),"IMM.DLL"))return KernelOrdinalApi(41,a);
  if(!SameText(ReadString(a[3]),"SYSTHUNK.DLL")||strcmp(ReadString(a[1]),"FT_LzFThkThkConnectionData")||a[2]!=0x77c1){last_error=126;return 0;}
  if(!virtual_memory.Access(a[0],0x3f,true)){last_error=87;return 0;}
  auto *entry=FlatThunkEntry(a[0]);if(!entry){last_error=8;return 0;}

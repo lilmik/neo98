@@ -209,7 +209,7 @@ END
 """
 
 
-def shortcut(target, folder, comment):
+def shortcut(target, folder, comment, depth=5):
     """A Windows 98 shell link (.lnk) to a program on C:, in the form of a
     link that names its target by path only: the header, the link info with
     the local path and the volume, a comment, the path relative to the link
@@ -228,7 +228,7 @@ def shortcut(target, folder, comment):
     header = struct.pack('<I16sIIQQQIIIHHII', 0x4c, bytes.fromhex('0114020000000000c000000000000046'), flags, 0x20,
                          0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
     # From C:\WINDOWS\Start Menu\Programs\Accessories\Multimedia: five folders up.
-    relative = '..\\' * 5 + target[3:]
+    relative = '..\\' * depth + target[3:]
     return header + info + text(comment) + text(relative) + text(folder) + struct.pack('<I', 0)
 
 

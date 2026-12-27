@@ -2,6 +2,7 @@
 // ANSI FormatMessage service. The source selection, message lookup and buffer
 // decisions follow win98_format_message.h; the insert engine below is new code.
 #ifdef NEO98_RUNTIME_CONTENT
+#include "win98_ansi.h"
 #include "windows_runtime_data.h"
 #else
 #include "../build/generated/win98_message_table.h"
@@ -249,12 +250,11 @@ unsigned Application::FormatMessage(const unsigned *a) {
         const char *text;
         if (wide) {
           unsigned n = 0;
-          for (;;) {
+          for (unsigned i = 0;; ++i) {
             unsigned short ch = 0;
-            if (!Read(argument + n * 2, &ch, sizeof ch)) return 0;
+            if (!Read(argument + i * 2, &ch, sizeof ch)) return 0;
             if (!ch) break;
-            if (n == sizeof converted - 1) { last_error = 122; return 0; }
-            converted[n++] = char(AnsiNarrow(ch));
+            if (!Win98Ansi::Append(converted, sizeof converted, n, AnsiNarrow(ch))) { last_error = 122; return 0; }
           }
           converted[n] = 0;
           text = converted;

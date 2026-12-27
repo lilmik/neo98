@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Recovered USER6 caption decisions and USER13 end-ellipsis fit.
 #pragma once
+#include "win98_ansi.h"
 namespace Win98Caption {
 using U=unsigned;inline int W(int x){U v=U(x)&65535;return v<32768?int(v):int(v)-65536;}
 struct Rect{int left,top,right,bottom;};
@@ -21,12 +22,12 @@ template<class E> void Strips(E&e,U dc,Rect r,int step,U first,U last){
 template<class E> bool EllipsisFit(E&e,const char*s,U&n,int width,int overhang){
  if(!n||e.Extent(s,n)<=width)return false;U low=0,high=n;width=W(width-W(e.Extent("...",3)-overhang));
  if(width>0){while(high>low){U mid=(high+low+1)/2;int measured=e.Extent(s,mid);if(measured<width)low=mid;else if(measured>width)high=mid-1;else{low=mid;break;}}}
- n=low;return true;
+ n=Win98Ansi::Boundary(s,n,low);return true;
 }
 // USER end-only branch132F..13E4, using owned native scratch storage.
 template<class E> bool EndEllipsis(E&e,char*s,U&length,U capacity,int width,int overhang){
  U kept=length;if(!EllipsisFit(e,s,kept,width,overhang))return true;
- if(!kept)kept=1;if(kept+4>capacity)return false;
+ kept=Win98Ansi::FirstRun(s,length,kept);if(kept+4>capacity)return false;
  s[kept]='.';s[kept+1]='.';s[kept+2]='.';s[kept+3]=0;length=kept+3;return true;
 }
 // USER cache eligibility, followed by the original32C8..3349 fallback.

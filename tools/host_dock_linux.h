@@ -43,7 +43,10 @@ inline std::string Ensure(const std::string &program, const char *name, int widt
     const auto arguments = game.empty() ? " --drive-c " + Quote(machine) : " --game-machine " + Quote(game);
     // GLib validates argv[0] before expanding %% in field codes. Keep that
     // executable free of field codes even when the bundle path contains %.
-    const auto command = "/usr/bin/env -- " + Quote(HostSettings::Executable()) + arguments;
+    // A dock launch starts in a fresh environment. Use the same wrapper as
+    // the machine launcher to find FEX, the DOS core and the shader compiler.
+    const char *launcher = getenv("NEO98_ARM64_LAUNCHER");
+    const auto command = "/usr/bin/env -- " + Quote(launcher && *launcher ? launcher : HostSettings::Executable()) + arguments;
     std::string title = HostVolume::ToHost(HostGameMachine::Leaf(name));
     if (const auto dot = title.rfind('.'); dot != std::string::npos && dot) title.resize(dot);
     if (std::none_of(title.begin(), title.end(), [](unsigned char c) { return c >= 'a' && c <= 'z'; }))

@@ -6,6 +6,46 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+static void Test32()
+{
+    for (int width : {1, 3, 4, 5, 21, 256, 643})
+        for (int alpha : {0, 1})
+        {
+            Gpu::Surface surface;
+            surface.width = width;
+            surface.height = 13;
+            surface.pitch = 4 * width + 3;
+            surface.bit_count = 32;
+            surface.r_mask = 0xff0000;
+            surface.g_mask = 0xff00;
+            surface.b_mask = 0xff;
+            surface.a_mask = alpha ? 0xff000000u : 0;
+            std::vector<unsigned char> src(2 + surface.pitch * surface.height), decoded;
+            for (size_t i = 0; i < src.size(); ++i) src[i] = (i * 173 + i / 7) & 255;
+            surface.bits = src.data() + 1;
+            assert(HostVulkan::Texture::Decode(surface, decoded));
+            std::vector<unsigned char> back(src.size(), 0xab);
+            HostVulkan::Texture::SwapRB32(decoded.data(), width * 4, back.data() + 1, surface.pitch,
+                                          width, surface.height, alpha, 0);
+            for (int y = 0; y < surface.height; ++y)
+            {
+                int start = y * surface.pitch + 1;
+                for (int x = 0; x < width; ++x)
+                {
+                    const auto *p = src.data() + start + x * 4;
+                    const auto *q = decoded.data() + (y * width + x) * 4;
+                    const auto *r = back.data() + start + x * 4;
+                    assert(q[0] == p[2] && q[1] == p[1] && q[2] == p[0] && q[3] == (alpha ? p[3] : 255));
+                    assert(!memcmp(p, r, 3) && r[3] == (alpha ? p[3] : 0));
+                }
+                for (int i = width * 4; i < surface.pitch; ++i) assert(back[start + i] == 0xab);
+            }
+            assert(back.front() == 0xab && back.back() == 0xab);
+            surface.color_key = true;
+            assert(!HostVulkan::Texture::PlainBGRA(surface));
+        }
+    puts("VULKAN 32-BIT COLOUR PASS: BGRA, BGRX, alpha, unaligned pitch and row tails");
+}
 static void Test16(unsigned green_bits)
 {
     // Every packed value, including RGB555's unused high bit and padded rows.
@@ -153,6 +193,93 @@ static void TestSignedBytesShader(Gpu::Backend &gpu)
     gpu.Release(surface.bits, pixels.size() * 4);
     gpu.Release(texture.bits, texels.size() * 4);
     puts("VULKAN SIGNED BYTES SHADER PASS: ps.1.0, and u, v, w of Q8W8V8U8 signed in ps.1.1");
+}
+static void TestBlits(Gpu::Backend &gpu)
+{
+    for (unsigned alpha : {0u, 0xff000000u})
+    {
+        const unsigned mask = 0xffffff | alpha;
+        std::vector<unsigned> pixels(51 * 32, 0xdeadbeef), reference = pixels, texels(16 * 9);
+        std::vector<unsigned short> depths(47 * 32, 0);
+        Gpu::Surface dst;
+        dst.width = 47; dst.height = 32; dst.pitch = 51 * 4;
+        dst.bit_count = 32; dst.r_mask = 0xff0000; dst.g_mask = 0xff00; dst.b_mask = 0xff; dst.a_mask = alpha;
+        dst.bits = reinterpret_cast<unsigned char *>(pixels.data());
+        Gpu::Surface src = dst;
+        src.width = 13; src.height = 9; src.pitch = 16 * 4;
+        src.bits = reinterpret_cast<unsigned char *>(texels.data());
+        Gpu::Surface depth = dst;
+        depth.bits = reinterpret_cast<unsigned char *>(depths.data());
+        depth.pitch = dst.width * 2; depth.bit_count = depth.z_bits = 16; depth.depth = true;
+        const int all[] = {0, 0, 47, 32}, invalid[] = {5, 2, 48, 8}, small[] = {1, 2, 12, 8};
+        const int a[] = {3, 4, 39, 31}, b[] = {26, 9, 32, 13}, c[] = {7, 2, 10, 17};
+        const unsigned background = 0x76254301;
+        assert(gpu.Begin(dst, &depth));
+        gpu.Clear(3, background, 0.5f, 0, all, 1, {});
+        assert(!gpu.BlitColor(dst, a, &src, small, 0));
+        gpu.End();
+        for (int y = 0; y < dst.height; ++y)
+            for (int x = 0; x < dst.width; ++x) reference[51 * y + x] = background & mask;
+        assert(!gpu.BlitColor(dst, invalid, &src, small, 0));
+        assert(!gpu.BlitColor(dst, a, &src, all, 0));
+        assert(!gpu.BlitColor(dst, a, &dst, small, 0));
+        Gpu::Surface mismatch = dst;
+        mismatch.generation++;
+        assert(!gpu.BlitColor(mismatch, a, &src, small, 0));
+        auto copy = [&](const int *rect, unsigned seed) {
+            gpu.Sync(src, true);
+            for (unsigned i = 0; i < texels.size(); ++i) texels[i] = seed + i * 0x17319f51u;
+            assert(gpu.BlitColor(dst, rect, &src, small, 0));
+            for (int y = rect[1]; y < rect[3]; ++y)
+                for (int x = rect[0]; x < rect[2]; ++x)
+                {
+                    int u = 1 + (x - rect[0]) * 11 / (rect[2] - rect[0]);
+                    int v = 2 + (y - rect[1]) * 6 / (rect[3] - rect[1]);
+                    reference[51 * y + x] = mask & texels[16 * v + u];
+                }
+        };
+        copy(a, 0x23252627);
+        // Change the same source between draws. The first descriptor and
+        // the first upload must still refer to its original contents.
+        copy(b, 0xaabbccdd);
+        assert(gpu.BlitColor(dst, c, nullptr, nullptr, 0x36880123));
+        for (int y = c[1]; y < c[3]; ++y)
+            for (int x = c[0]; x < c[2]; ++x) reference[51 * y + x] = mask & 0x36880123;
+        assert(gpu.Begin(dst, &depth));
+        gpu.End();
+        assert(pixels[5 * 51 + 11] == 0xdeadbeef);
+        gpu.Sync(dst, false);
+        assert(pixels == reference);
+        // PFD_SWAP_COPY must preserve both images independently, including
+        // non-tight pitch and the depth buffer attached to the back image.
+        std::vector<unsigned> shown(pixels.size(), 0xdeadbeef);
+        Gpu::Surface front = dst;
+        front.bits = reinterpret_cast<unsigned char *>(shown.data());
+        front.handle = dst.handle + 1;
+        assert(!gpu.CopyColor(dst, dst) && !gpu.CopyColor(dst, src));
+        assert(gpu.CopyColor(dst, front));
+        assert(gpu.Begin(dst, &depth));
+        gpu.Clear(1, 0x53260491, 0, 0, c, 1, {});
+        gpu.End();
+        // The previous front image must survive an unswapped clear.
+        assert(shown[0] == 0xdeadbeef);
+        gpu.Sync(front, false);
+        assert(shown == reference);
+        assert(gpu.CopyColor(dst, front));
+        gpu.Sync(front, false);
+        gpu.Sync(dst, true);
+        for (int y = c[1]; y < c[3]; ++y)
+            for (int x = c[0]; x < c[2]; ++x) reference[51 * y + x] = mask & 0x53260491;
+        assert(shown == reference && pixels == reference);
+        assert(!gpu.CopyColor(dst, front));
+        gpu.Sync(depth, false);
+        for (auto value : depths) assert(value == 0x8000);
+        gpu.Release(front.bits, shown.size() * 4);
+        gpu.Release(src.bits, texels.size() * 4);
+        gpu.Release(dst.bits, pixels.size() * 4);
+        gpu.Release(depth.bits, depths.size() * 2);
+    }
+    puts("VULKAN STRETCH PASS: XRGB and ARGB, odd scales, offsets, fill, reupload, pitch and depth");
 }
 static void TestBatches(Gpu::Backend &gpu)
 {
@@ -467,6 +594,7 @@ static void TestClippedSky(Gpu::Backend &gpu)
 }
 int main()
 {
+    Test32();
     Test16(5);
     Test16(6);
     TestSignedBytesDecode();
@@ -479,6 +607,7 @@ int main()
     TestSignedBytesShader(*gpu);
     TestClippedSky(*gpu);
     TestBatches(*gpu);
+    TestBlits(*gpu);
     TestLargerDepth(*gpu);
     TestPackedClip(*gpu);
     TestResidentReads(*gpu);

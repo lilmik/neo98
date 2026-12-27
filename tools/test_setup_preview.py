@@ -181,7 +181,7 @@ def main():
         if qemu:
             assert shutil.disk_usage('.').free >= 8 * 1024**3
             monitor = work / 'monitor.sock'
-            process = subprocess.Popen([qemu, '-display', 'none', '-m', '16', '-nic', 'none',
+            process = subprocess.Popen([qemu, *setup.qemu_firmware_args(), '-display', 'none', '-m', '16', '-nic', 'none',
                                         '-monitor', f'unix:{monitor},server=on,wait=off'],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             live = setup.SetupPreview(monitor, work, preview)

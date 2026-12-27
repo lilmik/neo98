@@ -75,7 +75,9 @@ def install(layout):
             if line.startswith('Relocation section '): debug = "'.rela.debug_addr'" in line
             if not debug: continue
             parts = line.split()
-            if len(parts) < 7 or parts[2] != 'R_X86_64_64': continue
+            # DWARF 5 address tables use the target's 64-bit absolute
+            # relocation for local statics without a linkage name.
+            if len(parts) < 7 or parts[2] not in ('R_X86_64_64', 'R_AARCH64_ABS64'): continue
             value, symbol, extra = int(parts[3],16), parts[4], int(parts[6],16)
             if parts[5] == '-': extra = -extra
             target = '_' + symbol

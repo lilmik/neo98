@@ -208,8 +208,8 @@ def entries(volume, cluster):
                 raw = record[1:11] + record[14:26] + record[28:32]
                 parts[order] = raw.decode("utf-16-le", "replace")
             continue
-        base = record[0:8].decode("latin-1").rstrip()
-        extension = record[8:11].decode("latin-1").rstrip()
+        base = record[0:8].decode("latin-1").rstrip(" ")
+        extension = record[8:11].decode("latin-1").rstrip(" ")
         short = base + ("." + extension if extension else "")
         if record[0] == 0x05:
             short = "å" + short[1:]
@@ -248,7 +248,7 @@ def short_checksum(name):
     return value
 
 
-def walk(volume, limit=None):
+def walk(volume, limit=None, oem=None):
     """Every entry of the volume, depth first, parents before children."""
     stack, seen = [("", volume.root_cluster if volume.bits == 32 else 0)], set()
     while stack:
@@ -257,6 +257,9 @@ def walk(volume, limit=None):
             continue
         seen.add(cluster)
         for entry in entries(volume, cluster):
+            if oem and not entry["lfn"]:
+                # Validate the decoded path, not bytes such as GBK trail byte 5C.
+                entry["name"] = entry["name"].encode("latin-1").decode(oem, "surrogateescape")
             entry["path"] = f"{path}/{entry['name']}" if path else entry["name"]
             entry["short_path"] = f"{path}/{entry['short']}" if path else entry["short"]
             yield entry
@@ -275,7 +278,7 @@ def safe(path):
 JOURNAL_SIGNATURE = b"NEO98REG1"
 
 
-def journal_record(kind, path, name=None):
+def journal_record(kind, path, name=None, *, encoding="cp1252"):
     """One record of the registry change journal of src/registry_persist.cpp.
 
     Kind 4 is `delete value`: the key path, then the value name, each as a two
@@ -284,7 +287,7 @@ def journal_record(kind, path, name=None):
     """
     out = bytearray([kind])
     for text in (path, name) if kind >= 3 else (path,):
-        raw = (text or "").encode("cp1252")
+        raw = (text or "").encode(encoding, "surrogateescape")
         out += len(raw).to_bytes(2, "little") + raw
     return bytes(out)
 
@@ -319,7 +322,7 @@ def journal_walk(body):
             at += 8 + int.from_bytes(body[at + 4:at + 8], "little")
             if at > end:
                 return
-        yield kind, path.decode("cp1252"), name.decode("cp1252")
+        yield kind, path.decode("cp1252", "surrogateescape"), name.decode("cp1252", "surrogateescape")
 
 
 def journal_bytes(records, existing=b""):
@@ -481,12 +484,18 @@ _PREVIOUS_NAME = bytes((65, 82, 77, 57, 56)).decode()
 SETUP_HELPERS = {"NEO98", "NEO98.DONE", _PREVIOUS_NAME, _PREVIOUS_NAME + ".DONE"}
 
 
-def guest_name(entry):
+def guest_name(entry, chinese=False):
     """The name as the guest spells it, in the ANSI code page, as a str whose
     code points are the bytes (tools/host_volume.h keeps names this way).
 
     A long name comes from UTF-16 VFAT entries; a plain 8.3 name is OEM bytes,
     which entries hands over as latin-1 text."""
+    if chinese:
+        # FAT's original 8.3 name and the guest's ANSI page are both CP936.
+        # The sidecar always carries the original ANSI bytes.
+        if not entry["lfn"]:
+            return entry["short"]
+        return entry["name"].encode("cp936", "strict").decode("latin-1")
     if entry["lfn"]:
         text = entry["name"]
     else:
@@ -495,8 +504,12 @@ def guest_name(entry):
         if any(ord(c) > 127 for c in text) else text
 
 
-def guest_alias(entry):
+def guest_alias(entry, chinese=False):
     """The 8.3 alias FAT keeps, or empty when the long name already is it."""
+    if chinese:
+        name = guest_name(entry, True).encode("latin-1").decode("cp936", "surrogateescape")
+        short = entry["short"].encode("latin-1").decode("cp936", "surrogateescape")
+        return "" if name.upper() == short.upper() else entry["short"]
     short = entry["short"].encode("latin-1").decode("cp437")
     short = short.encode("cp1252", "replace").decode("latin-1")
     return "" if short.upper() == guest_name(entry).upper() else short
@@ -534,7 +547,7 @@ def write_volume(folder, serial, label):
 ANSWER_FILES = {"WINDOWS/MSBATCH.INF"}
 
 
-def copy_tree(image, offset, out, quiet=False):
+def copy_tree(image, offset, out, quiet=False, *, chinese=False):
     """Copy the whole FAT volume into the empty folder `out`, once.
 
     Every file lands under its long name, every directory gets the sidecar
@@ -552,16 +565,23 @@ def copy_tree(image, offset, out, quiet=False):
     stamps = []
     count_files = count_directories = count_bytes = 0
     truncated = []
-    for entry in walk(volume):
+    for entry in walk(volume, oem="cp936" if chinese else None):
         path = entry["path"]
         if not safe(path) or path.split("/")[0].upper() in SETUP_HELPERS or path.upper() in ANSWER_FILES:
             continue
         parent = folders.get(path.rpartition("/")[0])
         if parent is None:
             continue
-        name = guest_name(entry)
-        host = parent[0] / name
-        parent[1].append((entry["attributes"], tuple(entry["dos"][:3]), guest_alias(entry), name))
+        name = guest_name(entry, chinese)
+        if not name or name in (".", "..") or "/" in name or any(c in name for c in "\x00\r\n\t"):
+            raise ValueError("Unsafe guest file name in FAT volume")
+        # Chinese hosts use actual UTF-8 names. The sidecar and guest APIs
+        # still see the original CP936 bytes, including multi-byte aliases.
+        host_name = name.encode("latin-1").decode("cp936") if chinese else name
+        host = parent[0] / host_name
+        if chinese and host.exists():
+            raise ValueError(f"Duplicate CP936 file name on FAT volume: {path}")
+        parent[1].append((entry["attributes"], tuple(entry["dos"][:3]), guest_alias(entry, chinese), name))
         if entry["attributes"] & DIRECTORY:
             host.mkdir(exist_ok=True)
             folders[path] = (host, [])
@@ -587,6 +607,8 @@ def copy_tree(image, offset, out, quiet=False):
     boot = volume.sectors(0, 1)
     serial = struct.unpack_from("<I", boot, 67 if volume.bits == 32 else 39)[0]
     write_volume(out, serial, volume.label or "NO NAME")
+    if chinese:
+        (out / ".neo98-ansi").write_text("936\n", encoding="ascii")
     report = {"label": volume.label, "serial": f"{serial:08x}", "fat_bits": volume.bits,
               "files": count_files, "directories": count_directories, "bytes": count_bytes,
               "truncated": truncated}

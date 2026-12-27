@@ -29,15 +29,17 @@ def wait(check, seconds=15):
 def game_cleanup(folder):
     try: yield
     finally:
-        for entry in Path('/proc').iterdir():
-            if not entry.name.isdigit(): continue
+        for lock in folder.rglob('*.host-lock'):
             try:
+                name=lock.read_text().strip()
+                if not name.isdigit() or int(name)<=1: continue
+                entry=Path('/proc')/name
                 command=(entry/'cmdline').read_bytes()
                 if str(folder).encode() not in command or b'--game-machine\0' not in command: continue
                 pid=int(entry.name);os.kill(pid,15)
                 try:wait(lambda:not entry.exists() or (entry/'stat').read_text().split()[2]=='Z',5)
                 except AssertionError:os.kill(pid,9)
-            except (PermissionError,FileNotFoundError,ProcessLookupError):pass
+            except (PermissionError,FileNotFoundError,ProcessLookupError,ValueError):pass
 
 
 def main():
@@ -45,14 +47,19 @@ def main():
     if importlib.util.find_spec('gi') is None:
         print('SKIP: desktop launch integration requires PyGObject (gi) in this Python')
         return 77
-    source=win98_c.use_pristine(); binary=ROOT/'build/native-app/neo98-host'
-    out=ROOT/'build/native-linux/desktop';out.mkdir(parents=True,exist_ok=True)
+    source=win98_c.use_pristine(); binary=Path(os.getenv('NEO98_TEST_HOST') or ROOT/'build/native-app/neo98-host')
+    out=Path(os.getenv('NEO98_TEST_OUTPUT') or ROOT/'build/native-linux/desktop');out.mkdir(parents=True,exist_ok=True)
+    chinese=win98_c.ansi_codec(source)=='cp936'
+    caption='记事本' if chinese else 'Notepad'
+    defaults='online = 0\naudio.microphone = 0\n'
     x=X11(); reports={}
     (out/'results.json').unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix='neo98 desktop $ % ',dir=out) as temporary, game_cleanup(Path(temporary)):
         folder=Path(temporary); drive=folder/'C'
         subprocess.run(['cp','-a','--reflink=auto',str(source),str(drive)],check=True)
-        settings=folder/'settings.ini';settings.write_text('open.ask = 1\n')
+        if win98_c.journal(source).is_file():
+            shutil.copyfile(win98_c.journal(source),win98_c.journal(drive))
+        settings=folder/'settings.ini';settings.write_text(defaults+'open.ask = 1\n')
         env=dict(os.environ,NEO98_WIN98_ROOT=str(drive),NEO98_SETTINGS_FILE=str(settings),
             XDG_DATA_HOME=str(folder/'data'),SDL_AUDIODRIVER='dummy',NEO98_CLIPBOARD='private',NEO98_LOG_TO_FILE='0')
         for name in ('SDL_VIDEODRIVER','GDK_BACKEND','NEO98_HOST_INPUT','NEO98_HOST_MENU','NEO98_HOST_INPUT_ONCE'):
@@ -60,7 +67,8 @@ def main():
         from gi.repository import Gio
         context=Gio.AppLaunchContext()
         for key,value in env.items():context.setenv(key,value)
-        copied=folder/'Notepad $ % ä.exe';shutil.copy2(drive/'WINDOWS/NOTEPAD.EXE',copied)
+        copied=folder/('记事本 $ % 中文.exe' if chinese else 'Notepad $ % ä.exe')
+        shutil.copy2(drive/'WINDOWS/NOTEPAD.EXE',copied)
         def launch(name,*options):
             log=(out/(name+'.log')).open('w')
             current=dict(env)
@@ -87,7 +95,7 @@ def main():
             assert not any(w['title']=='Open program' for w in x.windows(p.pid))
             reports['open']={'file_uri':True,'remembered_normal':True,'external_folder':True,'single_instance':True}
         finally:stop(p,log)
-        settings.write_text('open.ask = 1\nseamless = 0\n')
+        settings.write_text(defaults+'open.ask = 1\nseamless = 0\n')
         p,log=launch('open-game','--exe',r'C:\WINDOWS\CALC.EXE','--open-host',str(copied),'--seamless')
         try:
             question=wait(lambda:next((w for w in x.windows(p.pid) if w['title']=='Open program'),None))
@@ -96,7 +104,9 @@ def main():
             assert 'open.normal' not in settings.read_text()
             subprocess.run([str(binary),'--drive-c',str(drive),'--open-host',str(copied)],env=env,check=True,timeout=15)
             question=wait(lambda:next((w for w in x.windows(p.pid) if w['title']=='Open program'),None))
-            x.click(question['x']+22,question['y']+question['height']-95)
+            # The checkbutton is just above the response row. Its label is a
+            # wider target than its indicator under GTK's compact Xvfb theme.
+            x.click(question['x']+68,question['y']+question['height']-(74 if chinese else 95))
             # The rightmost response creates a game machine.
             x.click(question['x']+question['width']-95,question['y']+question['height']-22)
             wait(lambda:'NEO98 game machine created name=' in (out/'open-game.log').read_text())
@@ -105,7 +115,7 @@ def main():
             lock=Path(str(game/'C-Schicht')+'.host-lock')
             game_pid=wait(lambda:int(lock.read_text().strip()) if lock.exists() and lock.read_text().strip() else None)
             def guest_windows():
-                return [w for w in x.windows(game_pid) if 'Notepad' in w['title'] and b'neo98-program-' in x.property(w['id'],'WM_CLASS')]
+                return [w for w in x.windows(game_pid) if caption in w['title'] and b'neo98-program-' in x.property(w['id'],'WM_CLASS')]
             wait(guest_windows)
             subprocess.run([str(binary),'--drive-c',str(drive),'--open-host',str(copied)],env=env,check=True,timeout=15)
             time.sleep(1)
@@ -135,12 +145,14 @@ def main():
                     os.kill(pid,15)
                     wait(lambda:not Path(f'/proc/{pid}').exists() or Path(f'/proc/{pid}/stat').read_text().split()[2]=='Z')
             except (ValueError,FileNotFoundError,ProcessLookupError):pass
-        settings.write_text('open.ask = 0\nseamless = 1\n')
+        settings.write_text(defaults+'open.ask = 0\nseamless = 1\n')
         p,log=launch('dock','--exe',r'C:\WINDOWS\NOTEPAD.EXE','--seamless')
         try:
-            window=wait(lambda:next((w for w in x.windows(p.pid) if 'Notepad' in w['title']),None))
+            window=wait(lambda:next((w for w in x.windows(p.pid) if caption in w['title']),None))
             entries=list((folder/'data/applications').glob('neo98-program-*.desktop'))
             entry=next(path for path in entries if 'NOTEPAD.EXE' in path.read_text().upper())
+            if binary.name == 'neo98-arm64':
+                assert str(binary.resolve()) in entry.read_text()
             subprocess.run(['desktop-file-validate',str(entry)],check=True)
             assert entry.stem.encode() in x.property(window['id'],'WM_CLASS')
             x.x.XIconifyWindow(x.display,window['id'],0);x.x.XFlush(x.display);time.sleep(.4)

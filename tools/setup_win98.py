@@ -209,6 +209,15 @@ def prepare_disk(path):
 # answer file, and the words Setup's pages are recognized by on the screen.
 # The words are lower case and plain ASCII, as the English OCR model reads them.
 LANGUAGES = {
+    # This local SE disc uses LOCALE.INF's L0804 and MULTILNG.INF's US keyboard.
+    "CN": {"setup": win98_iso.SETUP_PROGRAMS["CN"], "locale": "L0804", "keyboard": "KEYBOARD_00000409",
+           "zone": "China",
+           "key_rejected": r"产品密钥无效|密钥不正确|产品密钥无法用于自动安装|产品标识号无效",
+           "dialogs": (("用户信息", ("ret",), "user information confirmed"),
+                       ("许可协议", ("alt-a", "ret"), "license accepted"),
+                       ("windows产品密", ("ret",), "product key confirmed"),
+                       ("已经保存所有信息", ("ret",), "start wizard finished"),
+                       ("自动调整时钟", ("ret",), "date and time confirmed"))},
     "EN": {"setup": win98_iso.SETUP_PROGRAMS["EN"], "locale": "L0409", "keyboard": "KEYBOARD_00000409",
            "key_rejected": r"product key you entered is invalid|you entered is invalid|"
                            r"without a valid product key|piracy hotline|ru-legit",
@@ -273,7 +282,7 @@ CleanBoot=0
 Display=0
 DevicePath=0
 NoDirWarn=1
-TimeZone="{win98_time_zone.ZONE}"
+TimeZone="{LANGUAGES[language].get("zone", win98_time_zone.ZONE)}"
 Uninstall=0
 NoPrompt2Boot=1
 
@@ -299,7 +308,78 @@ HKLM,"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce","NEO98Finish",,"C:\
 ''')
 
 
-def prepare_floppy(floppy, boot_image, product_key, scratch):
+def stage_cabinets(iso, disk, scratch):
+    """Put the checked CD's setup files on the private setup partition.
+
+    DOS MSCDEX copies through an expensive real-mode byte loop under TCG.
+    Keep the original CD mounted for extra components. The helper directory is
+    excluded from the final C: tree, where win98_cabs installs a permanent copy.
+    """
+    volume = f"{disk}@@{PARTITION_OFFSET}"
+    files = win98_iso.setup_files(iso)
+    names = [name for name, (_, _, flags) in files.items() if not flags & 2]
+    if not {"SMARTDRV.EXE", LANGUAGES[language]["setup"]}.issubset(names):
+        raise RuntimeError("The setup program or SMARTDRV is missing from WIN98")
+    if sum(files[name][1] for name in names) > DISK_BYTES // 4:
+        raise RuntimeError("Installation files are too large for the setup partition")
+    run("mmd", "-i", volume, "::/NEO98/WIN98")
+    with Path(iso).open("rb") as image:
+        for name in names:
+            lba, size, _ = files[name]
+            image.seek(lba * CD_SECTOR)
+            data = image.read(size)
+            if len(data) != size:
+                raise RuntimeError(f"Truncated installation file: {name}")
+            fat_copy(volume, data, "::/NEO98/WIN98/" + name, scratch)
+
+
+def verify_precopy(iso, disk):
+    """Check Setup's temporary driver cabinets between boots, while offline.
+
+    A bad copy of BASE6.CAB in this directory can trap CN PnP detection
+    in a loop reading its own cached data. Only restore a cabinet already
+    present here, using exactly the corresponding file on the checked CD.
+    """
+    import win98_folder
+    prefix = "WINDOWS/SYSTEM/PRECOPY/"
+    sources = win98_iso.setup_files(iso)
+    volume = f"{disk}@@{PARTITION_OFFSET}"
+    def mismatches():
+        fat = win98_folder.Volume(disk, PARTITION_OFFSET)
+        try:
+            with Path(iso).open("rb") as image:
+                for entry in win98_folder.walk(fat, oem="cp936"):
+                    path = entry["path"].upper()
+                    if not path.startswith(prefix) or entry["attributes"] & win98_folder.DIRECTORY:
+                        continue
+                    name = path[len(prefix):]
+                    if name not in sources or not re.fullmatch(r"[A-Z0-9_]{1,8}\.CAB", name):
+                        continue
+                    lba, size, flags = sources[name]
+                    if flags & 2 or not 0 < size <= win98_iso.MAX_FILE:
+                        raise RuntimeError(f"Invalid driver cabinet {name}")
+                    image.seek(lba * CD_SECTOR)
+                    data = image.read(size)
+                    if len(data) != size:
+                        raise RuntimeError(f"Truncated driver cabinet {name}")
+                    if entry["size"] != size or fat.read_chain(entry["cluster"], size) != data:
+                        yield path, data
+        finally:
+            fat.file.close()
+    # Close the FAT reader before mtools writes. Never alter the mounted
+    # guest volume, the source CD, or anything in the final user machine.
+    damaged = list(mismatches())
+    if damaged:
+        with tempfile.TemporaryDirectory(dir=disk.parent) as temp:
+            for path, data in damaged:
+                print(f"setup: restoring {path} from the checked CD", flush=True)
+                fat_copy(volume, data, "::/" + path, Path(temp))
+        if list(mismatches()):
+            raise RuntimeError("Could not verify the temporary Windows driver cabinets")
+    return len(damaged)
+
+
+def prepare_floppy(floppy, boot_image, product_key, scratch, *, staged=False):
     private_write(floppy, boot_image)
     # JO.SYS is the CD's three-second boot selector. It defaults to the hard
     # disk and would silently skip our AUTOEXEC.BAT in a headless run.
@@ -320,6 +400,7 @@ FILES=40
 BUFFERS=20
 LASTDRIVE=Z
 '''), "::CONFIG.SYS", scratch)
+    source = r"C:\NEO98\WIN98" if staged else r"D:\WIN98"
     fat_copy(floppy, dos_text('''
 @ECHO OFF
 PATH=A:\\;D:\\WIN98
@@ -346,7 +427,7 @@ GOTO END
 :MBRFAIL
 ECHO NEO98_MBR_FAIL>COM1
 :END
-'''.replace("<SETUP>", LANGUAGES[language]["setup"])), "::AUTOEXEC.BAT", scratch)
+'''.replace(r"D:\WIN98", source).replace("<SETUP>", LANGUAGES[language]["setup"])), "::AUTOEXEC.BAT", scratch)
     fat_copy(floppy, answer_file(product_key), "::MSBATCH.INF", scratch)
 
 
@@ -363,9 +444,13 @@ RUNDLL32.EXE USER.EXE,ExitWindows
 '''), "::/Neo98/FINISH.BAT", scratch)
 
 
-def qemu_args(iso, disk, floppy, serial, monitor):
+def qemu_firmware_args():
     firmware = toolkit() / "share/qemu" if toolkit() else None
-    args = ["qemu-system-i386", *(["-L", str(firmware)] if firmware and firmware.is_dir() else []), "-M", "pc", "-accel", "tcg", "-cpu", "pentium2",
+    return ["-L", str(firmware)] if firmware and firmware.is_dir() else []
+
+
+def qemu_args(iso, disk, floppy, serial, monitor):
+    args = ["qemu-system-i386", *qemu_firmware_args(), "-M", "pc", "-accel", "tcg", "-cpu", "pentium2",
             "-m", "128", "-smp", "1", "-vga", "cirrus", "-nic", "none",
             "-display", "none", "-no-reboot", "-serial", f"file:{serial}",
             "-monitor", f"unix:{monitor},server=on,wait=off",
@@ -423,6 +508,8 @@ class OCRProcesses:
         with self.lock:
             if self.cancelled:
                 return ""
+            if language == "CN":
+                options = ("-l", "chi_sim+eng", *options)
             process = subprocess.Popen(("tesseract", str(screen), "stdout", *options),
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             self.process = process
@@ -446,6 +533,27 @@ class OCRProcesses:
                 self.process.kill()
 
 
+def enlarge_chinese_text(screen):
+    """Double the private OCR copy, retaining the dots in 12px Chinese text."""
+    data = screen.read_bytes()
+    header = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
+    if not header:
+        return
+    width, height = map(int, header.groups())
+    rgb = data[header.end():]
+    if not (0 < width <= 800 and 0 < height <= 600 and len(rgb) == width * height * 3):
+        return
+    row = bytearray(width * 6)
+    with screen.open("wb") as stream:
+        stream.write(f"P6\n{width*2} {height*2}\n255\n".encode("ascii"))
+        for offset in range(0, len(rgb), width * 3):
+            for channel in range(3):
+                samples = rgb[offset+channel:offset+width*3:3]
+                row[channel::6] = row[channel+3::6] = samples
+            stream.write(row)
+            stream.write(row)
+
+
 def screen_text(monitor, screen, ocr_processes=None):
     if isinstance(monitor, SetupPreview):
         return monitor.text()
@@ -457,6 +565,11 @@ def screen_text(monitor, screen, ocr_processes=None):
             return ""
         reads = []
         ocr_processes = ocr_processes or OCRProcesses()
+        if language == "CN":
+            reads.append(ocr_processes.read(screen, ("--psm", "6")))
+            enlarge_chinese_text(screen)
+            reads.append(ocr_processes.read(screen, ("--psm", "11")))
+            return "\n".join(reads)
         for options in ((), ("--psm", "6")):
             reads.append(ocr_processes.read(screen, options))
         return "\n".join(reads)
@@ -480,6 +593,7 @@ class SetupPreview:
         self.future = None
         self.next_ocr = 0
         self.discard_ocr = False
+        self.private_wizard = False
 
     def __str__(self):
         return str(self.monitor)
@@ -488,7 +602,7 @@ class SetupPreview:
         return self.monitor.unlink(**kwargs)
 
     def frame(self):
-        if not capture_screen(self.monitor, self.screen) or self.preview is None:
+        if not capture_screen(self.monitor, self.screen) or self.preview is None or self.private_wizard:
             return
         try:
             # QEMU writes binary PPM. PNG is readable by both AppKit and GTK.
@@ -579,6 +693,9 @@ class KeyRejected(RuntimeError):
 # slip, so any of these pieces is enough.
 def handle_setup_dialog(monitor, screen, handled):
     visible = screen_text(monitor, screen)
+    if language == "CN":
+        visible = re.sub(r"\s+", "", visible.lower()).replace("保存所有情息", "保存所有信息")
+        visible = re.sub(r"密[钼铀乌]", "密钥", visible)
     if re.search(LANGUAGES[language]["key_rejected"], " ".join(visible.split())):
         raise KeyRejected("Windows Setup did not accept the product key. "
                           "Check it and click Install again.")
@@ -586,6 +703,13 @@ def handle_setup_dialog(monitor, screen, handled):
     for title, keys, label in dialogs:
         if title not in visible:
             continue
+        if language == "CN" and isinstance(monitor, SetupPreview):
+            # The next screen after the license can contain the supplied
+            # key. The private OCR copy remains available to the installer.
+            if title in ("用户信息", "许可协议"):
+                monitor.private_wizard = True
+            if title == "已经保存所有信息":
+                monitor.private_wizard = False
         if title in handled:
             last, attempts = handled[title]
             if time.monotonic() - last < 20:
@@ -615,6 +739,8 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
     for boot in range(8):
         live.reset()
         handled_dialogs = {}
+        if language == "CN" and boot == 1 and not resume and not bootstrap:
+            verify_precopy(iso, disk)
         if time.monotonic() - started >= timeout:
             raise RuntimeError(f"Windows Setup timed out after {timeout}s; see {serial}")
         # QEMU can stop delivering interrupts after a Win98 soft reboot.
@@ -653,7 +779,7 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         next_screen_check = elapsed + 0.5
                     if elapsed >= next_report and "NEO98_SETUP_START" in seen:
                         allocated = disk.stat().st_blocks * SECTOR // (1024 * 1024)
-                        print(f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB written to disk",
+                        print(f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB disk space used",
                               flush=True)
                         next_report += 60
                     if "NEO98_DOS_BOOT" not in seen and elapsed > 180:
@@ -808,6 +934,27 @@ def foreign_folder(folder):
     return bool(names) and win98_c.SIDECAR not in names
 
 
+def complete_chinese_pages(folder, iso_path):
+    """The CN default install omits the optional Cyrillic DOS page.
+
+    Neo98 loads it along with the standard SBCS tables at startup. Obtain
+    the original from the same checked CD and index it as a normal 8.3 file.
+    """
+    system = Path(folder) / "WINDOWS" / "SYSTEM"
+    name = "CP_866.NLS"
+    target = system / name
+    if target.is_file():
+        return
+    if not iso_path:
+        raise RuntimeError(f"Windows 98 SE CN requires the installation ISO for {name}")
+    files = win98_iso.setup_files(iso_path)
+    data = win98_iso._content_files(iso_path, files, [name])[name]
+    with target.open("xb") as stream:
+        stream.write(data)
+    with (system / win98_c.SIDECAR).open("ab") as index:
+        index.write(f"0\t32\t0,0,0\t\t{name}\n".encode("ascii"))
+
+
 def import_folder(disk, iso, folder=None, user=False, iso_path=None):
     """Copy the installation into the Win98 folder once and finish it.
 
@@ -828,12 +975,15 @@ def import_folder(disk, iso, folder=None, user=False, iso_path=None):
     journal = win98_c.journal(folder)
     journal.unlink(missing_ok=True)
     print(f"setup: copying the installation into {folder}", flush=True)
-    report = win98_folder.copy_tree(disk, PARTITION_OFFSET, folder, quiet=True)
+    report = win98_folder.copy_tree(disk, PARTITION_OFFSET, folder, quiet=True, chinese=iso_language(iso) == "CN")
     if report["truncated"]:
         raise RuntimeError("Truncated files on the installed disk: " + ", ".join(report["truncated"][:10]))
+    if iso_language(iso) == "CN":
+        complete_chinese_pages(folder, iso_path)
     win98_folder.cleanup(folder, folder, journal)
     # The zone of the answer file, as TIMEDATE.CPL /Z would have set it.
-    win98_time_zone.apply(folder, journal)
+    zone = LANGUAGES[iso_language(iso)].get("zone", win98_time_zone.ZONE)
+    win98_time_zone.apply(folder, journal, zone=zone)
     # What the setup of the Glide driver writes.
     win98_glide_driver.apply(folder, journal)
     # The cabinets of the CD on C:, as on a preinstalled PC: Windows takes
@@ -852,7 +1002,7 @@ def import_folder(disk, iso, folder=None, user=False, iso_path=None):
               "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
               "files": report["files"], "directories": report["directories"], "bytes": report["bytes"],
               "checksums": count, "volume": {"label": report["label"], "serial": report["serial"]},
-              "registry_journal": str(journal), "time_zone": win98_time_zone.ZONE,
+              "registry_journal": str(journal), "time_zone": zone,
               "glide_driver": win98_glide_driver.VERSION}
     for key in ("profile", "language", "os_version", "product_type", "media_type", "validation"):
         if key in iso:
@@ -878,8 +1028,9 @@ def complete(folder=None, iso=None):
     if iso:
         check_source_iso(folder, check_iso(Path(iso)))
     journal = win98_c.journal(folder)
-    if win98_time_zone.apply(folder, journal):
-        print(f"setup: time zone {win98_time_zone.ZONE!r} added ({journal})")
+    zone = win98_c.record(folder).get("time_zone", win98_time_zone.ZONE)
+    if win98_time_zone.apply(folder, journal, zone=zone):
+        print(f"setup: time zone {zone!r} added ({journal})")
     if win98_glide_driver.apply(folder, journal):
         print(f"setup: Glide driver registered ({journal})")
     # The wallpaper RUNONCE.EXE puts back at the end of the first boot
@@ -1035,7 +1186,11 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
                                              partition_offset=PARTITION_OFFSET,
                                              program=LANGUAGES[language]["setup"])
             else:
-                prepare_floppy(floppy, boot_image, product_key, scratch)
+                staged = language == "CN" and os.environ.get("NEO98_STAGE_SETUP", "0") == "1"
+                if staged:
+                    print("setup: staging the verified WIN98 files on the virtual hard disk", flush=True)
+                    stage_cabinets(iso, disk, scratch)
+                prepare_floppy(floppy, boot_image, product_key, scratch, staged=staged)
         del product_key
         print("setup: starting headless Windows 98 installation", flush=True)
         run_setup(iso, disk, floppy, work, timeout, preview=preview, bootstrap=bootstrap)

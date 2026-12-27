@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Neo98 · Linux ARM64 本机实测</title>
+<style>
+:root{color-scheme:light dark;--paper:light-dark(#fcfcfa,#17191c);--ink:light-dark(#192526,#e4e9e9);--faint:light-dark(#505e65,#aab8be);--rule:light-dark(#d3dcdb,#394447);--wash:light-dark(#eff4f2,#1f292c);--brand:light-dark(#006757,#77d6ba);--peak:light-dark(#a7460a,#ffb583)}
+*{box-sizing:border-box}
+body{margin:0 auto;width:min(1160px,92%);background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,"Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}
+header,section{padding:32px 0;border-bottom:1px solid var(--rule)}
+header{border-top:5px solid var(--brand)}
+h1,h2,h3,p,figure{margin:0}
+h1{font-size:clamp(28px,4vw,42px);line-height:1.25;letter-spacing:-.03em;margin:.35em 0}
+h2{font-size:23px;line-height:1.4;margin:0 0 .6em}
+h3{font-size:17px;margin:.6em 0}
+p{max-width:88ch;margin-top:.45em}
+small,figcaption,.note,footer{color:var(--faint);font-size:14px}
+header strong,.num{font:600 14px/1.5 ui-monospace,monospace;color:var(--brand);letter-spacing:.05em}
+.num{margin-right:12px}
+.status{display:flex;gap:8px 24px;justify-content:space-between;flex-wrap:wrap}
+#summary{font-size:clamp(17px,2vw,21px);font-weight:500}
+nav{display:flex;gap:8px 22px;flex-wrap:wrap;margin-top:18px}
+a,summary{color:var(--brand);text-underline-offset:4px}
+summary{cursor:pointer;padding:10px 0}
+.pair,.split{display:grid;gap:24px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;margin:16px 0}
+.pair{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+.pair>*,.split>*{min-width:0}
+img{width:100%;display:block;object-fit:contain;aspect-ratio:4/3;background:var(--wash)}
+figcaption{margin-top:5px}
+select{width:100%;max-width:100%;font:inherit;padding:7px;border-radius:5px;border:1px solid var(--rule);background:var(--paper);color:var(--ink);margin-bottom:8px}
+input[type=range]{width:100%;margin:0;accent-color:var(--brand)}
+svg{width:100%;height:190px;display:block;overflow:visible}
+svg text{fill:var(--faint);font-size:12px}
+.swatch{color:var(--peak);font-weight:500}
+.mean{color:var(--brand);font-weight:500}
+.readout{font-size:14px;min-height:3.3em}
+.data{overflow-x:auto;margin:10px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:8px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--rule)}
+th{font-weight:500;color:var(--faint)}
+th:first-child,td:first-child{text-align:left;padding-left:4px}
+tr[aria-current=true],tbody tr:hover{background:var(--wash)}
+.top{font-size:18px;font-weight:500}
+.time{color:var(--faint);font-size:14px}
+footer{padding:24px 0 46px;overflow-wrap:anywhere}
+@media(max-width:800px){.pair,.split{grid-template-columns:1fr;gap:16px}header,section{padding:22px 0}h2{font-size:21px}th,td{padding:8px 6px}}
+@media print{body{font-size:12px;width:100%}.data{overflow:visible}th,td{font-size:11px;padding:4px}section,figure,table{break-inside:avoid}nav,input{display:none}.pair,.split{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<header id="top">
+  <div class="status"><strong>NEO98 / LINUX ARM64</strong><small id="run"></small></div>
+  <h1>Windows 98 SE 简体中文版 · 本机实测</h1>
+  <div id="machine" class="note"></div>
+  <p id="summary"></p>
+  <p class="note">测试使用本机的 Windows 副本、FEXCore 和 Vulkan，覆盖系统自带程序和可复现的图形场景。未在同配置的 Mac 上对跑，也未测试第三方商业游戏。</p>
+  <nav aria-label="章节"><a href="#graph">图形与长测</a><a href="#dx">DirectX 诊断</a><a href="#apps">桌面与游戏</a><a href="#files">读写与存档</a><a href="#cpu">处理器</a><a href="#evidence">测试记录</a></nav>
+</header>
+<noscript>在本地浏览器中启用 JavaScript 可以查看实测数据和截图。此报告无需联网。</noscript>
+<main>
+<section id="graph">
+  <h2><span class="num">01</span>图形流畅度</h2>
+  <p id="method" class="note"></p>
+  <div class="pair">
+    <figure><img id="capture" alt=""><figcaption id="caption"></figcaption></figure>
+    <div>
+      <select id="scene" aria-label="图形测试场景"></select>
+      <div class="top" id="stats" aria-live="polite"></div>
+      <div class="time">每秒内的提交间隔（毫秒）　<span class="swatch">实线为最长值</span>　<span class="mean">虚线为均值</span></div>
+      <svg id="plot" role="img" aria-label="每秒的最长和平均提交间隔"></svg>
+      <input id="second" type="range" min="0" step="1" aria-label="查看指定秒内的提交间隔">
+      <div id="point" class="readout" aria-live="polite"></div>
+      <p class="note">切换场景时默认定位到最慢的一帧。拖动滑块或用方向键查看其它时段。首尾两秒可能只采到部分帧。</p>
+    </div>
+  </div>
+  <div class="data" id="frameTable"></div>
+  <p class="note">DirectDraw 放大场景使用 640 × 480 的滚动星空和 96 个精灵。Direct3D 7 的宽屏场景每帧绘制 18,288 个三角形。Direct3D 9 的拉伸场景把 64 × 64 的图像放大，再叠加着色器效果。另有 Direct3D 8 和 9 的顶点缓冲测试，以及 OpenGL 的旋转和多重纹理测试。4K 指客机的 3840 × 2160，窗口适配桌面时会缩放。选中场景可以对照截图和输出尺寸。</p>
+  <p class="note">P95 表示有 95% 的提交间隔不超过该值。60 Hz 下每帧的预算约为 16.67 毫秒。单列超过 25 毫秒的间隔，便于发现平均帧率掩盖的卡顿。图形测试使用隐藏的 X11 窗口，统计宿主提交图像的时间，无法测量显示器亮起时间或完整的输入延迟。</p>
+  <h3>连续渲染与内存</h3>
+  <p id="endurance"></p>
+  <h3>SDL 1.2.15 的实际程序帧率</h3>
+  <p class="note">使用原版 Win32 SDL 动态库和配套测试程序。前四项每帧更新 128 个精灵。程序自行统计的渲染速度可高于显示刷新率，也会受到启动和退出时淡出的影响。右边三列只统计场景运行时的宿主提交。透明混合由程序按 30 Hz 定时，未提供帧计数。另已验证同一个窗口切换全屏再恢复时的大小和边缘像素。</p>
+  <div class="data" id="sdl"></div>
+  <h3>早期 Direct3D</h3>
+  <p id="legacy"></p>
+  <details><summary>查看各设备的场景与像素取样</summary><div class="data" id="legacyTable"></div></details>
+  <div class="split" id="dx">
+    <figure>
+      <select id="diag" aria-label="查看 DirectX 诊断过程"></select>
+      <img id="diagnostic" alt="">
+      <figcaption>来自系统自带的 DirectX 诊断工具，已跳过联网检查。</figcaption>
+    </figure>
+    <div>
+      <h3>DirectDraw、Direct3D 加速已启用</h3>
+      <p>中文版 DxDiag 报告 DirectDraw 和 Direct3D 7、8、9 均通过。另行核对了主表面的黑白条纹、窗口和全屏中的方块位置变化，以及各版本的立方体纹理和旋转。</p>
+      <div class="data" id="dxTable"></div>
+      <p class="note">每次旋转约 10 秒。诊断过程中会暂停读回画面，以便检查图像内容。这些数据单独记录，不计入上面的帧率测试。</p>
+    </div>
+  </div>
+</section>
+<section id="apps">
+  <h2><span class="num">02</span>中文桌面与自带程序</h2>
+  <p id="start"></p>
+  <p class="note">从文件管理器打开名称含中文和特殊字符的程序，重复打开时复用已有窗口。已验证从任务栏唤回、退出和重新启动独立游戏窗口。</p>
+  <p id="documents"></p>
+  <div class="split">
+    <figure>
+      <select id="app" aria-label="查看桌面程序截图"></select>
+      <img id="desktop" alt="">
+      <figcaption>取自隔离的验收系统。输入法测试通过真实 Fcitx 5 拼音键入中文，并检查了剪贴板内容。</figcaption>
+    </figure>
+    <div>
+      <h3>五款三维屏幕保护程序</h3>
+      <div class="data" id="classic"></div>
+      <p class="note">这些程序使用旧版 Windows 的定时器。约 55 毫秒的典型间隔相当于每秒更新 18 次，所以单独列出。测试检查画面变化及绘制结果。</p>
+      <h3>声音与输入</h3>
+      <p class="note">检查了 DirectInput 键鼠、DirectSound 混音、缓冲区通知和四路并发播放。<span id="audio"></span>测试只使用虚拟音频设备，未试听实际扬声器。</p>
+    </div>
+  </div>
+  <h3>同一进程内重复打开程序</h3>
+  <p id="reuse"></p>
+  <p class="note">使用上游的桌面操作序列，适配中文标题和焦点。两组均在 FEX 下独立启动桌面，使用无显示的软件输出。比较从输入到客机静止的耗时中位数，扣除预设的空闲等待。“可见响应”单独测量启用复用后，目标窗口或控件出现、或关闭窗口时桌面像素恢复的耗时。没有相应检测点的操作用横线表示。</p>
+  <div class="data" id="actions"></div>
+</section>
+<section id="files">
+  <h2><span class="num">03</span>文件读写与跨进程存档</h2>
+  <div class="split">
+    <div>
+      <h3>FEX · Windows 文件接口</h3>
+      <div class="data" id="io"></div>
+      <p class="note">每轮读写 16 MiB，取五轮中位数，包含关闭文件。日常运行直接访问宿主目录，数据经过 Linux 页缓存。结果无法代表 SSD 强制落盘速度。安装期间 QEMU 模拟 IDE 和光驱的耗时另计。</p>
+    </div>
+    <div>
+      <h3>在新进程中恢复应用</h3>
+      <div class="data" id="states"></div>
+      <p class="note">逐个程序实测一次，检查记事本中文文本和图形场景是否恢复。另行检查 DOS 文件位置、目录、删除、挂载的 D 盘与损坏存档的拒绝处理。</p>
+    </div>
+  </div>
+</section>
+<section id="cpu">
+  <h2><span class="num">04</span>同机比较 FEX 与 Unicorn</h2>
+  <div class="data" id="bench"></div>
+  <p class="note">每行比较相同工作量的用时中位数。倍数按 Unicorn 用时除以 FEX 用时计算。单项测试反映该段代码的执行成本，不能直接推算整款游戏的帧率。</p>
+</section>
+<section id="evidence">
+  <h2><span class="num">05</span>测试记录</h2>
+  <p id="stages"></p>
+  <details><summary>查看各项用时</summary><div class="data" id="records"></div></details>
+  <p class="note">结果和截图均内嵌在报告里。程序版本可用下方的主程序摘要核对。</p>
+</section>
+</main>
+<footer><a href="#top">回到顶部</a><p id="digest"></p></footer>
+<script type="application/json" id="measurements">@@RESULTS@@</script>
+<script>
+'use strict'
+const $=id=>document.getElementById(id), d=JSON.parse($('measurements').textContent)
+const write=(id,v)=>{$(id).textContent=v}, fixed=(n,k=2)=>n.toFixed(k)
+const sum=xs=>xs.reduce((a,b)=>a+b,0), count=n=>n.toLocaleString('zh-CN')
+const duration=s=>s<60?s+' 秒':Math.floor(s/60)+' 分 '+s%60+' 秒'
+function table(id,columns,rows){
+  const t=document.createElement('table'), h=t.createTHead().insertRow(), b=t.createTBody()
+  for(const label of columns){
+    const th=document.createElement('th');th.scope='col';th.textContent=label;h.append(th)
+  }
+  for(const row of rows){
+    const tr=b.insertRow()
+    for(const v of row)tr.insertCell().textContent=v
+  }
+  $(id).replaceChildren(t)
+}
+function options(id,items,change){
+  for(const [v,label] of items)$(id).add(new Option(label,v))
+  $(id).addEventListener('change',change)
+  change()
+}
+const shots=Object.entries(d.graphics), all=shots.map(x=>x[1]), perf=all.map(s=>s.fps), long=d.soak
+write('run',d.when+'　·　'+d.stages.length+' 项检查通过')
+write('machine',[d.platform,d.cpu,d.gpu,'DirectX 9.0c'].join('　/　'))
+write('summary',shots.length+' 组图形场景平均每秒提交 '+fixed(Math.min(...perf))+' 至 '+fixed(Math.max(...perf))+' 帧。共 '+count(sum(all.map(g=>g.frames)))+' 个间隔，超过 25 毫秒的有 '+sum(all.map(g=>g.over_25ms))+' 个。')
+write('method','每个场景运行 '+d.seconds+' 秒，排除开头 '+d.warmup+' 秒预热。长时间测试使用 1024 × 768 的 Direct3D 7 硬件变换与光照场景，独立统计。')
+const list=[...shots,['soak',long]]
+table('frameTable',['场景','帧/秒','P50 (ms)','P95 (ms)','P99 (ms)','最长 (ms)','超过 25 ms'],
+  list.map(([k,g])=>[g.title,...[g.fps,g.p50_ms,g.p95_ms,g.p99_ms,g.max_ms].map(x=>fixed(x)),g.over_25ms]))
+write('endurance','连续运行 '+duration(long.seconds)+'，平均 '+fixed(long.fps)+' 帧/秒。'+count(long.frames)+' 个间隔中，有 '+long.over_25ms+' 个超过 25 毫秒。常驻内存从 '+fixed(long.start_rss_mib,1)+' MiB 变为 '+fixed(long.end_rss_mib,1)+' MiB，最高 '+fixed(long.max_rss_mib,1)+' MiB。CPU 占用以单核为 100% 计，平均为 '+long.cpu_percent+'%。')
+write('legacy',d.scenes.length+' 组设备模式完成 '+sum(d.scenes.map(r=>r[1]))+' 个场景，核验 '+sum(d.scenes.map(r=>r[2]))+' 个像素取样。FEX 与 Unicorn 输出的测试图像逐字节一致。')
+table('legacyTable',['设备模式','场景','取样点'],d.scenes)
+options('diag',Object.keys(d.diagnostics).map(k=>[k,k]),()=>{
+  const k=$('diag').value;$('diagnostic').src=d.diagnostics[k];$('diagnostic').alt=k+' 实测截图'
+})
+table('dxTable',['诊断场景','提交帧数'],Object.entries(d.dxdiag).filter(([k])=>k.startsWith('Direct3D')).map(([k,n])=>[k,n]))
+let active
+const S=(name,attrs,label)=>{
+  const node=document.createElementNS('http://www.w3.org/2000/svg',name)
+  for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v)
+  if(label!==undefined)node.textContent=label
+  $('plot').append(node)
+}
+function redraw(){
+  const chart=$('plot'), w=chart.getBoundingClientRect().width, h=190, data=active.timeline
+  if(!w)return
+  chart.replaceChildren()
+  const i=+$('second').value, hi=Math.ceil(Math.max(...data.map(r=>r[3]))/5)*5, lo=0
+  const x=n=>38+(w-66)*(n/(data.length-1||1)), y=v=>h-28-(h-42)*(v-lo)/(hi-lo)
+  for(let n=0;n<=4;n++){
+    const val=hi*n/4
+    S('line',{x1:38,x2:w-28,y1:y(val),y2:y(val),stroke:'var(--rule)'})
+    S('text',{x:32,y:y(val)+4,'text-anchor':'end'},+fixed(val))
+  }
+  const nt=w>400?5:3
+  for(let j=0;j<nt;j++){
+    const n=Math.round(j*(data.length-1)/(nt-1))
+    S('text',{x:x(n),y:h-7,'text-anchor':'middle'},data[n][0]+'s')
+  }
+  S('line',{x1:x(i),x2:x(i),y1:y(0),y2:y(hi),stroke:'var(--faint)','stroke-dasharray':'2 3'})
+  for(const [col,color,dash] of [[3,'var(--peak)','none'],[2,'var(--brand)','5 3']]){
+    const points=data.map((r,n)=>fixed(x(n))+','+fixed(y(r[col]))).join(' ')
+    S('polyline',{points,fill:'none',stroke:color,'stroke-width':1.8,'stroke-dasharray':dash})
+    S('circle',{cx:x(i),cy:y(data[i][col]),r:3.6,fill:color})
+  }
+  const [s,n,avg,peak,end]=data[i]
+  $('second').setAttribute('aria-valuetext',s+' 至 '+(s+1)+' 秒')
+  write('point',s+'–'+(s+1)+' 秒内有 '+n+' 个间隔，平均 '+fixed(avg)+' 毫秒。其中最长为 '+fixed(peak,3)+' 毫秒，结束于 '+fixed(end,3)+' 秒。')
+}
+options('scene',list.map(([id,g])=>[id,g.title]),()=>{
+  const index=$('scene').selectedIndex
+  active=list[index][1]
+  $('capture').src=active.image;$('capture').alt=active.title+' 实测截图'
+  const windowSize=active.output?'　·　窗口 '+active.output.join(' × '):''
+  write('caption',active.title+'　·　截图 '+active.picture.join(' × ')+windowSize+'　·　'+count(active.frames)+' 个间隔')
+  write('stats',fixed(active.fps)+' 帧/秒　P95 为 '+fixed(active.p95_ms)+' 毫秒')
+  $('second').max=active.timeline.length-1
+  $('second').value=active.timeline.reduce((best,r,i,a)=>r[3]>a[best][3]?i:best,0)
+  document.querySelectorAll('#frameTable tbody tr').forEach((r,n)=>r.setAttribute('aria-current',n===index))
+  redraw()
+})
+$('second').addEventListener('input',redraw)
+new ResizeObserver(redraw).observe($('plot'))
+write('start',d.start[0]+' 次启动，从启动程序到任务栏出现的中位数为 '+fixed(d.start[1]/1000)+' 秒。空闲 CPU 占用中位数为单核的 '+fixed(d.start[2],1)+'%。')
+if(d.pipewire)write('audio','另用隔离的 PipeWire 服务检查 44.1 kHz 至 48 kHz 的输出，左右声道和距离衰减通过。')
+options('app',Object.keys(d.games).map(k=>[k,k]),()=>{
+  const k=$('app').value;$('desktop').src=d.games[k];$('desktop').alt=k+' 实测截图'
+})
+table('classic',['程序','帧/秒','典型间隔 (ms)','最长 (ms)'],Object.entries(d.classic).map(([k,r])=>[k,fixed(r.fps),fixed(r.median_ms),fixed(r.max_ms)]))
+write('reuse','另做一次逐块对照，将 '+count(d.reuse[0])+' 个可复用的代码块重新翻译，与内存中保存的机器码和入口点比较，发现 '+d.reuse[1]+' 个差异。')
+write('documents','写字板保存并重开中文 DOC 和 RTF 后，文字核对通过。画图重开 BMP 后，比对的 '+count(d.pixels)+' 个像素全部一致。DOS 通过了键鼠、DPMI 和 VGA 13h 模式检查。按 BIOS 时钟测得虚拟垂直回扫频率为 '+fixed(d.dos.virtual_hz)+' Hz，该频率只描述客机模拟时序。')
+table('sdl',['SDL 1.2.15','程序帧/秒','宿主帧/秒','P95 (ms)','超过 25 ms'],d.sdl.map(([k,a,b,p,n])=>[k,a===null?'—':fixed(a),fixed(b),fixed(p),n]))
+table('actions',['操作','每组次数','关闭复用 (ms)','启用复用 (ms)','节省时间','可见响应 (ms)'],d.actions.map(([k,n,a,b,v])=>[k,n,fixed(a,1),fixed(b,1),a?fixed(100*(1-b/a),1)+'%':'—',v===null?'—':fixed(v,1)]))
+table('io',['每次请求 (B)','写入 (MiB/s)','读取 (MiB/s)'],d.io)
+table('states',['应用','保存 (ms)','恢复 (ms)'],d.save)
+table('bench',['测试','FEX (ms)','Unicorn (ms)','用时比'],d.bench.map(([k,a,b])=>[k,a,b,fixed(b/a)+'×']))
+write('stages',d.stages.length+' 项检查全部完成，总用时 '+duration(d.duration)+'。')
+table('records',['检查项目','结果','用时'],d.stages.map(([k,t])=>[k,'通过',duration(t)]))
+write('digest','neo98-host SHA-256　'+d.digest)
+</script>
+</body>
+</html>

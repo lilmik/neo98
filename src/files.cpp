@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "win98_ansi.h"
 #include "files.h"
 #include "system_tree.h"
 #include "volume.h"
@@ -31,8 +32,17 @@ TimeStamp CurrentTime(){return clock_provider?clock_provider():TimeStamp{0x21,0,
 TimeStamp AccessTime(TimeStamp value){value.time=0;value.hundredths=0;return value;}
 TimeStamp WriteTime(TimeStamp value){value.hundredths=0;return value;}
 unsigned Fold(unsigned c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+// Slot zero holds C:. Every new node claims the first unused slot and
+// consumes an identity, even on reuse. A tombstone keeps its old slot.
+// Thus no occupied slot can reach next_identity. Keep allocation scans
+// at full capacity so the first unused slot can still be claimed.
+U ScanLimit(U capacity, unsigned long long next_identity)
+{
+    return next_identity < capacity ? U(next_identity) : capacity;
+}
 bool Equal(const char *a, const char *b)
 {
+    if (Win98Ansi::Active()) return Win98Ansi::Same(a, b);
     while (*a && Win98ShortAlias::NameFold((unsigned char)*a) == Win98ShortAlias::NameFold((unsigned char)*b))
         ++a, ++b;
     return *a == *b;
@@ -207,7 +217,7 @@ bool Store::Live(U node) const
 bool Store::Forget(U node) const
 {
     bool kept = Opened(node);
-    for (U i = 1; i < capacity; ++i)
+    for (U i = 1, end = ScanLimit(capacity, next_identity); i < end; ++i)
         if (nodes[i].used && nodes[i].parent == node && !Forget(i))
             kept = true;
     if (kept)
@@ -245,7 +255,7 @@ void Store::Sync(U directory) const
     if (stamp == nodes[directory].stamp)
         return;
     nodes[directory].stamp = stamp;
-    for (U i = 1; i < capacity; ++i)
+    for (U i = 1, end = ScanLimit(capacity, next_identity); i < end; ++i)
     {
         if (!nodes[i].used || nodes[i].parent != directory || !nodes[i].upper)
             continue;
@@ -443,7 +453,7 @@ U Store::Borrow(U parent, const char *name) const
     char directory[260], path[260];
     if (!Path(parent, directory) || strlen(directory) + strlen(name) + 2 > sizeof path)
         return Invalid;
-    snprintf(path, sizeof path, "%s%s%s", directory, directory[strlen(directory) - 1] == '\\' ? "" : "\\", name);
+    snprintf(path, sizeof path, "%s%s%s", directory, Win98Ansi::LastSlash(directory) == directory + strlen(directory) - 1 ? "" : "\\", name);
     SystemTree::Entry entry;
     if (!backend->Find(path, entry))
         return Invalid;
@@ -482,7 +492,7 @@ U Store::Adopt(U parent, const char *name) const
     char directory[260], path[260];
     if (!Path(parent, directory) || strlen(directory) + strlen(name) + 2 > sizeof path)
         return Invalid;
-    snprintf(path, sizeof path, "%s%s%s", directory, directory[strlen(directory) - 1] == '\\' ? "" : "\\", name);
+    snprintf(path, sizeof path, "%s%s%s", directory, Win98Ansi::LastSlash(directory) == directory + strlen(directory) - 1 ? "" : "\\", name);
     Volume::Entry entry;
     if (!backend->Find(path, entry))
         return Invalid;
@@ -531,7 +541,7 @@ void Store::Fill(U directory) const
     for (U index = 0; backend->Child(path, index, entry); ++index)
     {
         bool known = false;
-        for (U i = 1; i < capacity && !known; ++i)
+        for (U i = 1, end = ScanLimit(capacity, next_identity); i < end && !known; ++i)
             known = nodes[i].used && nodes[i].parent == directory &&
                     (Equal(nodes[i].name, entry.name) || (*nodes[i].alias && Equal(nodes[i].alias, entry.name)));
         if (!known)
@@ -554,7 +564,7 @@ void Store::Populate(U directory) const
     for (U index = 0; backend->Child(path, index, entry); ++index)
     {
         bool known = false;
-        for (U i = 1; i < capacity && !known; ++i)
+        for (U i = 1, end = ScanLimit(capacity, next_identity); i < end && !known; ++i)
             known = nodes[i].used && nodes[i].parent == directory &&
                     (Equal(nodes[i].name, entry.name) || (*nodes[i].alias && Equal(nodes[i].alias, entry.name)));
         if (!known)
@@ -678,7 +688,7 @@ void Store::Notify(U directory, U change) const
 U Store::Child(U parent, const char *name) const
 {
     U alias = Invalid;
-    for (U i = 1; i < capacity; ++i)
+    for (U i = 1, end = ScanLimit(capacity, next_identity); i < end; ++i)
     {
         if (!nodes[i].used || nodes[i].parent != parent)
             continue;
@@ -719,8 +729,9 @@ U Store::Lookup(const char *path, U &node) const
         U n = 0;
         while (*p && *p != '\\')
         {
-            if (n == 255)
-                return 206;
+            bool pair = Win98Ansi::Pair(p);
+            if (n + (pair ? 2 : 1) > 255) return 206;
+            if (pair) part[n++] = *p++;
             part[n++] = *p++;
         }
         part[n] = 0;
@@ -746,7 +757,7 @@ U Store::Parent(const char *path, U &parent, const char *&name) const
 {
     if (!path || strlen(path) >= 260)
         return 206;
-    const char *slash = strrchr(path, '\\');
+    const char *slash = Win98Ansi::LastSlash(path);
     if (!slash || !slash[1])
         return 5;
     char folder[260];
@@ -772,7 +783,7 @@ U Store::New(U parent, const char *name, U attributes, U &node)
     // A tombstone hides a tree entry the guest removed; recreating that name
     // reuses its slot, so the tree cannot reappear underneath the new file.
     bool hidden = false;
-    for (U i = 1; i < capacity; ++i)
+    for (U i = 1, end = ScanLimit(capacity, next_identity); i < end; ++i)
         if (nodes[i].used && nodes[i].tombstone && nodes[i].parent == parent && Equal(nodes[i].name, name))
         {
             nodes[i] = Node{};
@@ -1146,7 +1157,7 @@ U Store::Rename(const char *source, const char *destination, bool replace)
     // DeleteFile(target) + MoveFile(temp, target) when it replaces a file of
     // the tree).
     bool hidden = replaced_tree;
-    for (U i = 1; i < capacity; ++i)
+    for (U i = 1, end = ScanLimit(capacity, next_identity); i < end; ++i)
         if (i != id && nodes[i].used && nodes[i].tombstone && nodes[i].parent == parent && Equal(nodes[i].name, name))
         {
             nodes[i] = Node{};
@@ -1168,7 +1179,7 @@ U Store::Rename(const char *source, const char *destination, bool replace)
         const U end = strlen(to);
         if (end + strlen(name) + 2 > sizeof to)
             return 206;
-        snprintf(to + end, sizeof to - end, "%s%s", to[end - 1] == '\\' ? "" : "\\", name);
+        snprintf(to + end, sizeof to - end, "%s%s", Win98Ansi::LastSlash(to, end) == to + end - 1 ? "" : "\\", name);
         if (const U e = Provider(id)->Rename(from, to))
             return e;
         Drop(id);
@@ -1231,7 +1242,7 @@ U Store::Enumerate(U directory, U index, U &node) const
     if (!index && Live(directory))
         Sync(directory);
     Populate(directory);
-    for (U i = 1; i < capacity; ++i)
+    for (U i = 1, end = ScanLimit(capacity, next_identity); i < end; ++i)
         if (nodes[i].used && !nodes[i].tombstone && nodes[i].parent == directory && !index--)
         {
             node = i;
@@ -1245,12 +1256,14 @@ U Store::EnumerateNext(U directory, U &cursor, U &node) const
     if (!cursor && Live(directory)) Sync(directory);
     Populate(directory);
     if (!cursor) cursor=1;
-    while (cursor<capacity) {
+    const U end = ScanLimit(capacity, next_identity);
+    while (cursor<end) {
         const U i=cursor++;
         if (nodes[i].used && !nodes[i].tombstone && nodes[i].parent==directory) {
             node=i;return 0;
         }
     }
+    if (cursor < capacity) cursor = capacity;
     return 18;
 }
 U Store::Seed(const char *absolute, const void *data, U size)
@@ -1309,7 +1322,7 @@ U Session::FullPath(const char *path, char (&out)[260]) const
         Directory(letter, base);
     strcpy(input, base);
     U n = strlen(input);
-    if (!slash && input[n - 1] != '\\')
+    if (!slash && Win98Ansi::LastSlash(input) != input + n - 1)
         input[n++] = '\\';
     strcpy(input + n, p);
     out[0] = letter;
@@ -1327,6 +1340,12 @@ U Session::FullPath(const char *path, char (&out)[260]) const
         U size = 0;
         while (*p && *p != '\\' && *p != '/')
         {
+            if (Win98Ansi::Pair(p))
+            {
+                if (size > 253) return 206;
+                part[size++] = *p++; part[size++] = *p++;
+                continue;
+            }
             unsigned char c = *p++;
             if (c < 32 || c == ':' || c == '"' || c == '*' || c == '?' || c == '<' || c == '>' || c == '|')
                 return 123;
@@ -1339,9 +1358,8 @@ U Session::FullPath(const char *path, char (&out)[260]) const
             continue;
         if (!strcmp(part, ".."))
         {
-            while (end > 3 && out[--end] != '\\')
-            {
-            }
+            const char *separator = Win98Ansi::LastSlash(out, end);
+            end = separator && separator > out + 2 ? U(separator - out) : 3;
             out[end] = 0;
             continue;
         }
@@ -1773,10 +1791,11 @@ U Session::Write(U handle, const void *data, U size, U &done)
     U e = store.Promote(h->node);
     if (e)
         return e;
+    Volume::Backend *backend = nullptr;
+    char path[260];
     if (n.upper)
     {
-        auto *backend = store.Provider(h->node);
-        char path[260];
+        backend = store.Provider(h->node);
         if (!backend || !store.Path(h->node, path))
             return 3;
         U written = 0;
@@ -1800,10 +1819,19 @@ U Session::Write(U handle, const void *data, U size, U &done)
         memcpy(n.data + h->cursor->position, data, size);
     }
     h->cursor->position += size;
+    const U previous_attributes = n.attributes;
     n.attributes = (n.attributes & ~128u) | 32;
     done = size;
     n.times[2]=WriteTime(CurrentTime());
-    store.Persist(h->node);
+    // The file was already resolved for this write. Only the transition
+    // to ARCHIVE changes its attributes. Keep publishing the new time for
+    // every write, including the ones observed through another handle.
+    if (backend)
+    {
+        if (previous_attributes != n.attributes)
+            backend->SetAttributes(path, n.attributes);
+        backend->SetTimes(path, n.times);
+    }
     store.Notify(n.parent, ChangeSize | ChangeLastWrite);
     return 0;
 }

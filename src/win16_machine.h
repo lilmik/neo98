@@ -49,6 +49,8 @@ struct Application::Win16Module
     // KiB behind its descriptor, so the local heap can grow the way the
     // default notification of KRNL386 grows it.
     unsigned instance_bytes = 0;
+    // Local32Init extends DGROUP past the normal 16-bit local heap.
+    unsigned local32_bytes = 0;
     unsigned references = 0;
     unsigned segments = 0;
     // By segment number, one based, so the tables hold `segments + 1` words.

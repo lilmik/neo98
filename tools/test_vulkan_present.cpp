@@ -7,6 +7,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <thread>
 #include <vector>
 int main()
@@ -17,6 +18,31 @@ int main()
     XMapWindow(display, window); XSync(display, False);
     auto *gpu = HostVulkan::Install();
     if (!gpu || !HostVulkan::AttachX11(display, window)) { XDestroyWindow(display, window); XCloseDisplay(display); return 77; }
+    // Cycle all 256 palette entries without touching the pixel indices.
+    // Compare actual X11 pixels, including the padded rows, after each flip.
+    std::vector<unsigned char> indices(259 * 256, 0x88);
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x) indices[y * 259 + x] = (x + 3 * y) & 255;
+    const auto original = indices;
+    assert(!HostVulkan::CanPresentIndexed(256, 256, 255));
+    assert(HostVulkan::CanPresentIndexed(256, 256, 259));
+    for (unsigned phase : {0u, 19u, 255u})
+    {
+        unsigned palette[256];
+        for (unsigned i = 0; i < 256; ++i)
+        {
+            unsigned v = (i + phase) & 255;
+            palette[i] = (v << 16) | ((v ^ 0x49) << 8) | (255 - v);
+        }
+        assert(HostVulkan::PresentIndexed(indices.data(), 256, 256, 259, palette, 256, 256, 256, 256));
+        std::this_thread::sleep_for(std::chrono::milliseconds(40)); XSync(display, False);
+        auto *image = XGetImage(display, window, 0, 0, 256, 256, AllPlanes, ZPixmap); assert(image);
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x)
+                assert((XGetPixel(image, x, y) & 0xffffff) == palette[indices[y * 259 + x]]);
+        assert(indices == original);
+        XDestroyImage(image);
+    }
     for (unsigned bits : {16u, 32u})
     {
         std::vector<unsigned char> memory(256 * 256 * (bits / 8), 0xa5);
@@ -69,9 +95,32 @@ int main()
         assert(HostVulkan::Present(memory.data(), 256, 256));
         gpu->Sync(surface, true);
         assert(!HostVulkan::CanPresent(memory.data()));
+        // Simulate an unkeyed DirectDraw stretch onto the back buffer.
+        std::vector<unsigned char> input(37 * 29 * (bits / 8));
+        Gpu::Surface source = surface;
+        source.bits = input.data(); source.width = 37; source.height = 29;
+        source.pitch = source.width * (bits / 8);
+        for (unsigned i = 0; i < input.size(); ++i)
+            input[i] = (i * 59 + i / 73) & (bits == 16 && (i & 1) ? 127 : bits == 32 && i % 4 == 3 ? 0 : 255);
+        const int src[] = {0, 0, 37, 29}, dst[] = {0, 0, 256, 256};
+        assert(gpu->BlitColor(surface, dst, &source, src, 0, true));
+        assert(HostVulkan::CanPresent(memory.data()));
+        assert(HostVulkan::Present(memory.data(), 256, 256));
+        gpu->Sync(surface, false);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40)); XSync(display, False);
+        image = XGetImage(display, window, 0, 0, 256, 256, AllPlanes, ZPixmap); assert(image);
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x)
+            {
+                const auto *p = input.data() + (y * 29 / 256) * source.pitch + (x * 37 / 256) * (bits / 8);
+                assert(!memcmp(p, memory.data() + y * surface.pitch + x * (bits / 8), bits / 8));
+                assert((XGetPixel(image, x, y) & 0xffffff) == Win98DisplayModes::Pixel(reference, x, y));
+            }
+        XDestroyImage(image);
+        gpu->Release(input.data(), input.size());
         gpu->Release(surface.bits, memory.size());
     }
     HostVulkan::Detach();
     XDestroyWindow(display, window); XCloseDisplay(display);
-    puts("VULKAN PRESENT PASS: exact RGB555/RGB888 pixels, no presentation readback, resize, CPU lock, detach");
+    puts("VULKAN PRESENT PASS: palette cycling, RGB555/RGB888 stretch, no presentation readback, resize, CPU lock, detach");
 }

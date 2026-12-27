@@ -3,6 +3,7 @@
 #include "host_savestate.h"
 #include "host_state_window_linux.h"
 #include "host_machine_state.h"
+#include "host_game_machine_command_linux.h"
 #include "linux_session.h"
 #include <filesystem>
 namespace LinuxHost
@@ -32,7 +33,7 @@ class States
         return app && app->DosVmProcess() ? (X86::Application::DosSettingsStateOpen() ? HostMachineState::DosUi() : HostMachineState::Dos())
                                           : HostMachineState::Windows();
     }
-    static std::string Revision() { const char *v = getenv("NEO98_REVISION"); return v && *v ? v : "linux-x64"; }
+    static std::string Revision() { return StateRevision(); }
     HostSaveState::Context Context() const
     {
         HostSaveState::Context context;

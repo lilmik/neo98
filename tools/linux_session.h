@@ -1,5 +1,8 @@
 #ifdef NEO98_RUNTIME_CONTENT
 #include "host_windows_data.h"
+#ifdef NEO98_WITH_CHS_FONTS
+#include "host_chinese_font.h"
+#endif
 #include "host_windows_state_data.h"
 #endif
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -33,6 +36,16 @@
 
 namespace LinuxHost
 {
+inline const char *InstallationRoot(int argc, char **argv)
+{
+    const auto tree = SystemTreeHost::Scan(argc, argv);
+    if (tree.root) return tree.root;
+    // A bare --system-tree mounts the default installation under a write layer.
+    for (int i = 1; i < argc; ++i)
+        if (!strcmp(argv[i], "--system-tree")) return SystemTreeHost::DefaultRoot();
+    const auto drives = HostVolume::Scan(argc, argv);
+    return drives.drive_c ? drives.drive_c : HostVolume::DefaultDriveC();
+}
 struct Options
 {
     std::string exe = "C:\\WINDOWS\\EXPLORER.EXE", command, font, screenshot, game_machine, load_state;
@@ -157,7 +170,11 @@ inline bool Parse(int argc, char **argv, Options &out)
 }
 inline void Help(bool window)
 {
+#ifdef __aarch64__
+    printf("Neo98 on Linux ARM64, FEXCore + Unicorn\n"
+#else
     printf("Neo98 on Linux x64, native x86 execution\n"
+#endif
            "Usage: %s --exe 'C:\\WINDOWS\\NOTEPAD.EXE' [options]\n"
            "  --drive-c FOLDER       Drive C:; defaults to NEO98_WIN98_ROOT or build/win98-c\n"
            "  --game-machine FOLDER  Start a game machine\n"
@@ -265,15 +282,12 @@ class Session
     bool Start(bool allow_forward = false, std::function<bool()> before_mount = {}, std::function<int(X86::Application &, const unsigned short *)> before_start = {})
     {
         verbose = !options.quiet;
-        auto tree = SystemTreeHost::Scan(argc, argv);
+        Files::TraceWrites = verbose || getenv("NEO98_TRACE_WRITES");
         const auto drives = HostVolume::Scan(argc, argv);
         // --system-tree without a folder is the Win98 folder of setup (or of
         // NEO98_WIN98_ROOT), as on macOS: a --drive-c beside it is the write
         // layer above that folder.
-        bool tree_named = false;
-        for (int i = 1; i < argc; ++i) tree_named |= !strcmp(argv[i], "--system-tree");
-        const char *root = tree.root ? tree.root : tree_named ? SystemTreeHost::DefaultRoot()
-                         : drives.drive_c ? drives.drive_c : HostVolume::DefaultDriveC();
+        const char *root = InstallationRoot(argc, argv);
         if (!drives.ram)
         {
             const char *drive = drives.drive_c ? drives.drive_c : root;
@@ -310,14 +324,21 @@ class Session
             locked_root = drive;
         }
         if (before_mount && !before_mount()) return false;
+#ifdef NEO98_WITH_CHS_FONTS
+        if (!HostWindowsData::PrimeAnsi(drives.ram ? nullptr : root)) return false;
+#endif
         if (!SystemTreeHost::Mount(root) || !HostVolume::Mount(drives, root))
         { fprintf(stderr, "Could not open drive C: %s\n", root); return false; }
 #ifdef NEO98_RUNTIME_CONTENT
         {
             Files::Session files(Files::System()); std::string error;
-            if (!HostWindowsData::Load([&](const char *path, HostWindowsData::Bytes &bytes) {
+            auto read = [&](const char *path, HostWindowsData::Bytes &bytes) {
                 return HostRegistry::ReadGuestFile(files, path, bytes);
-            }, error)) { fprintf(stderr, "Neo98: %s\n", error.c_str()); return false; }
+            };
+            if (!HostWindowsData::Load(read, error)) { fprintf(stderr, "Neo98: %s\n", error.c_str()); return false; }
+#ifdef NEO98_WITH_CHS_FONTS
+            if (!HostChineseFont::Load(read, error)) { fprintf(stderr, "Neo98: %s\n", error.c_str()); return false; }
+#endif
         }
         // A saved machine names the imported tables instead of carrying
         // them, as on macOS (MachineState::ImportedRegion).
@@ -455,7 +476,11 @@ class Session
     void Report(const char *reason, X86::Application &process)
     {
         auto report = std::make_unique<CrashReport::Report>();
+#ifdef __aarch64__
+        CrashFiles::Describe(*report, reason, "linux-arm64", argc, argv);
+#else
         CrashFiles::Describe(*report, reason, "linux-x64-native", argc, argv);
+#endif
         process.CollectCrashReport(*report); int width, height; User::PixelsSize(width, height); char path[1024];
         CrashFiles::Write(*report, options.reports.c_str(), User::Pixels(), width, height, path, sizeof path);
     }

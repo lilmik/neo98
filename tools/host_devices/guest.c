@@ -339,7 +339,7 @@ static void attach_new_media(void)
         U known=0;for(U i=0;i<handled_count;++i)if(handled[i]==status.medium[j].id)known=1;
         if(known)continue;
         if(handled_count<AH_MAX_MEDIA)handled[handled_count++]=status.medium[j].id;
-        if(status.medium[j].letter)continue;
+        if(status.medium[j].letter||(status.medium[j].flags&AH_MEDIA_MANUAL))continue;
         AH_Request r;memset(&r,0,sizeof r);r.version=AH_VERSION;r.action=AH_ATTACH;r.id=status.medium[j].id;r.flags=1;
         U done=0;if(!DeviceIoControl(bridge,AH_IOCTL_ACTION,&r,sizeof r,0,0,&done,0))return;
         status.busy=1;

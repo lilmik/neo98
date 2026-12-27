@@ -464,7 +464,13 @@ def describe(unit, offset, table, depth=0):
         size = die.number('DW_AT_byte_size', 0)
         encoding = die.text('DW_AT_encoding') or ''
         kind = 'float' if 'float' in encoding else 'bool' if 'boolean' in encoding else 'int'
-        key = f'{kind}{size}' + ('s' if 'signed' in encoding and 'unsigned' not in encoding else '')
+        # The state format uses int1s* for C strings (including literals
+        # in the read-only part of the image) and int1* for byte buffers.
+        # A plain char is unsigned by default on Linux AArch64. Keep its
+        # one-byte wire type consistent with the macOS and x86 hosts.
+        plain_char = size == 1 and die.text('DW_AT_name') == 'char'
+        signed = plain_char or ('signed' in encoding and 'unsigned' not in encoding)
+        key = f'{kind}{size}' + ('s' if signed else '')
         table.setdefault(key, {'kind': 'scalar', 'size': size, 'name': die.text('DW_AT_name')})
     elif tag == 'DW_TAG_enumeration_type':
         size = die.number('DW_AT_byte_size', 4)
@@ -591,7 +597,9 @@ def source_objects(binary):
 def load_unit(item):
     source, obj = item
     CACHE.mkdir(parents=True, exist_ok=True)
-    stamp = hashlib.sha256((obj.name + str(Path(__file__).stat().st_mtime_ns) + ','.join(sorted(ADDRESSES))).encode()).hexdigest()[:24]
+    digest = hashlib.sha256(obj.read_bytes())
+    digest.update((obj.name + str(Path(__file__).stat().st_mtime_ns) + ','.join(sorted(ADDRESSES))).encode())
+    stamp = digest.hexdigest()[:24]
     cached = CACHE / f'{stamp}.pickle'
     if cached.exists():
         return pickle.loads(cached.read_bytes())

@@ -2,11 +2,15 @@
 // Copyright (C) 2026 Andreas Horvath
 #pragma once
 #include "../src/windows_runtime_data.h"
+#include "../src/win98_ansi.h"
 #include <cstring>
 #include <algorithm>
 #include <string>
 #include <vector>
 #include <cstdint>
+#ifdef NEO98_WITH_CHS_FONTS
+#include <fstream>
+#endif
 
 // This reader supports the Windows 98 SE table layout. Resource payloads are
 // never build inputs. Every read comes from the mounted user's installation.
@@ -209,8 +213,33 @@ inline bool codePage(const Bytes &data) {
 }
 inline void word(Bytes &out, unsigned v) { out.push_back(v); out.push_back(v >> 8); }
 inline void dword(Bytes &out, unsigned v) { word(out, v); word(out, v >> 16); }
-// CP1252 is read from the installed NLS file, including punctuation above ASCII.
+// Retain the code page separately from the temporary KERNEL32 buffer.
+inline Bytes ansiBytes;
+#ifdef NEO98_WITH_CHS_FONTS
+// Linux receives UTF-8 paths before the guest filesystem, which must read
+// the root directory before Load() can identify the language of KERNEL32.
+// Use the marker and NLS data from that installation for both operations.
+inline bool PrimeAnsi(const char *root)
+{
+    Win98Ansi::dbcs = {};
+    if (!root || !*root) return true;
+    std::string page;
+    std::ifstream marker(std::string(root) + "/.neo98-ansi");
+    if (!std::getline(marker, page) || page != "936") return true;
+    std::ifstream source(std::string(root) + "/WINDOWS/SYSTEM/CP_936.NLS",
+                         std::ios::binary | std::ios::ate);
+    const auto size = source.tellg();
+    if (size <= 0 || size > 2 * 1024 * 1024) return false;
+    ansiBytes.resize(size);
+    if (!source.seekg(0).read(reinterpret_cast<char *>(ansiBytes.data()), size)) return false;
+    Win98Nls::Table table{ansiBytes.data(), unsigned(ansiBytes.size())};
+    if (!table.Valid() || !table.Multibyte() || table.Wide(0xd6d0) != 0x4e2d) return false;
+    Win98Ansi::dbcs = table;
+    return true;
+}
+#endif
 inline unsigned wide(unsigned c) {
+    if (Win98Ansi::Active()) return Win98Ansi::dbcs.Wide(c);
     unsigned at = (OriginalCodePage1252[8] | unsigned(OriginalCodePage1252[9]) << 8 | unsigned(OriginalCodePage1252[10]) << 16 | unsigned(OriginalCodePage1252[11]) << 24) * 2 + c * 2;
     return at + 1 < OriginalCodePage1252.size ? OriginalCodePage1252[at] | unsigned(OriginalCodePage1252[at + 1]) << 8 : 0;
 }
@@ -220,7 +249,11 @@ inline bool menuItems(Reader &r, unsigned &at, Bytes &out, unsigned depth) {
         unsigned flags = r.get(at, 2); at += 2; word(out, flags);
         if (!(flags & 16)) { word(out, r.get(at, 2)); at += 2; }
         unsigned c;
-        do { c = r.get(at++, 1); word(out, wide(c)); } while (c && r.ok);
+        do {
+            c = r.get(at++, 1);
+            if (Win98Ansi::Lead(c) && r.get(at, 1)) c = (c << 8) | r.get(at++, 1);
+            word(out, wide(c));
+        } while (c && r.ok);
         if ((flags & 16) && !menuItems(r, at, out, depth + 1)) return false;
         if (flags & 128) return r.ok;
     }
@@ -237,7 +270,11 @@ inline void dialogString(Reader &r, unsigned &at, Bytes &out, bool klass = false
     std::string text;
     while ((c = r.get(at++, 1)) && r.ok) text.push_back(char(c));
     if (klass && text == "msctls_trackbar") text = "msctls_trackbar32";
-    for (unsigned char ch : text) word(out, wide(ch));
+    for (size_t i = 0; i < text.size(); ++i) {
+        unsigned code = (unsigned char)text[i];
+        if (Win98Ansi::Lead(code) && i + 1 < text.size()) code = (code << 8) | (unsigned char)text[++i];
+        word(out, wide(code));
+    }
     word(out, 0);
 }
 inline Bytes dialog(const Bytes &data) {
@@ -304,6 +341,15 @@ template<class Read> bool Load(Read read, std::string &error) {
     std::memset(Win98MessageTable::Data, 0, sizeof Win98MessageTable::Data);
     std::memcpy(Win98MessageTable::Data, messages.data(), messages.size());
     Win98MessageTable::Bytes = unsigned(messages.size()); Win98MessageTable::Language = language;
+    Win98Ansi::dbcs = {};
+    ansiBytes.clear();
+    if (language == 0x804) {
+        if (!file("CP_936.NLS", ansiBytes)) return false;
+        const Win98Nls::Table table{ansiBytes.data(), unsigned(ansiBytes.size())};
+        if (!table.Valid() || !table.Multibyte() || table.Wide(0xd6d0) != 0x4e2d)
+            return invalid("CP_936.NLS");
+        Win98Ansi::dbcs = table;
+    }
     if (!loadKernelNames(kernel) || OriginalLanguageNames.empty() || OriginalCountryNames.empty())
         return invalid("KERNEL32.DLL names");
     // The OEM bytes of a computer name: movzx eax,al / mov al,[eax+table] for
@@ -311,18 +357,32 @@ template<class Read> bool Load(Read read, std::string &error) {
     // table of the ANSI bytes from 80h up stands before it.
     unsigned oem = kernel.peOperand({0x0f, 0xb6, 0xc0, 0x8a, 0x80, -1, -1, -1, -1, 0xeb, 0x0d, 0x3c, 0x80,
                                      0x72, 0x09, 0x0f, 0xb6, 0xc0, 0x8a, 0x80}, 5);
-    if (!oem) oem = 0x5a500;
-    if (
-        !copy(OriginalComputerAnsiHigh, kernel.peData(oem - 128, 128)) ||
-        !copy(OriginalComputerOemBytes, kernel.peData(oem, 160)) || !kernel.ok) return invalid("KERNEL32.DLL");
+    const bool chs = language == 0x804;
+    if (chs) {
+        // Both OEMCP and ACP are 936. The SBCS tables aren't present on
+        // this edition. Preserve both bytes including ASCII-range trails.
+        for (unsigned i = 0; i < 128; ++i) {
+            OriginalComputerAnsiHigh[i] = OriginalComputerOemBytes[i + 32] = i + 128;
+            OriginalAtomUpper[i] = i + 128;
+        }
+        for (unsigned i = 0; i < 32; ++i) OriginalComputerOemBytes[i] = i;
+    } else {
+        if (!oem) oem = 0x5a500;
+        if (!copy(OriginalComputerAnsiHigh, kernel.peData(oem - 128, 128)) ||
+            !copy(OriginalComputerOemBytes, kernel.peData(oem, 160)) || !kernel.ok) return invalid("KERNEL32.DLL");
+    }
     if (!file("KRNL386.EXE", data)) return false;
     Reader krnl{data};
-    if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128)) || !krnl.ok) return invalid("KRNL386.EXE");
+    if (chs) krnl.ne();
+    else if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128))) return invalid("KRNL386.EXE");
+    if (!krnl.ok) return invalid("KRNL386.EXE");
     if (!file("GDI.EXE", data)) return false;
     Reader gdi{data};
-    if (!copy(OriginalGdiAnsiCharset, gdi.segment(11, 0x6ee, 512)) ||
-        !copy(Win98GdiPalette::DefaultColors, gdi.segment(11, 0x25da, 80)) ||
+    if (!copy(OriginalGdiAnsiCharset, gdi.segment(11, chs ? 0x769 : 0x6ee, 512)) ||
+        !copy(Win98GdiPalette::DefaultColors, gdi.segment(11, chs ? 0x2dd8 : 0x25da, 80)) ||
         !copy(Win98GdiPalette::HalftoneColors, gdi.segment(2, 0x118a, 1024)) || !gdi.ok) return invalid("GDI.EXE");
+    if (chs && (OriginalGdiAnsiCharset[65] != 65 || Win98GdiPalette::DefaultColors[1] != 0x80 ||
+                Win98GdiPalette::DefaultColors[19] != 0xffffff)) return invalid("GDI.EXE tables");
     if (!file("GDI32.DLL", data)) return false;
     Reader gdi32{data};
     // GetObjectType: movzx eax,[eax+table] / cmp byte [ebp-1],0 / je.
@@ -333,10 +393,25 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!offsets) offsets = 0x4791;
     if (!copy(OriginalGdiObjectTypes, gdi32.peData(types, 13)) ||
         !copy(OriginalGdiCurrentOffsets, gdi32.peData(offsets - 1, 8)) ||
-        !copy(OriginalGdiCharsetInfo, gdi32.peData(0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
+        !copy(OriginalGdiCharsetInfo, gdi32.peData(chs ? 0x20328 : 0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
+    if (chs && (OriginalGdiCharsetInfo[0][4] != 134 || OriginalGdiCharsetInfo[1][4] != 936 ||
+                OriginalGdiCharsetInfo[2][4] != (1u << 18))) return invalid("GDI32.DLL charset");
     if (!file("USER.EXE", data)) return false;
     std::vector<Resource> user;
     if (!resources(data, user)) return invalid("USER.EXE");
+    // NE RT_STRING stores 16 byte-counted ANSI strings per resource.
+    // Fetch these at startup so the accelerator letters also match the CD.
+    constexpr unsigned label_ids[] = {84,85,89,90,87,86,88,78,111};
+    std::memset(Win98UserResources::DialogLabels, 0, sizeof Win98UserResources::DialogLabels);
+    for (unsigned i = 0; i < 9; ++i) {
+        const unsigned id = label_ids[i];
+        const auto &block = find(user, 6, (id >> 4) + 1);
+        size_t at = 0;
+        for (unsigned j = 0; j < (id & 15) && at < block.size(); ++j)
+            at += 1 + block[at];
+        if (at < block.size() && block[at] && block[at] <= block.size() - at - 1)
+            std::memcpy(Win98UserResources::DialogLabels[i], &block[at + 1], block[at]);
+    }
     for (const auto &r : OriginalImageResources) {
         const Bytes &found = find(user, r.type, r.id, r.name);
         if (!r.length) { if (!copy(const_cast<unsigned char *>(r.data), r.size, found)) return invalid("USER.EXE resources"); continue; }
@@ -347,7 +422,8 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!copy(OriginalSystemMenu1, menu(find(user, 4, 1))) || !copy(OriginalSystemMenu2, menu(find(user, 4, 2))) ||
         !copy(OriginalEditMenu, menu(find(user, 4, 3)))) return invalid("USER.EXE menus");
     Reader usr{data};
-    if (!copy(Win98UserResources::StripCalls, usr.segment(21, 0xb87, 364)) || !usr.ok) return invalid("USER.EXE OEM strip");
+    if (!copy(Win98UserResources::StripCalls, usr.segment(21, chs ? 0xfcb : 0xb87, 364)) || !usr.ok ||
+        (chs && Win98UserResources::StripIndex(1, 0) != 0)) return invalid("USER.EXE OEM strip");
     const auto &group = find(user, 14, 105); Reader icons{group};
     unsigned count = icons.get(4, 2);
     if (count > 32) return invalid("USER.EXE icon group");
@@ -484,6 +560,7 @@ template<class Read> bool Load(Read read, std::string &error) {
     // locales that use them; only while the locales are read.
     std::deque<Bytes> pages;
     const auto page = [&](unsigned number) -> const Bytes * {
+        if (number == 936 && Win98Ansi::Active()) return &ansiBytes;
         Bytes table;
         const std::string path = "C:\\WINDOWS\\SYSTEM\\CP_" + std::to_string(number) + ".NLS";
         if (!read(path.c_str(), table) || table.size() < 64) return nullptr;

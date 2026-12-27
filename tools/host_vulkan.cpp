@@ -78,11 +78,20 @@ class Vulkan final : public Gpu::Backend
     VkDescriptorSetLayout descriptors = VK_NULL_HANDLE;
     VkDescriptorPool descriptor_pool = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout blit_descriptors = VK_NULL_HANDLE;
+    VkPipelineLayout blit_layout = VK_NULL_HANDLE;
+    VkPipeline blit_pipeline = VK_NULL_HANDLE;
+    static constexpr unsigned BlitLimit = 128;
+    const bool blits_enabled = !getenv("NEO98_VULKAN_NO_BLIT");
+    unsigned blit_sets = 0;
     VkRenderPass pass = VK_NULL_HANDLE;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
     Image color, depth_image;
     Buffer pixels, depth_pixels;
+    Image indexed_image;
+    Buffer indexed_upload;
+    int indexed_width = 0, indexed_height = 0;
     struct CachedColor
     {
         Image image;
@@ -150,7 +159,7 @@ class Vulkan final : public Gpu::Backend
     bool staging_current = false;
     char name[320] = {};
     unsigned long long submitted = 0, draw_count = 0, pipeline_count = 0, texture_uploads = 0, readbacks = 0,
-                       descriptor_count = 0;
+                       descriptor_count = 0, blit_count = 0;
 
     bool Good(VkResult result, const char *operation)
     {
@@ -312,6 +321,13 @@ class Vulkan final : public Gpu::Backend
                 Texture::Encode16<6>(input, target);
             else
                 Texture::Encode16<5>(input, target);
+            dirty = false;
+            ++readbacks;
+            return;
+        }
+        if (Texture::PlainBGRA(target))
+        {
+            Texture::SwapRB32(input, width * 4, target.bits, target.pitch, width, height, target.a_mask != 0, 0);
             dirty = false;
             ++readbacks;
             return;
@@ -1100,6 +1116,8 @@ class Vulkan final : public Gpu::Backend
             Wait();
             desktop.reset();
             buffers.reset();
+            Drop(indexed_image);
+            Drop(indexed_upload);
             DropTarget();
             for (auto &t : textures)
                 Drop(t->image);
@@ -1111,6 +1129,9 @@ class Vulkan final : public Gpu::Backend
                 Drop(b);
             for (auto &p : pipelines)
                 vkDestroyPipeline(device, p.second, nullptr);
+            if (blit_pipeline) vkDestroyPipeline(device, blit_pipeline, nullptr);
+            if (blit_layout) vkDestroyPipelineLayout(device, blit_layout, nullptr);
+            if (blit_descriptors) vkDestroyDescriptorSetLayout(device, blit_descriptors, nullptr);
             for (auto &s : samplers)
                 vkDestroySampler(device, s.second, nullptr);
             if (framebuffer)
@@ -1156,8 +1177,8 @@ class Vulkan final : public Gpu::Backend
         if (getenv("NEO98_GPU_STATS"))
             fprintf(stderr,
                     "VULKAN STATS batches=%llu draws=%llu pipelines=%llu texture_uploads=%llu readbacks=%llu "
-                    "descriptors=%llu\n",
-                    submitted, draw_count, pipeline_count, texture_uploads, readbacks, descriptor_count);
+                    "descriptors=%llu blits=%llu\n",
+                    submitted, draw_count, pipeline_count, texture_uploads, readbacks, descriptor_count, blit_count);
     }
     bool Open()
     {
@@ -1331,10 +1352,10 @@ class Vulkan final : public Gpu::Backend
         dli.pBindings = bindings;
         if (!Good(vkCreateDescriptorSetLayout(device, &dli, nullptr, &descriptors), "descriptor layout"))
             return false;
-        VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384},
+        VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16384 + BlitLimit},
                                         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3072}};
         VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dpi.maxSets = 1024;
+        dpi.maxSets = 1024 + BlitLimit;
         dpi.poolSizeCount = 2;
         dpi.pPoolSizes = sizes;
         if (!Good(vkCreateDescriptorPool(device, &dpi, nullptr, &descriptor_pool), "descriptor pool"))
@@ -1399,6 +1420,23 @@ class Vulkan final : public Gpu::Backend
         return !getenv("NEO98_D3D_NO_VERTEX_SHADERS") && Program::Available();
     }
     bool Glide() const override { return !getenv("NEO98_NO_GLIDE"); }
+    unsigned ViewportLimit() const override
+    {
+        const auto &l = properties.limits;
+        return std::min({4096u, l.maxImageDimension2D, l.maxFramebufferWidth, l.maxFramebufferHeight,
+                         l.maxViewportDimensions[0], l.maxViewportDimensions[1]});
+    }
+  private:
+    bool RetainsColor(const Gpu::Surface &surface) const
+    {
+        return !color_invalid && width == surface.width && height == surface.height &&
+               target.bits == surface.bits && target.owner == surface.owner &&
+               target.handle == surface.handle && target.generation == surface.generation &&
+               target.bit_count == surface.bit_count && target.pitch == surface.pitch &&
+               target.r_mask == surface.r_mask && target.g_mask == surface.g_mask &&
+               target.b_mask == surface.b_mask && target.a_mask == surface.a_mask;
+    }
+  public:
     bool Begin(const Gpu::Surface &surface, const Gpu::Surface *z) override
     {
         if (active || failed || !surface.bits || surface.width <= 0 || surface.height <= 0 ||
@@ -1418,12 +1456,7 @@ class Vulkan final : public Gpu::Backend
             return false;
         if (width == surface.width && height == surface.height && !SelectColor(surface))
             return false;
-        const bool keep_color = !color_invalid && width == surface.width && height == surface.height &&
-                                target.bits == surface.bits && target.owner == surface.owner &&
-                                target.handle == surface.handle && target.generation == surface.generation &&
-                                target.bit_count == surface.bit_count && target.pitch == surface.pitch &&
-                                target.r_mask == surface.r_mask && target.g_mask == surface.g_mask &&
-                                target.b_mask == surface.b_mask && target.a_mask == surface.a_mask;
+        const bool keep_color = RetainsColor(surface);
         const bool keep_depth = !depth_invalid && width == surface.width && height == surface.height &&
                                 (z ? depth.bits == z->bits && depth.generation == z->generation : !has_depth);
         // DP2 command buffers often continue drawing the same unchanged
@@ -1448,10 +1481,17 @@ class Vulkan final : public Gpu::Backend
         target = surface;
         depth = z ? *z : Gpu::Surface{};
         has_depth = z != nullptr;
-        if (!keep_color && !Texture::Decode(surface, scratch))
-            return false;
         if (!keep_color)
-            memcpy(pixels.mapped, scratch.data(), scratch.size());
+        {
+            if (Texture::PlainBGRA(surface))
+                Texture::SwapRB32(surface.bits, surface.pitch, static_cast<unsigned char *>(pixels.mapped),
+                                  width * 4, width, height, surface.a_mask != 0, 255);
+            else
+            {
+                if (!Texture::Decode(surface, scratch)) return false;
+                memcpy(pixels.mapped, scratch.data(), scratch.size());
+            }
+        }
         auto *depth_values = static_cast<float *>(depth_pixels.mapped);
         auto *stencil = static_cast<unsigned char *>(depth_pixels.mapped) + size_t(width) * height * 4;
         unsigned zb = depth.z_bits ? depth.z_bits : depth.bit_count, bytes = (depth.bit_count + 7) / 8;
@@ -1471,6 +1511,7 @@ class Vulkan final : public Gpu::Backend
         if (!StartCommand() || !Good(vkResetDescriptorPool(device, descriptor_pool, 0), "descriptor reset"))
             return false;
         descriptor_sets.clear();
+        blit_sets = 0;
         for (auto &image : retired)
             Drop(image);
         retired.clear();
@@ -2001,7 +2042,58 @@ class Vulkan final : public Gpu::Backend
         buffers = std::move(made);
         return true;
     }
-    void Detach() { Wait(); desktop.reset(); buffers.reset(); }
+    void Detach()
+    {
+        Wait(); desktop.reset(); buffers.reset();
+        Drop(indexed_image); Drop(indexed_upload);
+        indexed_width = indexed_height = 0;
+    }
+    bool CanPresentIndexed(int w, int h, int pitch) const
+    {
+        return blits_enabled && desktop && !failed && w >= 256 && w <= 4096 && h > 0 && h <= 4093 && pitch >= w;
+    }
+    bool PresentIndexed(const unsigned char *bits, int w, int h, int pitch, const unsigned *palette,
+                        int ww, int wh, int cw, int ch)
+    {
+        if (!CanPresentIndexed(w, h, pitch) || !bits || !palette || cw <= 0 || ch <= 0 || active) return false;
+        Submit();
+        if (!Wait()) return false;
+        const bool fresh = w != indexed_width || h != indexed_height;
+        if (fresh)
+        {
+            Drop(indexed_image);
+            if (!MakeImage(indexed_image, w, h + 3, VK_FORMAT_R8_UNORM,
+                           VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_COLOR_BIT) ||
+                !MakeBuffer(indexed_upload, size_t(w) * (h + 3), VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) return false;
+            indexed_width = w;
+            indexed_height = h;
+        }
+        // The page may change palette without changing a single pixel.
+        // Copy exactly the valid bytes of each row, excluding any padding.
+        auto *p = static_cast<unsigned char *>(indexed_upload.mapped);
+        if (pitch == w) memcpy(p, bits, size_t(w) * h);
+        else for (int y = 0; y < h; ++y) memcpy(p + size_t(y) * w, bits + size_t(y) * pitch, w);
+        p += size_t(w) * h;
+        for (int i = 0; i < 256; ++i)
+        {
+            p[i] = (palette[i] >> 16) & 255;
+            p[w + i] = (palette[i] >> 8) & 255;
+            p[2 * w + i] = palette[i] & 255;
+        }
+        if (!desktop->Acquire(ww, wh) || !StartCommand()) return false;
+        Barrier(indexed_image, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
+        VkBufferImageCopy copy = {};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = {unsigned(w), unsigned(h + 3), 1};
+        vkCmdCopyBufferToImage(command, indexed_upload.buffer, indexed_image.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        Barrier(indexed_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_ASPECT_COLOR_BIT);
+        const unsigned format[] = {255, 255, 255, 8, unsigned(cw), unsigned(ch), 0, 0};
+        desktop->Record(command, indexed_image.view, cw, ch, format);
+        return FinishCommand(desktop->Available(), desktop->Finished()) && desktop->Present();
+    }
     bool CanScanout(const unsigned char *bits) const override
     {
         auto usable = [&](const Gpu::Surface &s, bool invalid, bool initialized) {
@@ -2064,9 +2156,120 @@ class Vulkan final : public Gpu::Backend
             }, VK_NULL_HANDLE, buffers->Finished()) || !buffers->Take(shown, fenced)) return false;
         return fenced || Wait();
     }
+    bool CopyColor(const Gpu::Surface &src, const Gpu::Surface &dst) override
+    {
+        // OpenGL advertises PFD_SWAP_COPY. Keep the back buffer for the
+        // next draw and let the presenter sample a separate front image.
+        if (!blits_enabled || active || failed || !color_initialized || !RetainsColor(src) ||
+            !Texture::PlainBGRA(src) || !Texture::PlainBGRA(dst) || src.bits == dst.bits ||
+            src.width != dst.width || src.height != dst.height || src.a_mask != dst.a_mask ||
+            src.pitch != dst.pitch || src.depth || dst.depth || src.faces || dst.faces ||
+            src.level_count || dst.level_count || src.slices || dst.slices)
+            return false;
+        // SelectColor finishes the back buffer and preserves any unrelated
+        // spare image before reusing its storage. Both attachments share
+        // the existing depth image, which this copy must leave untouched.
+        if (!SelectColor(dst) || !StartCommand()) return false;
+        Barrier(color, color_initialized ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
+        VkImageCopy copy = {};
+        copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.extent = {unsigned(width), unsigned(height), 1};
+        vkCmdCopyImage(command, spare.image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       color.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        Barrier(color, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_IMAGE_ASPECT_COLOR_BIT);
+        if (!FinishCommand()) return false;
+        target = dst;
+        color_invalid = staging_current = false;
+        color_initialized = dirty = true;
+        for (auto &t : textures)
+            if (t->surface.bits == dst.bits) t->current = false;
+        SwapColor();
+        ++blit_count;
+        return true;
+    }
+    bool BlitColor(const Gpu::Surface &dst, const int *d, const Gpu::Surface *src, const int *s,
+                   unsigned fill, bool flip_buffer) override
+    {
+        auto valid = [flip_buffer](const Gpu::Surface &image, const int *r) {
+            const bool rgb555 = flip_buffer && image.bits && image.width <= 4096 && image.height <= 4096 &&
+                !image.fourcc && !image.indexed && !image.bump && !image.color_key &&
+                image.bit_count == 16 && image.pitch >= image.width * 2 && image.r_mask == 0x7c00 &&
+                image.g_mask == 0x3e0 && image.b_mask == 0x1f && !image.a_mask;
+            return r && (rgb555 || Texture::PlainBGRA(image)) && !image.depth && !image.faces &&
+                   !image.level_count && !image.slices && size_t(image.pitch) * image.height <= 0xffffffffu &&
+                   r[0] >= 0 && r[1] >= 0 && r[2] > r[0] && r[3] > r[1] &&
+                   r[2] <= image.width && r[3] <= image.height;
+        };
+        if (!blits_enabled || failed || active || !valid(dst, d)) return false;
+        if (flip_buffer)
+        {
+            if ((!desktop && !buffers) || !src || !valid(*src, s) || src->bit_count != dst.bit_count ||
+                src->a_mask != dst.a_mask ||
+                src->bits == dst.bits || recording || !Begin(dst, nullptr)) return false;
+            End();
+        }
+        if (!recording || !RetainsColor(dst)) return false;
+        if (!src)
+        {
+            active = true;
+            Clear(1, dst.a_mask ? fill : fill | 0xff000000u, 0, 0, d, 1, {});
+            End();
+            ++blit_count;
+            return true;
+        }
+        if (!valid(*src, s) || src->a_mask != dst.a_mask || blit_sets >= BlitLimit) return false;
+        // Only host-current, disjoint sources may be uploaded without a Sync.
+        auto aliases = [&](const Gpu::Surface &other) {
+            if (!other.bits) return false;
+            const uintptr_t a = uintptr_t(src->bits), b = uintptr_t(other.bits);
+            return a >= b ? a - b < size_t(other.pitch) * other.height :
+                            b - a < size_t(src->pitch) * src->height;
+        };
+        if (aliases(target) || aliases(spare.surface) || aliases(depth)) return false;
+        if (!blit_pipeline)
+        {
+            using Presentation::Painter;
+            if (blit_descriptors || !Painter::ImageLayout(device, blit_descriptors, blit_layout) ||
+                !Painter::ImagePipeline(device, pass, blit_layout, Vulkan_blit_frag, sizeof Vulkan_blit_frag,
+                                        blit_pipeline)) return false;
+        }
+        auto *texture = TextureImage(*src);
+        VkSampler sampler = Sampler({}, 0);
+        if (!texture || !sampler) return false;
+        VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocation.descriptorPool = descriptor_pool;
+        allocation.descriptorSetCount = 1;
+        allocation.pSetLayouts = &blit_descriptors;
+        VkDescriptorSet set;
+        if (!Good(vkAllocateDescriptorSets(device, &allocation, &set), "blit descriptor")) return false;
+        ++blit_sets;
+        VkDescriptorImageInfo image{sampler, texture->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = set;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &image;
+        vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        const int rects[] = {d[0], d[1], d[2] - d[0], d[3] - d[1], s[0], s[1], s[2] - s[0], s[3] - s[1]};
+        VkRect2D scissor{{d[0], d[1]}, {unsigned(rects[2]), unsigned(rects[3])}};
+        VkViewport viewport{float(d[0]), float(d[1]), float(rects[2]), float(rects[3]), 0, 1};
+        vkCmdSetViewport(command, 0, 1, &viewport);
+        vkCmdSetScissor(command, 0, 1, &scissor);
+        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, blit_pipeline);
+        vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, blit_layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(command, blit_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof rects, rects);
+        vkCmdDraw(command, 3, 1, 0, 0);
+        ++blit_count;
+        return true;
+    }
     void Sync(const Gpu::Surface &surface, bool will_write) override
     {
-        Submit(surface.bits == target.bits);
+        // Texture uploads copy their bytes into private staging buffers.
+        // CPU access to an unrelated surface need not split a retained pass.
+        if (surface.bits == target.bits || surface.bits == spare.surface.bits || surface.bits == depth.bits)
+            Submit(surface.bits == target.bits);
         if (surface.bits == target.bits)
         {
             DownloadColor();
@@ -2336,6 +2539,15 @@ void Detach() { if (installed) installed->Detach(); }
 bool CanPresent(const unsigned char *bits)
 {
     return installed && installed->CanScanout(bits);
+}
+bool CanPresentIndexed(int width, int height, int pitch)
+{
+    return installed && installed->CanPresentIndexed(width, height, pitch);
+}
+bool PresentIndexed(const unsigned char *bits, int width, int height, int pitch, const unsigned *palette,
+                    int ww, int wh, int cw, int ch)
+{
+    return installed && installed->PresentIndexed(bits, width, height, pitch, palette, ww, wh, cw, ch);
 }
 bool Present(const unsigned char *bits, int width, int height, int canvas_width, int canvas_height)
 {

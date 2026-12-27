@@ -213,6 +213,14 @@ class DualCpu final : public Cpu
         Cpu *second = engines[1];
         if (!second)
             return CpuError::Ok;
+        // Publish even a partial map on an error. The primary is the only
+        // engine read here, the secondary only receives new mappings.
+        struct Batch
+        {
+            Cpu &cpu;
+            explicit Batch(Cpu &c) : cpu(c) { cpu.BatchHostMaps(true); }
+            ~Batch() { cpu.BatchHostMaps(false); }
+        } batch(*second);
         while (page <= last)
         {
             if ((pages[page] & (PageMapped | PageMirrored)) != PageMapped)

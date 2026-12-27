@@ -8,6 +8,9 @@
 #include "../host_settings.h"
 #include "../../src/x86_app.h"
 #include "../../src/registry.h"
+#ifdef NEO98_WITH_CHS_FONTS
+#include "../../src/win98_ansi.h"
+#endif
 #include <condition_variable>
 #include <chrono>
 #include <cstdio>
@@ -109,6 +112,7 @@ class Service final: public HostDevices::Provider
     unsigned observed_generation=0;
     std::map<unsigned,Attached> attached;
     std::map<SDL_JoystickID,SDL_Joystick *> joysticks;
+    bool feedback_present=false,feedback_attempted=false;
     unsigned next_input=0, next_power=0;
     unsigned camera_generation=0,camera_wanted=0;
     // Whether the host has a camera, from the last look at its devices, and
@@ -205,7 +209,7 @@ class Service final: public HostDevices::Provider
         for(auto &pair:joysticks)
         {
             auto *j=pair.second;auto &out=status.joystick[status.joysticks++];out={};out.id=unsigned(pair.first);
-            if(SDL_JoystickHasRumble(j))out.flags|=AH_JOY_RUMBLE;
+            if(SDL_JoystickHasRumble(j)){out.flags|=AH_JOY_RUMBLE;feedback_present=true;}
             out.axes=std::min(6,SDL_JoystickNumAxes(j));out.buttons=std::min(32,SDL_JoystickNumButtons(j));
             Text(out.name,SDL_JoystickName(j)?SDL_JoystickName(j):"Controller");
             for(unsigned a=0;a<6;++a)out.axis[a]=a<out.axes?unsigned(int(SDL_JoystickGetAxis(j,a))+32768):32767;
@@ -331,17 +335,22 @@ public:
     // of the host program or its package. The shortcut of Camera goes to
     // Programs > Accessories > Multimedia once, as Setup leaves a shortcut:
     // one the user deleted stays deleted only while the program is there.
-    static constexpr char CameraShortcut[]="C:\\WINDOWS\\Start Menu\\Programs\\Accessories\\Multimedia\\Camera.lnk";
-    static bool SeedFiles()
+    static bool SeedFiles(bool input_only=false)
     {
+        const char *CameraShortcut="C:\\WINDOWS\\Start Menu\\Programs\\Accessories\\Multimedia\\Camera.lnk";
+#ifdef NEO98_WITH_CHS_FONTS
+        // Start Menu\Programs\附件\娱乐\摄像头.lnk in the CP936 guest.
+        if(Win98Ansi::Active())CameraShortcut="C:\\WINDOWS\\Start Menu\\Programs\\\xb8\xbd\xbc\xfe\\\xd3\xe9\xc0\xd6\\\xc9\xe3\xcf\xf1\xcd\xb7.lnk";
+#endif
         const auto exe=std::filesystem::path(HostSettings::Executable()).parent_path();
-        for(const auto &folder:{exe/"../share/neo98",exe/"../Resources",exe/"../host-devices"})
+        for(const auto &folder:{exe/"../share/neo98",exe/"../Resources",exe/"../host-devices",exe/"host-devices"})
         {
             bool seeded=false;
             unsigned node=0;const bool camera_known=!Files::System().Lookup("C:\\WINDOWS\\CAMERA.EXE",node);
             for(const auto &[file,target]:{std::pair<const char*,const char*>{"NEO98HW.EXE","C:\\WINDOWS\\NEO98HW.EXE"},{"NEO98CAP.DRV","C:\\WINDOWS\\SYSTEM\\NEO98CAP.DRV"},
                                               {"NEO98FF.DLL","C:\\WINDOWS\\SYSTEM\\NEO98FF.DLL"},{"CAMERA.EXE","C:\\WINDOWS\\CAMERA.EXE"},{"CAMERA.LNK",CameraShortcut}})
             {
+                if(input_only&&strcmp(file,"NEO98FF.DLL"))continue;
                 if(target==CameraShortcut&&(camera_known||!Files::System().Lookup(CameraShortcut,node)))continue;
                 std::ifstream input(folder/file,std::ios::binary);if(!input)continue;
                 std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(input),std::istreambuf_iterator<char>()};
@@ -360,7 +369,7 @@ public:
                 }
                 const auto error=Files::System().Seed(target,bytes.data(),unsigned(bytes.size()));
                 if(error&&error!=32&&target!=CameraShortcut)return false;
-                seeded|=!strcmp(file,"NEO98HW.EXE");
+                seeded|=input_only||!strcmp(file,"NEO98HW.EXE");
             }
             if(seeded)return true;
         }
@@ -382,6 +391,10 @@ public:
             {tray_started=true;Open(false);}
         }
         if(int(now-next_input)>=0){next_input=now+16;Inputs();CaptureInput();}
+        // A game can be the first program on a new C: without an Explorer
+        // tray to install the DirectInput force-feedback driver.
+        if(feedback_present&&!feedback_attempted&&!tray_started)
+        {feedback_attempted=true;SeedFiles(true);}
         // Publish the initial inventory without inventing a hotplug during
         // DLL initialization. Subsequent arrivals/removals notify Windows.
         const bool camera_ready=camera_inventory_ready.load();

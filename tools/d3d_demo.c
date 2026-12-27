@@ -1177,7 +1177,7 @@ static void draw_overlay(U fps_tenths, U frame_tenths_ms)
     put_text(at, " ms");
     text(x, y, line, yellow);
     y += dy;
-    at = put_text(line, tnl ? "Direct3D 7 TnL HAL on Metal  " : "Direct3D 7 HAL on Metal  ");
+    at = put_text(line, tnl ? "Direct3D 7 TnL HAL  " : "Direct3D 7 HAL  ");
     at = put_number(at, (U)width);
     at = put_text(at, "x");
     at = put_number(at, (U)height);

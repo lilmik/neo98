@@ -29,7 +29,8 @@ enum AH_JoystickFlags { AH_JOY_RUMBLE=1 };
    (frames arrive); access denied by the host; failed to start (the reason
    in camera_message). */
 enum AH_CameraState { AH_CAMERA_OFF=0, AH_CAMERA_OPENING, AH_CAMERA_ASKING, AH_CAMERA_RUNNING, AH_CAMERA_DENIED, AH_CAMERA_FAILED };
-enum AH_MediaFlags { AH_MEDIA_OPTICAL=1, AH_MEDIA_FLOPPY=2, AH_MEDIA_READONLY=4, AH_MEDIA_MOUNTED=8 };
+enum AH_MediaFlags { AH_MEDIA_OPTICAL=1, AH_MEDIA_FLOPPY=2, AH_MEDIA_READONLY=4, AH_MEDIA_MOUNTED=8,
+                     AH_MEDIA_MANUAL=16 };
 #pragma pack(push,4)
 typedef struct AH_Power { unsigned char ac, flags, percent, reserved; unsigned seconds, full_seconds; } AH_Power;
 typedef struct AH_Network { unsigned id, flags, signal, ssid_bytes; unsigned char ssid[32]; char name[128]; } AH_Network;

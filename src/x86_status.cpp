@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "win98_ansi.h"
 #include "user_draw.h"
 #include "x86_app.h"
 #include <stdio.h>
@@ -73,7 +74,16 @@ unsigned Application::StatusMessage(unsigned hwnd, unsigned message, unsigned wp
         }
         char converted[256]{};
         const char *text=nullptr;
-        if(message==0x40b){unsigned n=0;for(;n<256;++n){unsigned short ch=0;if(lp&&!Read(lp+n*2,&ch,2))return 0;if(!ch)break;if(n==255)return 0;converted[n]=AnsiNarrow(ch);}text=converted;}
+        if(message==0x40b){
+            unsigned n=0;
+            for(unsigned i=0;i<256;++i){
+                unsigned short ch=0;
+                if(lp&&!Read(lp+i*2,&ch,2))return 0;
+                if(!ch)break;
+                if(!Win98Ansi::Append(converted,sizeof converted,n,AnsiNarrow(ch)))return 0;
+            }
+            converted[n]=0;text=converted;
+        }
         else text=ReadString(lp);
         if (strlen(text) >= 256)
             return 0;

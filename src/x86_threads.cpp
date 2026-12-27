@@ -416,22 +416,20 @@ bool Application::HoldsCriticalSection()
 }
 bool Application::AnyRunnable()
 {
-    for (unsigned i = 0; i < ThreadCapacity; ++i)
+    for (unsigned i = 0, limit = ThreadSlotLimit(); i < limit; ++i)
         if (Runnable(i)) return true;
     return false;
 }
 bool Application::AnyRunnableExcept(const Application *app, unsigned thread)
 {
-    for (unsigned i = 0; i < ThreadCapacity; ++i)
+    for (unsigned i = 0, limit = ThreadSlotLimit(); i < limit; ++i)
         if ((this != app || i != thread) && Runnable(i)) return true;
     return false;
 }
 bool Application::Runnable(unsigned i)
 {
     if(debug_stopped)return false;
-    // An empty or finished slot first: the scheduler and the quiet check ask
-    // about all ThreadCapacity slots of every process, and the timers, the
-    // network and the task binding below are for threads that exist.
+    // Check for a hole or finished thread before timers, networking and task binding.
     auto &t = threads[i];
     if (!t.fiber || t.done || t.suspended)
         return false;
@@ -544,7 +542,12 @@ unsigned Application::CreateThread(const unsigned *a, unsigned crt_start_data)
         }
         return handle;
     }
-    if (a[0] || (a[4] & ~4u) ||
+    // The Win98 WordPad converter supplies SECURITY_ATTRIBUTES to both
+    // CreateEvent and _beginthreadex. Only handle inheritance applies here.
+    unsigned attributes[3] = {};
+    if ((a[0] && (a[0] > ~0u - 11 || !virtual_memory.Access(a[0], 12, false) ||
+                  !Read(a[0], attributes, sizeof attributes) || attributes[0] != 12)) ||
+        (a[4] & ~4u) ||
         (a[5] && (a[5] > ~0u - 3 || !virtual_memory.Access(a[5], 4, true))))
     {
         last_error = 87;
@@ -602,6 +605,7 @@ unsigned Application::CreateThread(const unsigned *a, unsigned crt_start_data)
     auto &t = threads[i];
     const unsigned handle = NewKernelHandle(2, i);
     if (!handle) return 0;
+    FindKernelHandle(handle)->inherit = attributes[2] != 0;
     // A handle failure must never leave a runnable fiber behind. The handle is
     // reserved first, and every subsequent failure releases all acquired state.
     const unsigned teb = TebOf(i), top = base + stack_size;
@@ -692,7 +696,7 @@ unsigned Application::CreateThread(const unsigned *a, unsigned crt_start_data)
     if (a[5]) Write32(a[5], t.id);
     if (state == Failed) return rollback();
     t.fiber = fiber; // Publication is the final operation; no provider yields here.
-    ++threads_created;
+    if (threads_created != ~0u) ++threads_created;
     return handle;
 }
 unsigned Application::ThreadApi(ApiName name, const unsigned *a)

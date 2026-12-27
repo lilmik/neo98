@@ -367,6 +367,14 @@ class Backend
     // to change them): the picture the GPU holds for them goes into the
     // bytes first, and with will_write the next Begin uploads them again.
     virtual void Sync(const Surface &surface, bool will_write) = 0;
+    // A point-sampled copy or a D3DCOLOR fill (null source) into a retained
+    // render target, between logical batches. Rects are [left,top,right,bottom).
+    // True keeps the result GPU-resident, just like a draw. Otherwise the
+    // caller will synchronize the surfaces and perform the operation on CPU.
+    // For a complete stretch onto a non-visible flip-chain buffer the
+    // backend can start a new batch solely to present its result.
+    virtual bool BlitColor(const Surface &, const int *, const Surface *, const int *, unsigned,
+                           bool flip_buffer = false) { (void)flip_buffer; return false; }
     // Copy an entire colour buffer without changing the source. OpenGL's
     // PFD_SWAP_COPY uses this to keep its published front separate from back.
     // False leaves both buffers untouched; the caller supplies a CPU copy.
@@ -374,6 +382,8 @@ class Backend
     // A host can display the resident image without reading its guest bytes.
     // This is only a readiness query; Sync still supplies all CPU readers.
     virtual bool CanScanout(const unsigned char *) const { return false; }
+    // Largest square viewport the OpenGL provider can render into.
+    virtual unsigned ViewportLimit() const { return 2048; }
     // GDI may access a GPU-backed surface through a DC without DDRAW Lock.
     virtual void CpuAccess(const unsigned char *, bool) {}
     // The memory from `bits` for `bytes` bytes no longer holds the surfaces

@@ -14,6 +14,17 @@
       "size": 626524160,
       "sha256": "3e8a56abc5a1c16f279731a1baca40a59ff970a85438b5abdddc0ab4be96480d",
       "profile": "win98se-de-4.10.2222"
+    },
+    {
+      "name": "Windows 98 Second Edition (Simplified Chinese, local experimental)",
+      "file": "Windows 98 SE (CN).iso",
+      "size": 321970176,
+      "sha256": "2ace6660975ae4973f91f59f218106d64dc0368c58ae4bc59913aad22131e0a2",
+      "profile": "win98se-cn-4.10.2222-local",
+      "language": "CN",
+      "os_version": "4,10,0,2222",
+      "product_type": "9",
+      "media_type": "full"
     }
   ],
   "content_profiles": [

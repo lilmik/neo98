@@ -27,7 +27,7 @@ EXTRACT_TIMEOUT = 30
 MIN_FREE_SPACE = 64 << 20
 MANIFEST = Path(__file__).with_name('win98_isos.json')
 # Setup's name in the WIN98 folder: the Spanish CD translates it.
-SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE'}
+SETUP_PROGRAMS = {'EN': 'SETUP.EXE', 'DE': 'SETUP.EXE', 'ES': 'INSTALAR.EXE', 'CN': 'SETUP.EXE'}
 SAFE_NAME = re.compile(r'[A-Z0-9_][A-Z0-9_.-]{0,126}\Z')
 
 

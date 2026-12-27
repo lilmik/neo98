@@ -14,6 +14,7 @@
 // files, or on a hive without the keys the network additions copy from, the
 // network additions are left out as a whole.
 #pragma once
+#include "win98_ansi.h"
 #include "neo98_hardware.h"
 #include "win98_creg.h"
 #include <new>
@@ -90,6 +91,7 @@ inline bool SameFolded(Str a, Str b)
 {
     if (a.n != b.n)
         return false;
+    if (Win98Ansi::Active()) return Win98Ansi::Same(a.p, b.p, a.n);
     for (U i = 0; i < a.n; ++i)
         if (Fold((unsigned char)a.p[i]) != Fold((unsigned char)b.p[i]))
             return false;
@@ -160,7 +162,8 @@ struct Builder
     {
         Str copy = Copy(text);
         for (U i = 0; i < copy.n; ++i)
-            ((char *)copy.p)[i] = (char)Lower1252((unsigned char)copy.p[i]);
+            if (Win98Ansi::Pair(copy.p + i, copy.n - i)) ++i;
+            else ((char *)copy.p)[i] = (char)Lower1252((unsigned char)copy.p[i]);
         return copy;
     }
 };
@@ -200,7 +203,7 @@ struct Tree
         {
             U to = from;
             while (to < path.n && path.p[to] != '\\')
-                ++to;
+                to += Win98Ansi::Pair(path.p + to, path.n - to) ? 2 : 1;
             at = Child(at, {path.p + from, to - from});
             if (at == None)
                 return None;
@@ -691,7 +694,8 @@ class Import
         group.hive = hive;
         group.path = builder.Copy(path);
         for (U i = 0; i < path.n; ++i)
-            group.depth += path.p[i] == '\\';
+            if (Win98Ansi::Pair(path.p + i, path.n - i)) ++i;
+            else group.depth += path.p[i] == '\\';
         return groups.Push(group);
     }
     void Put(U hive, Str path, Str name, U type, Str payload)
@@ -1459,6 +1463,16 @@ class Import
     }
     static Str Above(Str path, Str &name)
     {
+        if (Win98Ansi::Active())
+        {
+            U last = path.n;
+            for (U i = 0; i < path.n; ++i)
+                if (Win98Ansi::Pair(path.p + i, path.n - i)) ++i;
+                else if (path.p[i] == '\\') last = i;
+            if (last == path.n) { name = path; return {path.p, 0}; }
+            name = {path.p + last + 1, path.n - last - 1};
+            return {path.p, last};
+        }
         for (U i = path.n; i--;)
             if (path.p[i] == '\\')
             {

@@ -14,6 +14,15 @@ struct State
     U process_flags, thread_flags;
 };
 inline bool Separator(U c) { return c == '\\' || c == '/'; }
+using Win98ShortPath::Pair;
+// Check the byte boundary as well as its value when walking backwards.
+template <class E> bool Backslash(E &e, U start, U p)
+{
+    if (e.Read8(p) != '\\') return false;
+    if (!Win98Ansi::Active() || p <= start) return true;
+    while (start < p) start += Pair(e, start, e.Read8(start)) ? 2 : 1;
+    return start == p;
+}
 inline bool SignedGreater(U a, U b) { return (a ^ 0x80000000u) > (b ^ 0x80000000u); }
 // Flags at process+20h and thread+45h.
 inline bool FileApiMode(State &s, U direction)
@@ -37,6 +46,7 @@ template <class E> bool ValidCharacters(E &e, U p)
 {
     for (U c; (c = e.Read8(p)); ++p)
     {
+        if (Pair(e, p, c)) { ++p; continue; }
         if (c < 32 || c == '<' || c == '>' || c == '|') return false;
         else if (c == '/') e.Write8(p, '\\');
     }
@@ -46,21 +56,25 @@ template <class E> bool ValidCharacters(E &e, U p)
 template <class E> U UncRoot(E &e, U p)
 {
     p += 2;
-    while (e.Read8(p) != '\\') { if (!e.Read8(p)) return 0; ++p; }
-    ++p;
+    for (U c; (c = e.Read8(p)) != '\\';) { if (!c) return 0; p += Pair(e, p, c) ? 2 : 1; }
+    U share = ++p;
     for (;;)
     {
         U c = e.Read8(p);
         if (Separator(c)) return p;
-        if (!c) return e.Read8(p - 1) == '\\' ? 0 : p;
-        ++p;
+        if (!c) return p == share ? 0 : p;
+        p += Pair(e, p, c) ? 2 : 1;
     }
 }
-// + : bytewise last-backslash search.
+// The file part starts just after the last single-byte backslash.
 template <class E> U FilePart(E &e, U p)
 {
     U result = p;
-    for (U c; (c = e.Read8(p)); ++p) if (c == '\\') result = p + 1;
+    for (U c; (c = e.Read8(p)); ++p)
+    {
+        if (Pair(e, p, c)) ++p;
+        else if (c == '\\') result = p + 1;
+    }
     return result;
 }
 // the original in-place dot/separator normalization.
@@ -76,7 +90,7 @@ template <class E> U Normalize(E &e, U path)
     {
         U c = e.Read8(scan);
         if (!c) return excess;
-        ++scan;
+        scan += Pair(e, scan, c) ? 2 : 1;
         if (c == '.')
         {
             U parents = 0;
@@ -91,7 +105,7 @@ template <class E> U Normalize(E &e, U path)
                     {
                         if (base >= write) { excess += parents; normal = false; break; }
                         write -= 2;
-                        while (e.Read8(write) != '\\')
+                        while (!Backslash(e, base, write))
                         {
                             if (base >= write) { normal = false; --write; break; }
                             --write;
@@ -117,7 +131,7 @@ template <class E> U Normalize(E &e, U path)
             }
         }
         normal = true;
-        while ((c = e.Read8(scan)) && c != '\\') ++scan;
+        while ((c = e.Read8(scan)) && c != '\\') scan += Pair(e, scan, c) ? 2 : 1;
         if (!c)
         {
             while (e.Read8(scan - 1) == '.') --scan;
@@ -254,7 +268,7 @@ template <class E> U FullPath(E &e, State &s, U input, U capacity, U output, U p
     {
         result = CurrentDirectory(e, s, 260, s.path);
 append_current:
-        if (e.Read8(s.path + result - 1) != '\\')
+        if (!Backslash(e, s.path, s.path + result - 1))
         { e.Write8(s.path + result, '\\'); e.Write8(s.path + result + 1, 0); }
         if (e.Read8(s.path) == '\\' && e.Read8(s.path + 1) == '\\')
         {
@@ -288,7 +302,7 @@ template <class E> U SetCurrentDirectory(E &e, State &s, U input)
     auto finish = [&]() -> U { if (mode) { e.FreeInput(path, 0); ClearMode(s); } e.Unlock(0); return result; };
     U length = FullPath(e, s, path, 260, s.set_scratch, 0);
     if (!length || !IsDirectory(e, s.set_scratch)) return finish();
-    if (length > 3 && e.Read8(s.set_scratch + length - 1) == '\\')
+    if (length > 3 && Backslash(e, s.set_scratch, s.set_scratch + length - 1))
         e.Write8(s.set_scratch + --length, 0);
     e.Free(s.current);
     if (s.oem_current) e.Free(s.oem_current);
@@ -344,7 +358,7 @@ template <class E> U EnvironmentDirectory(E &e, State &s, const char *name, U ou
             if (n != 3)
             {
                 U end = output + Length(e, output);
-                if (e.Read8(end - 1) == '\\') { e.Write8(end, 0); --n; }
+                if (Backslash(e, output, end - 1)) { e.Write8(end, 0); --n; }
             }
             return n;
         }
@@ -369,7 +383,7 @@ template <class E> U TempPath(E &e, State &s, U capacity, U output)
     if (result)
     {
         if (result < capacity) copy = true;
-        else { ++result; if (e.Read8(s.temp_scratch + result - 2) != '\\') ++result; }
+        else { ++result; if (!Backslash(e, s.temp_scratch, s.temp_scratch + result - 2)) ++result; }
     }
     else
     {
@@ -379,14 +393,14 @@ template <class E> U TempPath(E &e, State &s, U capacity, U output)
         {
             ++result;
             if (capacity >= result) { --result; copy = true; }
-            else if (e.Read8(s.temp_scratch + result - 2) != '\\') ++result;
+            else if (!Backslash(e, s.temp_scratch, s.temp_scratch + result - 2)) ++result;
         }
     }
     if (copy)
     {
         bool carry;
         result = BoundedCopy(e, s.temp_scratch, output, capacity, carry);
-        if (!carry && e.Read8(output + result - 1) != '\\')
+        if (!carry && !Backslash(e, output, output + result - 1))
         {
             e.Write8(output + result, '\\'); result += 2;
             if (capacity >= result) { --result; e.Write8(output + result, 0); }
@@ -417,12 +431,12 @@ template <class E> U TempFileName(E &e, State &s, U directory, U prefix, U uniqu
     };
     U n = FullPath(e, s, path, 260, output, 0);
     if (!n) return finish();
-    bool slash = n != 3 && e.Read8(output + n - 1) == '\\';
+    bool slash = n != 3 && Backslash(e, output, output + n - 1);
     if (slash) e.Write8(output + n - 1, 0);
     bool is_directory = IsDirectory(e, output);
     if (slash) { e.Write8(output + n - 1, '\\'); e.Write8(output + n, 0); }
     if (!is_directory) { e.Error(3); return finish(); }
-    if (e.Read8(output + n - 1) != '\\') { e.Write8(output + n++, '\\'); e.Write8(output + n, 0); }
+    if (!Backslash(e, output, output + n - 1)) { e.Write8(output + n++, '\\'); e.Write8(output + n, 0); }
     U suffix = output + n;
     for (U i = 0; i != 3; ++i) { U c = e.Read8(stem + i); if (!c) break; e.Write8(suffix++, c); }
     U number = unique;

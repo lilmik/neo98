@@ -23,6 +23,7 @@
 // tools/system_tree_host.h.
 #pragma once
 #include "legacy_data.h"
+#include "../src/win98_ansi.h"
 #include "../src/volume.h"
 #include "../src/system_tree.h"
 #include "host_cd_image.h"
@@ -61,14 +62,16 @@ inline U Fold(U c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 inline std::string Upper(const std::string &text)
 {
     std::string out = text;
-    for (auto &c : out)
-        c = char(Win98ShortAlias::NameFold((unsigned char)c));
+    for (size_t i = 0; i < out.size(); ++i)
+        if (Win98Ansi::Pair(out.c_str() + i)) ++i;
+        else out[i] = char(Win98ShortAlias::NameFold((unsigned char)out[i]));
     return out;
 }
 inline bool Same(const std::string &a, const std::string &b)
 {
     if (a.size() != b.size())
         return false;
+    if (Win98Ansi::Active()) return Win98Ansi::Same(a.c_str(), b.c_str(), unsigned(a.size()));
     for (size_t i = 0; i < a.size(); ++i)
         if (a[i] != b[i] && Win98ShortAlias::NameFold((unsigned char)a[i]) != Win98ShortAlias::NameFold((unsigned char)b[i]))
             return false;
@@ -121,9 +124,20 @@ class AliasTails
 inline std::string ToHost(const std::string &guest)
 {
     std::string out;
-    for (unsigned char c : guest)
+    for (size_t i = 0; i < guest.size(); ++i)
     {
-        if (c < 0x80)
+        U c = (unsigned char)guest[i];
+        if (Win98Ansi::Pair(guest.c_str() + i))
+            c = Win98Ansi::dbcs.Wide((c << 8) | (unsigned char)guest[++i]);
+        else if (Win98Ansi::Active() && c >= 128)
+            c = Win98Ansi::dbcs.Wide(c);
+        if (c >= 0x800)
+        {
+            out += char(0xe0 | (c >> 12));
+            out += char(0x80 | ((c >> 6) & 63));
+            out += char(0x80 | (c & 63));
+        }
+        else if (c < 0x80)
             out += char(c);
         else
         {
@@ -188,6 +202,18 @@ inline std::string ToGuest(const std::string &host)
             while (i + 1 < host.size() && ((unsigned char)host[i + 1] & 0xc0) == 0x80)
                 ++i;
             code = 0;
+        }
+        if (Win98Ansi::Active())
+        {
+            const auto &cp = Win98Ansi::dbcs;
+            const U packed = code && code <= 65535 ? cp.Narrow(code) : 0;
+            if (!packed || cp.Wide(packed) != code) out += '_';
+            else
+            {
+                if (packed > 255) out += char(packed >> 8);
+                out += char(packed);
+            }
+            continue;
         }
         if (const U whole = out.empty() ? 0 : ComposedByte(out.back(), code))
         {
@@ -821,10 +847,13 @@ class Drive final : public Volume::Backend
     static std::string Leaf(const char *absolute)
     {
         std::string text = absolute ? absolute : "";
-        while (!text.empty() && (text.back() == '\\' || text.back() == '/'))
+        const char *slash = Win98Ansi::LastSlash(text.c_str());
+        while (slash && !slash[1])
+        {
             text.pop_back();
-        const auto slash = text.find_last_of("\\/");
-        return slash == std::string::npos ? text : text.substr(slash + 1);
+            slash = Win98Ansi::LastSlash(text.c_str());
+        }
+        return slash ? std::string(slash + 1) : text;
     }
     int Handle(const std::string &path, bool write)
     {
@@ -893,13 +922,32 @@ class Drive final : public Volume::Backend
             open_path.clear();
         }
     }
+    // FAT has one access date and a two-second write clock. In a run of
+    // small writes most conversions are identical. Cache only the conversion,
+    // not the timestamp update that has to follow each successful pwrite.
+    struct DosTime
+    {
+        U date = 0, time = 0;
+        time_t value = 0;
+        time_t Seconds(U d, U t)
+        {
+            if (date != d || time != t)
+            {
+                date = d;
+                time = t;
+                value = Decode(d, t);
+            }
+            return value;
+        }
+    } access_day, write_clock;
     void Stamp(const std::string &path, const Files::TimeStamp *times)
     {
         struct timeval values[2] = {};
-        values[0].tv_sec = Decode(times[1].date, 0);
-        values[1].tv_sec = Decode(times[2].date, times[2].time);
-        if (values[0].tv_sec && values[1].tv_sec)
-            utimes(path.c_str(), values);
+        values[0].tv_sec = access_day.Seconds(times[1].date, 0);
+        values[1].tv_sec = write_clock.Seconds(times[2].date, times[2].time);
+        if (!values[0].tv_sec || !values[1].tv_sec) return;
+        if (open_file >= 0 && open_writable && open_path == path && !futimes(open_file, values)) return;
+        utimes(path.c_str(), values);
     }
     static bool Describe(const Record &record, const std::string &host, Volume::Entry &out)
     {
@@ -982,7 +1030,10 @@ class Drive final : public Volume::Backend
                 part.clear();
             }
             else
+            {
+                if (Win98Ansi::Pair(relative.c_str() + at)) part += relative[at++];
                 part += relative[at];
+            }
         return host;
     }
     // Forgets what was read of the directory `relative` and of everything
@@ -1352,7 +1403,10 @@ class Drive final : public Volume::Backend
                 ++p;
             std::string part;
             while (*p && *p != '\\' && *p != '/')
+            {
+                if (Win98Ansi::Pair(p)) part += *p++;
                 part += *p++;
+            }
             if (part.empty())
                 break;
             const char *rest = p;
@@ -1427,7 +1481,10 @@ class Drive final : public Volume::Backend
                 break;
             std::string part;
             while (*p && *p != '\\' && *p != '/')
+            {
+                if (Win98Ansi::Pair(p)) part += *p++;
                 part += *p++;
+            }
             if (!folder)
                 return false;
             place.parent = relative;
@@ -2013,8 +2070,8 @@ class Layered final : public Volume::Backend
     }
     static std::string Above(const std::string &relative)
     {
-        const auto slash = relative.rfind('\\');
-        return slash == std::string::npos ? std::string() : relative.substr(0, slash);
+        const auto slash = Win98Ansi::LastSlash(relative.c_str());
+        return !slash ? std::string() : relative.substr(0, slash - relative.c_str());
     }
     // Makes the folder of the layer and opens it. The layer is the same
     // volume to the guest as the drive below: serial number and label.
@@ -2181,7 +2238,10 @@ class Layered final : public Volume::Backend
                 part.clear();
             }
             else
+            {
+                if (Win98Ansi::Pair(relative.c_str() + at)) part += relative[at++];
                 part += relative[at];
+            }
         return host;
     }
     // Walks a guest path through the directories as the machine sees them.
@@ -2198,7 +2258,10 @@ class Layered final : public Volume::Backend
                 ++p;
             std::string part;
             while (*p && *p != '\\' && *p != '/')
+            {
+                if (Win98Ansi::Pair(p)) part += *p++;
                 part += *p++;
+            }
             if (!part.empty())
                 parts.push_back(part);
         }

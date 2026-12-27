@@ -11,6 +11,7 @@
 // the imported Win98 installation and compares with the aliases the FAT
 // directories actually carry.
 #pragma once
+#include "win98_ansi.h"
 namespace Win98ShortAlias
 {
 using U = unsigned;
@@ -44,6 +45,12 @@ inline bool Short(const char *name)
     bool after = false;
     for (const char *p = name; *p; ++p)
     {
+        if (Win98Ansi::Pair(p))
+        {
+            (after ? extension : base) += 2;
+            ++p;
+            continue;
+        }
         const U c = (unsigned char)*p;
         if (c == '.')
         {
@@ -74,6 +81,12 @@ inline void Basis(const char *name, char (&base)[9], char (&extension)[4])
     U n = 0;
     for (const char *p = name; *p && (!last || p < last); ++p)
     {
+        if (Win98Ansi::Pair(p))
+        {
+            if (n > 6) break;
+            base[n++] = *p++; base[n++] = *p;
+            continue;
+        }
         const U c = NameFold((unsigned char)*p);
         if (c == ' ' || c == '.')
             continue;
@@ -85,6 +98,12 @@ inline void Basis(const char *name, char (&base)[9], char (&extension)[4])
     if (last)
         for (const char *p = last + 1; *p && n < 3; ++p)
         {
+            if (Win98Ansi::Pair(p))
+            {
+                if (n > 1) break;
+                extension[n++] = *p++; extension[n++] = *p;
+                continue;
+            }
             const U c = NameFold((unsigned char)*p);
             if (c == ' ' || c == '.')
                 continue;
@@ -113,6 +132,12 @@ inline void Candidate(const char *name, U tail, char (&out)[13])
     const U room = count + 1 < 8 ? 8 - (count + 1) : 1;
     while (base[end] && end < room)
     {
+        if (Win98Ansi::Pair(base + end))
+        {
+            if (end + 2 > room) break;
+            out[end] = base[end];
+            ++end;
+        }
         out[end] = base[end];
         ++end;
     }
@@ -135,7 +160,8 @@ template <class E> inline bool Generate(E &e, const char *name, char (&out)[13])
     {
         U n = 0;
         for (const char *p = name; *p && n < 12; ++p)
-            out[n++] = char(NameFold((unsigned char)*p));
+            if (Win98Ansi::Pair(p)) { out[n++] = *p++; out[n++] = *p; }
+            else out[n++] = char(NameFold((unsigned char)*p));
         out[n] = 0;
         // A name that already is a short name needs no separate alias.
         return false;

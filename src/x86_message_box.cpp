@@ -4,6 +4,9 @@
 #include "user_settings.h"
 #include "win98_message_box.h"
 #include "win98_message_box_layout.h"
+#ifdef NEO98_RUNTIME_CONTENT
+#include "windows_runtime_data.h"
+#endif
 #include <string.h>
 namespace X86 {
 namespace {
@@ -27,6 +30,14 @@ MessageBoxFrame*BoxFrame(Application*a,unsigned hwnd){for(auto*f=MessageBoxFrame
 // Verified USER NE strings:84,85,89,90,87,86,88,78,111. Index matches
 // USER's native string slots, including Error for the width helper.
 const char*const BoxLabels[]={"OK","Cancel","&Yes","&No","&Retry","&Abort","&Ignore","Error","&Help"};
+const char *BoxLabel(unsigned index)
+{
+#ifdef NEO98_RUNTIME_CONTENT
+ const char *localized = Win98UserResources::DialogLabels[index];
+ if (*localized) return localized;
+#endif
+ return BoxLabels[index];
+}
 }
 unsigned Application::MessageBoxApi(ApiName name,const unsigned*a){
  struct E {
@@ -58,7 +69,7 @@ unsigned Application::ShowMessageBox(const Win98MessageBox::Parameters&p){
  struct E {
   Application&app;unsigned caption=0;
   ~E(){if(caption)app.Free(caption);}
-  unsigned DefaultCaption(){return caption=app.String(BoxLabels[7]);}
+  unsigned DefaultCaption(){return caption=app.String(BoxLabel(7));}
   bool DesktopReady(){return app.user_initialized;}
   unsigned Dialog(const Win98MessageBox::Parameters&p,const Win98MessageBox::Buttons&b){return app.BuildMessageBox(p,b);}
   unsigned HardError(const Win98MessageBox::Parameters&,const Win98MessageBox::Buttons&){app.last_error=50;return 0;}
@@ -100,12 +111,12 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
  if(caption_font){Gdi::SelectObject(dc,caption_font);measured=measured&&Gdi::GetTextExtentPoint32A(dc,title,title_length,&caption_extent);Gdi::SelectObject(dc,frame.font);Api("DeleteObject",&caption_font);}else measured=false;
  struct LayoutProvider {
   Application&app;MessageBoxFrame&frame;unsigned dc;
-  int LabelLength(int index){return strlen(BoxLabels[index]);}
+  int LabelLength(int index){return strlen(BoxLabel(index));}
   int ZeroWidth(){Gdi::SIZE size{};return Gdi::GetTextExtentPoint32A(dc,"0",1,&size)?size.cx:0;}
   int LabelWidth(int index,int){
    // USER measures the mnemonic-stripped label. The common DrawText
    // provider implements that prefix handling and the actual selected FNT.
-   unsigned text=app.String(BoxLabels[index]);Gdi::RECT r={0,0,32767,32767};app.Store(frame.scratch,&r,sizeof r);
+   unsigned text=app.String(BoxLabel(index));Gdi::RECT r={0,0,32767,32767};app.Store(frame.scratch,&r,sizeof r);
    unsigned a[]={dc,text,~0u,frame.scratch,0x420};app.Api("DrawTextA",a);app.Read(frame.scratch,&r,sizeof r);app.Free(text);return r.right-r.left;
   }
   Win98MessageBoxLayout::Measure MeasureText(int width,int height){Gdi::RECT r={0,0,width,height};app.Store(frame.scratch,&r,sizeof r);unsigned a[]={dc,frame.text,~0u,frame.scratch,0x2e50};unsigned result=app.Api("DrawTextA",a);app.Read(frame.scratch,&r,sizeof r);return {r.right-r.left,int(result)};}
@@ -158,7 +169,7 @@ unsigned Application::BuildMessageBox(const Win98MessageBox::Parameters&p,const 
  *dialog=Dialog{};dialog->hwnd=frame.hwnd;dialog->owner=p.owner;dialog->font=frame.font;dialog->previous_focus=previous_focus;dialog->xunit=in.dialog_base_x;dialog->yunit=in.dialog_base_y;
  unsigned first=0;bool controls=true;
  for(unsigned i=0;i<buttons.count;++i){
-  unsigned id=buttons.ids[i];const auto&b=frame.layout.buttons[i];unsigned type=User::FindClassAtom("Button"),label=String(BoxLabels[buttons.labels[i]-1]);
+  unsigned id=buttons.ids[i];const auto&b=frame.layout.buttons[i];unsigned type=User::FindClassAtom("Button"),label=String(BoxLabel(buttons.labels[i]-1));
   unsigned a[]={0,type,label,0x50010000u|(i==0?0x20000u:0u)|(i==buttons.selected?1u:0u),unsigned(across(b.left,0)),unsigned(down(b.top,0)),unsigned(across(b.right-b.left,0)),unsigned(down(b.bottom-b.top,0)),frame.hwnd,id,instance,0};
   unsigned button=CreateWindow(a);Free(label);if(!button){controls=false;break;}Send(button,0x30,frame.font,0);if(i==buttons.selected){first=button;dialog->default_id=id;}
  }

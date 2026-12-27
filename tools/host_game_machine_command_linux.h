@@ -18,10 +18,14 @@
 #include "host_settings.h"
 #include "host_single.h"
 #include "host_volume.h"
+#ifdef NEO98_WITH_CHS_FONTS
+#include "host_windows_data.h"
+#endif
 #include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <string>
 
 namespace LinuxHost
@@ -37,16 +41,22 @@ inline std::string RealPath(const std::string &path)
 // game machines beside it (HostGameMachine::Directory).
 inline std::string MachineFolder()
 {
-    static const std::string folder = [] {
-        HostSettings::Settings settings;
-        const std::string kept = HostSettings::FileOverride();
-        HostSettings::FileOverride().clear();
-        const bool read = HostSettings::Load(settings);
-        HostSettings::FileOverride() = kept;
-        if (read && HostSettings::Ready(settings.machine)) return RealPath(settings.machine);
-        return RealPath(HostVolume::DefaultDriveC());
-    }();
-    return folder;
+    HostSettings::Settings settings;
+    const std::string kept = HostSettings::FileOverride();
+    HostSettings::FileOverride().clear();
+    const bool read = HostSettings::Load(settings);
+    HostSettings::FileOverride() = kept;
+    if (read && HostSettings::Ready(settings.machine)) return RealPath(settings.machine);
+    // CLI game-machine commands run before the graphical first-run picker.
+    // Its selection can also change between first run and launching a program.
+    const char *app = getenv("NEO98_APP_MODE"), *root = getenv("NEO98_WIN98_ROOT");
+    if (app && !strcmp(app, "1") && (!root || !*root))
+    {
+        std::ifstream selection(HostSettings::Directory() + "/machine-path");
+        std::string path;
+        if (std::getline(selection, path) && HostSettings::Ready(path)) return RealPath(path);
+    }
+    return RealPath(HostVolume::DefaultDriveC());
 }
 // The machine of settings.ini also gives drive C: of a start that names
 // none, as the app on macOS starts the machine of its settings.
@@ -62,7 +72,11 @@ inline void UseSettingsMachine(int argc, char **argv)
 inline std::string StateRevision()
 {
     const char *given = getenv("NEO98_REVISION");
+#ifdef __aarch64__
+    return given && *given ? given : "linux-arm64";
+#else
     return given && *given ? given : "linux-x64";
+#endif
 }
 // The exit code, or -1 when the command line asks for none of these.
 inline int GameMachineCommand(int argc, char **argv)
@@ -87,11 +101,18 @@ inline int GameMachineCommand(int argc, char **argv)
         return 15;
     }
     machine = RealPath(machine);
+#ifdef NEO98_WITH_CHS_FONTS
+    if (!HostWindowsData::PrimeAnsi(HostSettings::DriveC(machine).c_str()))
+    {
+        fprintf(stderr, "Could not read the installed Chinese code page.\n");
+        return 15;
+    }
+#endif
     if (list)
     {
         for (const auto &entry : HostGameMachine::List(machine))
             printf("NEO98 GAME MACHINE name=%s running=%d program=%s folder=%s file=%s\n", entry.name.c_str(), entry.running ? 1 : 0,
-                   entry.program.c_str(), entry.folder.c_str(), entry.file.empty() ? "-" : entry.file.c_str());
+                   HostVolume::ToHost(entry.program).c_str(), entry.folder.c_str(), entry.file.empty() ? "-" : entry.file.c_str());
         return 0;
     }
     if (remove)
@@ -122,7 +143,7 @@ inline int GameMachineCommand(int argc, char **argv)
     HostGameMachine::Request request;
     request.machine = machine;
     request.name = name;
-    request.arguments = arguments;
+    request.arguments = Win98Ansi::Active() ? HostVolume::ToGuest(arguments) : arguments;
     request.source = source;
     std::string roots[26];
     roots[2] = RealPath(HostSettings::DriveC(machine));
@@ -131,10 +152,10 @@ inline int GameMachineCommand(int argc, char **argv)
     const std::string given = create;
     if (given.size() > 3 && given[1] == ':' && given[2] == '\\')
     {
-        request.program = given;
+        request.program = Win98Ansi::Active() ? HostVolume::ToGuest(given) : given;
         const int letter = (given[0] & ~0x20) - 'A';
         if (letter >= 2 && letter < 26 && !roots[letter].empty())
-            request.program_file = HostGameMachine::HostFile(roots[letter], HostVolume::ToHost(given.substr(3)));
+            request.program_file = HostGameMachine::HostFile(roots[letter], HostVolume::ToHost(request.program.substr(3)));
     }
     else
     {
@@ -158,7 +179,7 @@ inline int GameMachineCommand(int argc, char **argv)
         printf("NEO98 GAME MACHINE create failed: %s\n", result.error.c_str());
         return 15;
     }
-    printf("NEO98 GAME MACHINE created name=%s program=%s folder=%s\n", result.name.c_str(), request.program.c_str(),
+    printf("NEO98 GAME MACHINE created name=%s program=%s folder=%s\n", result.name.c_str(), HostVolume::ToHost(request.program).c_str(),
            result.folder.c_str());
     return 0;
 }

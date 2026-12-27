@@ -94,13 +94,29 @@ unsigned Application::LcMapStringApi(const unsigned *a)
             unsigned Weight(unsigned,unsigned c) { return order.Weight(c); }
             unsigned Compressed(unsigned,unsigned a,unsigned b,unsigned c) { return order.Compressed(a,b,c); }
             unsigned Expansion(unsigned d,unsigned i,unsigned part) {const auto *t=Table(d);return t->Half(t->Offset(14)+i*4+part*2);}
-            unsigned Type(unsigned d,unsigned c) {return TypeWord(d,1,c);}
-            unsigned Unaccent(unsigned d,unsigned c) {const auto *t=Table(d);return t->data[t->Offset(12)+c];}
+            const Win98Nls::Table *DbcsTable(unsigned d) {
+                const auto *t=Table(d);
+                return t && t->Multibyte() ? t : nullptr;
+            }
+            unsigned Type(unsigned d,unsigned c) {
+                if(!DbcsTable(d)) return TypeWord(d,1,c);
+                unsigned row=TypeWord(d,1,c>>8);
+                row=TypeWord(d,1,row+((c>>4)&15));
+                return TypeWord(d,1,row+(c&15));
+            }
+            unsigned Unaccent(unsigned d,unsigned c) {
+                const auto *t=Table(d);
+                const unsigned base=t->Offset(12);
+                if(!t->Multibyte())return t->data[base+c];
+                const unsigned row=t->Half(base+2*(c>>8));
+                const unsigned col=t->Half(base+2*(row+((c>>4)&15)));
+                return (c+t->Half(base+2*(col+(c&15))))&65535;
+            }
             bool Backward(unsigned) {return order.backwards;}
             void Unsupported(const char *what) {app.Fail(what);}
         } sort(*this);
         const auto *table=sort.Table(descriptor);
-        if(!table || nls_system->locale.page!=1252 || !sort.order.Load(table,resolved)) {
+        if(!table || (nls_system->locale.page!=1252 && nls_system->locale.page!=936) || !sort.order.Load(table,resolved)) {
             Fail("LCMapStringA sort/removal locale provider is not installed");return 0;
         }
         const unsigned result=route==Win98LcMap::SortKeyRoute

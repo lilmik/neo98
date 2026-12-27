@@ -33,7 +33,7 @@ class Painter
     std::vector<VkFramebuffer> frames;
     VkExtent2D extent{};
     unsigned index = 0;
-    bool Good(VkResult result, const char *operation)
+    static bool Good(VkResult result, const char *operation)
     {
         if (result == VK_SUCCESS) return true;
         fprintf(stderr, "Vulkan presentation %s: %d\n", operation, result);
@@ -67,11 +67,19 @@ class Painter
         rp.attachmentCount = 1; rp.pAttachments = &attachment; rp.subpassCount = 1; rp.pSubpasses = &sub;
         rp.dependencyCount = 1; rp.pDependencies = &dependency;
         if (!Good(vkCreateRenderPass(device, &rp, nullptr, &pass), "render pass")) return false;
+        return ImagePipeline(device, pass, layout, Vulkan_present_frag, sizeof Vulkan_present_frag, pipeline);
+    }
+  public:
+    // Both the desktop presenter and in-pass D3D blits draw one triangle
+    // with a single image and 32 bytes of fragment push constants.
+    static bool ImagePipeline(VkDevice device, VkRenderPass pass, VkPipelineLayout layout,
+                              const unsigned *code, size_t bytes, VkPipeline &pipeline)
+    {
         VkShaderModule shaders[2]{};
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         sm.codeSize = sizeof Vulkan_present_vert; sm.pCode = Vulkan_present_vert;
         if (!Good(vkCreateShaderModule(device, &sm, nullptr, &shaders[0]), "vertex shader")) return false;
-        sm.codeSize = sizeof Vulkan_present_frag; sm.pCode = Vulkan_present_frag;
+        sm.codeSize = bytes; sm.pCode = code;
         if (!Good(vkCreateShaderModule(device, &sm, nullptr, &shaders[1]), "fragment shader"))
         { vkDestroyShaderModule(device, shaders[0], nullptr); return false; }
         VkPipelineShaderStageCreateInfo stages[2]{};
@@ -98,11 +106,26 @@ class Painter
         VkGraphicsPipelineCreateInfo pi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pi.stageCount = 2; pi.pStages = stages; pi.pVertexInputState = &vi; pi.pInputAssemblyState = &ia;
         pi.pViewportState = &vp; pi.pRasterizationState = &raster; pi.pMultisampleState = &ms;
+        VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+        pi.pDepthStencilState = &depth;
         pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = layout; pi.renderPass = pass;
         const bool made = Good(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pi, nullptr, &pipeline), "pipeline");
         for (auto shader : shaders) vkDestroyShaderModule(device, shader, nullptr);
         return made;
     }
+    static bool ImageLayout(VkDevice device, VkDescriptorSetLayout &descriptors, VkPipelineLayout &layout)
+    {
+        VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+        VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        dl.bindingCount = 1; dl.pBindings = &binding;
+        if (!Good(vkCreateDescriptorSetLayout(device, &dl, nullptr, &descriptors), "descriptor layout")) return false;
+        VkPushConstantRange constants{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
+        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pl.setLayoutCount = 1; pl.pSetLayouts = &descriptors; pl.pushConstantRangeCount = 1; pl.pPushConstantRanges = &constants;
+        if (!Good(vkCreatePipelineLayout(device, &pl, nullptr, &layout), "pipeline layout")) return false;
+        return true;
+    }
+  protected:
     bool AddFrame(VkImage image, VkFormat format)
     {
         VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -118,14 +141,7 @@ class Painter
     }
     bool MakeLayout()
     {
-        VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-        VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        dl.bindingCount = 1; dl.pBindings = &binding;
-        if (!Good(vkCreateDescriptorSetLayout(device, &dl, nullptr, &descriptors), "descriptor layout")) return false;
-        VkPushConstantRange constants{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
-        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-        pl.setLayoutCount = 1; pl.pSetLayouts = &descriptors; pl.pushConstantRangeCount = 1; pl.pPushConstantRanges = &constants;
-        if (!Good(vkCreatePipelineLayout(device, &pl, nullptr, &layout), "pipeline layout")) return false;
+        if (!ImageLayout(device, descriptors, layout)) return false;
         VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
         VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         dp.maxSets = 1; dp.poolSizeCount = 1; dp.pPoolSizes = &size;
@@ -267,9 +283,16 @@ class Desktop final : public Painter
     }
     void Record(VkCommandBuffer command, VkImageView source, int w, int h, const unsigned *maximum)
     {
-        const float scale = std::min(float(extent.width) / w, float(extent.height) / h);
-        Paint(command, source, {std::floor((extent.width - w * scale) / 2),
-                                std::floor((extent.height - h * scale) / 2), w * scale, h * scale, 0, 1}, maximum);
+        // Compute the letterbox offset as an exact ratio. An AArch64 fused
+        // multiply-subtract followed by floor can otherwise move a full-width
+        // viewport to x=-1 (e.g. 160x120 on 256x256).
+        const uint64_t horizontal = uint64_t(extent.width) * h;
+        const uint64_t vertical = uint64_t(extent.height) * w;
+        const float x = horizontal > vertical ? float((horizontal - vertical) / (2ull * h)) : 0.f;
+        const float y = vertical > horizontal ? float((vertical - horizontal) / (2ull * w)) : 0.f;
+        const float width = horizontal > vertical ? float(vertical) / h : float(extent.width);
+        const float height = vertical > horizontal ? float(horizontal) / w : float(extent.height);
+        Paint(command, source, {x, y, width, height, 0, 1}, maximum);
     }
     VkSemaphore Available() const { return acquired; }
     VkSemaphore Finished() const { return finished[index]; }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "../src/host_shared_memory.h"
 // Large heap decommits must not repeatedly split Unicorn's mirrored regions.
 // Exercise both engines, rights boundaries, surviving bytes and address reuse.
 #include "../src/x86_cpu.h"
@@ -40,12 +41,12 @@ int main()
     okay(cpu->Map(0x2000000, 0x1000000, Prot::Read | Prot::Write));
     // Private neighbours of shared backing have no contiguous HostPointer.
     // They are deliberately absent from the second engine when it starts.
-    void *shared = nullptr;
-    assert(posix_memalign(&shared, 0x4000, 0x4000) == 0);
+    void *shared = HostSharedMemory::Allocate(0x4000);
+    assert(shared);
     memset(shared, 0, 0x4000);
     okay(cpu->MapHost(0x5000000, 0x1000, Prot::Read | Prot::Write, shared));
     okay(cpu->Map(0x5001000, 0x7000, Prot::Read | Prot::Write));
-    assert(main->HostPointer(0x5001000, 0x1000) == nullptr);
+    assert((main->HostPointer(0x5001000, 0x1000) != nullptr) == (HostSharedMemory::PageBytes() == 4096));
     CpuContext *flat = nullptr;
     okay(cpu->NewContext(flat));
     okay(cpu->Save(flat));
@@ -70,7 +71,7 @@ int main()
     cpu->FreeContext(flat);
     okay(cpu->Set(Reg::Cs, 0xc));
     okay(cpu->Unmap(0x5000000, 0x8000));
-    free(shared);
+    HostSharedMemory::Free(shared);
     okay(cpu->Map(0x5000000, 0x8000, Prot::Read | Prot::Write));
     okay(cpu->Write(0x5001000, &marker, 4));
     okay(Read16(*cpu, 0x5001000, result)); assert(result == marker);

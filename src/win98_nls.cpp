@@ -4,31 +4,6 @@
 #include "win98_nls_decompose.h"
 namespace Win98Nls
 {
-U Table::Half(U offset) const
-{
-    return data && offset <= size && size - offset >= 2 ? data[offset] | U(data[offset + 1]) << 8 : 0;
-}
-U Table::Offset(U index) const { return (Half(index * 4) | Half(index * 4 + 2) << 16) * 2; }
-U Table::Wide(U byte, bool glyphs) const
-{
-    U table = glyphs && Offset(3) ? Offset(3) : Offset(2);
-    return Half(table + byte * 2);
-}
-U Table::Narrow(U character) const
-{
-    U table = Offset(5), first = Half(table + (character >> 8) * 2);
-    U second = Half(table + (first + ((character >> 4) & 15)) * 2);
-    return Half(table + (second + (character & 15)) * 2) & 255;
-}
-bool Table::Valid() const
-{
-    if (!data || size < 512 || Half(0) || Half(2))
-        return false;
-    for (U i = 1; i <= 5; ++i)
-        if ((i == 1 || i == 2 || i == 5) && (!Offset(i) || Offset(i) >= size))
-            return false;
-    return Offset(1) <= size - 22 && Offset(2) <= size - 512 && Half(Offset(1)) == 1;
-}
 namespace
 {
 constexpr U Limit = 1048576;
@@ -304,6 +279,90 @@ U Utf7Encode(Environment &e, U input, U count, U output, U capacity)
         close();
     return full ? Error(e, 122) : produced;
 }
+// Unlike SBCS, a length query must walk the input in both directions:
+// source bytes, UTF-16 units and destination bytes are different counts.
+U DbcsDecode(Environment &e, const Table &table, U flags, U input, U count, U output, U capacity)
+{
+    const U info = table.Offset(1), fallback = table.Half(info + 4), original = table.Half(info + 8);
+    const auto *decomp = flags & 2 ? e.Decomposition() : nullptr;
+    if ((flags & 2) && (!decomp || !decomp->Valid())) return Error(e, 87);
+    U produced = 0;
+    for (U i = 0; i < count; ++i)
+    {
+        if (capacity && produced == capacity) return Error(e, 122);
+        U code = Byte(e, input + i);
+        const bool lead = table.Lead(code);
+        if (lead && i + 1 < count)
+        {
+            const U trail = Byte(e, input + i + 1);
+            if (trail) { code = code << 8 | trail; ++i; }
+        }
+        U ch = lead && code < 256 ? fallback : table.Wide(code, flags & 4);
+        if ((flags & 8) && ((ch == fallback && code != original) || (ch >= 0xe000 && ch < 0xf900)))
+            return Error(e, 1113);
+        U marks[16], n = 0;
+        if (decomp)
+        {
+            U base, mark;
+            while (n < 16 && decomp->Pair(ch, mark, base))
+            {
+                marks[n++] = mark;
+                ch = base;
+            }
+        }
+        if (capacity && n + 1 > capacity - produced) return Error(e, 122);
+        if (capacity) PutHalf(e, output + 2 * produced, ch);
+        ++produced;
+        while (n)
+        {
+            --n;
+            if (capacity) PutHalf(e, output + 2 * produced, marks[n]);
+            ++produced;
+        }
+    }
+    return produced;
+}
+U DbcsEncode(Environment &e, const Table &table, const U *a, U count)
+{
+    const U flags = a[1], input = a[2], output = a[4], capacity = a[5];
+    const U info = table.Offset(1), fallback = table.Half(info + 2), original = table.Half(info + 6);
+    const auto *composition = flags & 0x200 ? e.Unicode() : nullptr;
+    if ((flags & 0x200) && (!composition || !composition->Valid())) return Error(e, 87);
+    U replacement = a[6] ? Byte(e, a[6]) : fallback;
+    if (a[6] && table.Lead(replacement)) replacement = replacement << 8 | Byte(e, a[6] + 1);
+    if (a[7]) e.Word(a[7], 0);
+    U produced = 0;
+    for (U i = 0; i < count; ++i)
+    {
+        U ch = Half(e, input + i * 2);
+        bool replace = false;
+        while (composition && i + 1 < count)
+        {
+            const U mark = Half(e, input + 2 * (i + 1));
+            if (!composition->NonSpacing(mark)) break;
+            U combined = composition->Compose(ch, mark);
+            if (combined) ch = combined;
+            else if (flags & 0x40) replace = true;
+            else if (!(flags & 0x10)) break;
+            ++i;
+        }
+        U code = table.Narrow(ch);
+        if (replace || (code == fallback && ch != original) || ((flags & 0x400) && table.Wide(code) != ch))
+        {
+            if (a[7]) e.Word(a[7], 1);
+            code = replacement;
+        }
+        const U width = code > 255 ? 2 : 1;
+        if (capacity && width > capacity - produced) return Error(e, 122);
+        if (capacity)
+        {
+            if (width == 2) PutByte(e, output + produced, code >> 8);
+            PutByte(e, output + produced + width - 1, code);
+        }
+        produced += width;
+    }
+    return produced;
+}
 U Convert(Environment &e, const U *a, bool wide)
 {
     U page = a[0], flags = a[1], input = a[2], count = a[3], output = a[4], capacity = a[5];
@@ -333,6 +392,9 @@ U Convert(Environment &e, const U *a, bool wide)
     if (unicode)
         return wide ? Utf8Encode(e, input, count, output, capacity)
                     : Utf8Decode(e, input, count, output, capacity);
+    if (table->Multibyte())
+        return wide ? DbcsEncode(e, *table, a, count)
+                    : DbcsDecode(e, *table, flags, input, count, output, capacity);
     if (wide && (flags & 0x200))
     {
         const auto *composition = e.Unicode();

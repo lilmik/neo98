@@ -20,6 +20,11 @@ struct ScreenBuffer
 bool AttachScreen(unsigned width, unsigned height, const unsigned long long *layouts, unsigned count);
 void Detach();
 bool CanPresent(const unsigned char *bits);
+// A CPU-owned, palettized page. Retain the original indices in guest memory
+// so palette cycling, locks and save states all see the unmodified bytes.
+bool CanPresentIndexed(int width, int height, int pitch);
+bool PresentIndexed(const unsigned char *bits, int width, int height, int pitch, const unsigned *palette,
+                    int window_width, int window_height, int canvas_width, int canvas_height);
 bool Present(const unsigned char *bits, int width, int height, int canvas_width = 0, int canvas_height = 0);
 // The picture into the buffer the screen does not show. The guest's part of
 // it starts at x, y and is width x height large. The caller shows the buffer

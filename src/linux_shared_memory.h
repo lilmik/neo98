@@ -2,7 +2,7 @@
 // Back host service pages with a file so native guest processes map the
 // same physical bytes, including allocations made after their fork.
 #pragma once
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include <cstdint>
 #include <linux/memfd.h>
 #include <sys/mman.h>

@@ -1,0 +1,25 @@
+#!/bin/bash
+set -eu
+root=$(dirname "$(readlink -f "$0")")
+export NEO98_ARM64_LAUNCHER=$root/neo98-arm64
+export NEO98_APP_MODE=1 NEO98_CPU=${NEO98_CPU:-fex}
+export NEO98_STAGE_SETUP=${NEO98_STAGE_SETUP:-1}
+export NEO98_SETUP_SCRIPT=$root/tools/linux_setup.py
+export NEO98_DOSBOX_CORE=$root/build/dosbox-pure-host/lib/libdosbox-pure.so
+export NEO98_TOOLKIT=$root/build/local/usr
+export PYTHONDONTWRITEBYTECODE=1
+export NEO98_SHADERC_LIBRARY=$NEO98_TOOLKIT/lib/aarch64-linux-gnu/libshaderc.so.1
+export QEMU_MODULE_DIR=$NEO98_TOOLKIT/lib/aarch64-linux-gnu/qemu
+export LD_LIBRARY_PATH=$NEO98_TOOLKIT/lib/aarch64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export PATH=$NEO98_TOOLKIT/bin:$PATH
+if [[ ${1:-} == --inspect-iso ]]; then
+    shift
+    exec python3 "$root/tools/inspect_local_iso.py" "$@"
+fi
+if [[ ${1:-} == --open ]]; then
+    shift
+    if (( $# )); then
+        exec "$root/build/neo98-host" --open-host "$1"
+    fi
+fi
+exec "$root/build/neo98-host" "$@"

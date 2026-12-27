@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native PE resource service. Resource bytes remain in the owning mapped module.
+#include "win98_ansi.h"
 #include "x86_app.h"
 #include <string.h>
 namespace X86
@@ -41,10 +42,16 @@ bool Application::ResourceName(unsigned value, Pe32::Image::ResourceKey &key, un
         last_error = 206;
         return false;
     }
+    const auto *bytes = reinterpret_cast<const unsigned char *>(name);
+    unsigned chars = 0;
     for (unsigned i = 0; i < n; ++i)
-        wide[i] = AnsiWide((unsigned char)name[i]);
+    {
+        const bool pair = Win98Ansi::Pair(bytes + i, n - i);
+        wide[chars++] = AnsiWide(pair ? Win98Ansi::Code(bytes + i) : bytes[i]);
+        if (pair) ++i;
+    }
     key.name = wide;
-    key.length = n;
+    key.length = chars;
     return state != Failed;
 }
 // The Unicode form of ResourceName: an integer below 65536, "#123", or a

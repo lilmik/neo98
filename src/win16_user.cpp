@@ -20,6 +20,7 @@
 #include "dialog_template.h"
 #include "win16_machine.h"
 #include "win16_strings.h"
+#include "win98_ansi.h"
 #include "win98_ne_image.h"
 #include "win98_ne_task.h"
 #include "win98_font_create.h"
@@ -1731,6 +1732,19 @@ bool Application::Win16UserCall(unsigned ordinal, const Win16Frame &frame, unsig
     // GetParent: the shared body carries the measured rule of USER now.
     case 46: { const unsigned a[] = {arg(0)}; result = Api("GetParent", a); return true; }
     case 47: result = User::IsWindow(arg(0)); return true;
+    case 950: // GetWindowThreadProcessIdReal(hwnd, process)
+    {
+        const unsigned a[] = {arg(0), pointer(1)};
+        result = Api("GetWindowThreadProcessId", a);
+        return state != Failed;
+    }
+    case 951: // GetWindowIMMTLink(hwnd)
+    case 953: // GetWindowIMC(hwnd, which)
+        // Composition is owned by the host. There is no Win16 IME thread
+        // link or attached guest HIMC. IMM.DLL checks these before it
+        // tries to detach a previous context from a newly created control.
+        result = 0;
+        return true;
     case 49: result = User::IsVisible(arg(0)); return true;
     // Not User::DestroyWindow: the 32-bit entry is CbtDestroyWindow, which
     // reports HCBT_DESTROYWND, hides the window, destroys the children and
@@ -4950,11 +4964,11 @@ bool Application::Win16WidenMenuTemplate(const unsigned char *data, unsigned len
         {
             if (position >= length)
                 return false;
-            const unsigned char ch = data[position++];
+            const unsigned ch = Win98Ansi::TemplateCharacter(data, length, position);
             if (written + 2 > limit)
                 return false;
-            out[written++] = ch;
-            out[written++] = 0;
+            out[written++] = (unsigned char)(ch & 0xff);
+            out[written++] = (unsigned char)(ch >> 8);
             if (!ch)
                 break;
         }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // TrueType realization through the Windows 98 font-driver interface. See
 // gdi_truetype.h for font state and rasterization providers.
+#include "win98_ansi.h"
 #include "gdi_truetype.h"
 #include "truetype_machine.h"
 #include "gdi.h"
@@ -187,6 +188,29 @@ int Round16(int value) { return (value + 0x8000) >> 16; }
 // The name strings behind the header: slots of (offset, length) at 8Ah (ID 1),
 // 8Eh (ID 4), 92h (ID 2) and 96h (ID 3). Windows names are
 // UTF-16; Windows 98 stores them in Intel byte order.
+// The Chinese driver puts eight extra bytes between maxp.numGlyphs
+// and the list of charsets. Keep the 9Ah GDI view, relocating the four
+// trailing name descriptors together with their UTF-16 strings.
+bool ReadHeader(U file, U scratch, unsigned char *out, U bytes)
+{
+    constexpr U base = 0x9a;
+    const U extra = Win98Ansi::Active() ? 8 : 0;
+    if (!scratch || bytes < base || bytes > 0x400 - extra) return false;
+    const U raw = bytes + extra;
+    if (Call(M::FileHeader, file, 0, scratch, raw) != raw) return false;
+    if (!extra) return M::Read(scratch, out, bytes);
+    if (!M::Read(scratch, out, 0x5a) || UWord(out, 0) != base + extra ||
+        !M::Read(scratch + 0x5a + extra, out + 0x5a, bytes - 0x5a))
+        return false;
+    Put16(out, 0, base);
+    for (U at = 0x8a; at <= 0x96; at += 4) {
+        const U offset = UWord(out, at);
+        if (offset && offset < base + extra) return false;
+        if (offset) Put16(out, at, offset - extra);
+    }
+    return true;
+}
+
 void NameAt(const unsigned char *all, U total, U slot, char *out, U capacity)
 {
     const U offset = UWord(all, slot), length = UWord(all, slot + 2);
@@ -199,7 +223,8 @@ void NameAt(const unsigned char *all, U total, U slot, char *out, U capacity)
         const U c = all[offset + i] | U(all[offset + i + 1]) << 8;
         if (!c)
             break;
-        out[n++] = char(c < 256 ? c : '?');
+        const unsigned code = Win98Ansi::Active() ? Win98Ansi::dbcs.Narrow(c) : c < 256 ? c : '?';
+        if (!Win98Ansi::Append(out, capacity, n, code)) break;
     }
     out[n] = 0;
 }
@@ -296,20 +321,17 @@ const Face *Install(const char *name)
     // Entry 31 : the header, then header and strings together.
     // The total is the header plus every string length.
     const U scratch = M::Allocate(0x400);
-    const U got = Call(M::FileHeader, file, 0, scratch, 0x9a);
-    if (got != 0x9a)
+    if (!ReadHeader(file, scratch, f.header, sizeof f.header))
     {
         M::Release(scratch);
         Call(M::CloseFile, file);
         return nullptr;
     }
-    M::Read(scratch, f.header, 0x9a);
     const unsigned char *h = f.header;
     const U total = 0x9a + UWord(h, 0x8c) + UWord(h, 0x90) + UWord(h, 0x94) + UWord(h, 0x98);
     unsigned char all[0x400] = {};
-    if (total <= sizeof all && Call(M::FileHeader, file, 0, scratch, total) == total)
+    if (total <= sizeof all && ReadHeader(file, scratch, all, total))
     {
-        M::Read(scratch, all, total);
         NameAt(all, total, 0x8a, f.family, sizeof f.family);
         NameAt(all, total, 0x92, f.style, sizeof f.style);
         NameAt(all, total, 0x8e, f.full, sizeof f.full);
@@ -373,6 +395,9 @@ const Face *Install(const char *name)
     if (f.weight >= 1 && f.weight <= 9)
         f.weight *= 100;
     f.charset = h[0x5a];
+    if (Win98Ansi::Active() && !f.charset)
+        for (unsigned at = 0x5b; at < 0x6a; ++at)
+            if (h[at] == 134) { f.charset = 134; break; }
     // the family from PANOSE bFamilyType, bSerifStyle (table
     // ) and bProportion; bit 0 is set for a proportional font, bits 1
     // and 2 are TMPF_VECTOR and TMPF_TRUETYPE.
@@ -1131,13 +1156,12 @@ U OutlineTextMetrics(const Font &font, const Gdi::TEXTMETRICA &tm, unsigned char
     unsigned char all[0x400] = {};
     const U total = 0x9a + units;
     const U scratch = M::Allocate(0x400);
-    if (!scratch || total > sizeof all || Call(M::FileHeader, face.file, 0, scratch, total) != total)
+    if (!scratch || total > sizeof all || !ReadHeader(face.file, scratch, all, total))
     {
         if (scratch)
             M::Release(scratch);
         return 0;
     }
-    M::Read(scratch, all, total);
     M::Release(scratch);
     unsigned char out[0x400] = {};
     auto put32 = [&](U at, U v) { Put32(out, at, v); };

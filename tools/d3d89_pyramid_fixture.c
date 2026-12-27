@@ -26,6 +26,11 @@ API U DefWindowProcA(U, U, U, U);
 API U ShowWindow(U, int);
 API U SetForegroundWindow(U);
 API U GetSystemMetrics(int);
+#ifdef INTERACTIVE
+API U PeekMessageA(void *, U, U, U, U);
+API U TranslateMessage(const void *);
+API U DispatchMessageA(const void *);
+#endif
 
 /* The MSVC target wants this symbol from any program that uses floating point. */
 int _fltused = 1;
@@ -240,6 +245,9 @@ static U viewport[6];
 
 static U __stdcall window_procedure(U window, U msg, U wp, U lp)
 {
+#ifdef INTERACTIVE
+    if (msg == 0x0010 || msg == 0x0002 || (msg == 0x0100 && wp == 0x1b)) ExitProcess(0);
+#endif
     return DefWindowProcA(window, msg, wp, lp);
 }
 
@@ -356,7 +364,11 @@ void __stdcall mainCRTStartup(void)
     }
 
     for (i = 0; i < PARAMETERS; ++i) present[i] = 0;
+#ifdef PYRAMID_DESKTOP
+    present[0] = GetSystemMetrics(0); present[1] = GetSystemMetrics(1);
+#else
     present[0] = 640; present[1] = 480;
+#endif
     present[2] = 22;   /* D3DFMT_X8R8G8B8 */
     present[3] = 1;    /* one back buffer */
 #ifdef DX9
@@ -382,7 +394,7 @@ void __stdcall mainCRTStartup(void)
     if (value || !device) fail(6);
     dvt = *(U ***)device;
 
-    viewport[0] = 0; viewport[1] = 0; viewport[2] = 640; viewport[3] = 480;
+    viewport[0] = 0; viewport[1] = 0; viewport[2] = present[0]; viewport[3] = present[1];
     *(float *)&viewport[4] = 0.0f; *(float *)&viewport[5] = 1.0f;
     value = ((M2)dvt[SetViewport])(device, (U)viewport);
     number("D3DPYR viewport", value);
@@ -394,7 +406,7 @@ void __stdcall mainCRTStartup(void)
     for (i = 0; i < 16; ++i) view_matrix[i] = matrix[i];
     value = ((M3)dvt[SetTransform])(device, 2, (U)matrix);     /* D3DTS_VIEW */
     number("D3DPYR view", value);
-    perspective(matrix, PI / 3, 640.0f / 480.0f, 1.0f, 100.0f);
+    perspective(matrix, PI / 3, (float)viewport[2] / viewport[3], 1.0f, 100.0f);
     for (i = 0; i < 16; ++i) projection_matrix[i] = matrix[i];
     value = ((M3)dvt[SetTransform])(device, 3, (U)matrix);     /* D3DTS_PROJECTION */
     number("D3DPYR projection", value);
@@ -625,9 +637,25 @@ void __stdcall mainCRTStartup(void)
     if (value || !blit_target) fail(34);
 #endif
 
-    for (frame = 0; frame < 90; ++frame)
+#ifndef PYRAMID_FRAMES
+#define PYRAMID_FRAMES 90
+#endif
+#ifdef INTERACTIVE
+    for (frame = 0; ; ++frame)
     {
-        angle = (frame >= 88 ? 30.0f : (float)(frame * 4 % 360)) * (PI / 180.0f);
+        U message[8];
+        while (PeekMessageA(message, 0, 0, 0, 1))
+        {
+            if (message[1] == 0x0012) ExitProcess(0);
+            TranslateMessage(message);
+            DispatchMessageA(message);
+        }
+        angle = (float)(frame * 2 % 360) * (PI / 180.0f);
+#else
+    for (frame = 0; frame < PYRAMID_FRAMES; ++frame)
+    {
+        angle = (frame + 2 >= PYRAMID_FRAMES ? 30.0f : (float)(frame * 4 % 360)) * (PI / 180.0f);
+#endif
         rotation_y(world, angle);
 #ifdef VSHADER
         multiply(world, view_matrix, combined);
@@ -646,6 +674,17 @@ void __stdcall mainCRTStartup(void)
                buffer. */
             value = ((M7)dvt[Clear])(device, 0, 0, 0x3, 0xff000000u, one, 0);
             if (!value) value = ((M4)dvt[ColorFill])(device, (U)blit_target, 0, 0xff000040u);
+#ifdef BLIT_PATTERN
+            /* Asymmetric boundaries exercise exact integer scaling. A moving
+               strip also exercises re-upload of the same surface each frame. */
+            {
+                U top[] = {0, 0, 64, 13}, bottom[] = {0, 47, 64, 64};
+                U x = frame % 61, strip[] = {x, 5, x + 4, 8};
+                if (!value) value = ((M4)dvt[ColorFill])(device, (U)blit_target, (U)top, 0xff0b2854u);
+                if (!value) value = ((M4)dvt[ColorFill])(device, (U)blit_target, (U)bottom, 0xff112953u);
+                if (!value) value = ((M4)dvt[ColorFill])(device, (U)blit_target, (U)strip, 0xff33c5c8u);
+            }
+#endif
             if (value) { number("D3DPYR color_fill", value); fail(32); }
             {
                 void *back = 0;

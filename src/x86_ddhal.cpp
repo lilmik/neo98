@@ -1574,6 +1574,17 @@ bool Application::HalBlt9(unsigned source, const int *source_rect, unsigned sour
     };
     const unsigned dest_lcl = surface(dest, dest_level), source_lcl = fill ? 0 : surface(source, source_level);
     if (!dest_lcl || (!fill && !source_lcl)) { DriverTrace("DDHAL blit9 without its surfaces", dest); return false; }
+    // A GPU blit is a draw. Leave the CPU generation unchanged so the next
+    // Begin, including after a flip, can reuse the in-flight colour image.
+    // Keep visible and mipmapped surfaces on the normal HAL path.
+    if (gpu_backend && !dest_level && !source_level &&
+        !(Read32(dest_lcl + H::SurfaceLocal::Caps) & (H::DDSCAPS_PRIMARYSURFACE | H::DDSCAPS_MIPMAP)))
+    {
+        Gpu::Surface dst, src;
+        if (HalSurfaceView(dest_lcl, dst) && dst.bits != User::ScanoutBits() &&
+            (fill || HalSurfaceView(source_lcl, src)) &&
+            gpu_backend->BlitColor(dst, dest_rect, fill ? nullptr : &src, source_rect, color)) return true;
+    }
     const unsigned data = Allocate(D::BltRects + 16);
     if (!data) return false;
     unsigned char zero[D::BltRects + 16] = {};
@@ -2727,6 +2738,33 @@ struct Rows
         return copy != nullptr;
     }
 };
+
+// Plain stretches also run on CPU for indexed colour, a system-memory
+// surface or a software presenter. Calculate the nearest source column
+// once, and reuse expanded rows during vertical magnification.
+template <int Bytes>
+void StretchRows(const Rows &in, int sw, int sh, Rows &out, int dw, int dh)
+{
+    unsigned short column[4096];
+    for (int x = 0; x < dw; ++x) column[x] = (unsigned short)((long long)x * sw / dw);
+    int previous = -1;
+    for (int y = 0; y < dh; ++y)
+    {
+        const int sy = int((long long)y * sh / dh);
+        unsigned char *d = out.at + size_t(y) * out.pitch;
+        if (sy == previous)
+            memcpy(d, d - out.pitch, size_t(dw) * Bytes);
+        else
+        {
+            const unsigned char *s = in.at + size_t(sy) * in.pitch;
+            if (sw == dw) memcpy(d, s, size_t(dw) * Bytes);
+            else
+                for (int x = 0; x < dw; ++x)
+                    memcpy(d + x * Bytes, s + column[x] * Bytes, Bytes);
+        }
+        previous = sy;
+    }
+}
 } // namespace
 
 // DDHAL_BLTDATA. Colour fill, depth fill, copies with and without stretching,
@@ -2794,6 +2832,20 @@ unsigned Application::HalBlt(unsigned data)
     if (flags & (D::BltAlphaAny | D::BltZBufferAny)) return answer(H::DDERR_UNSUPPORTED);
     if (!fill && src.bytes != dst.bytes) return answer(H::DDERR_UNSUPPORTED);
     if (clip_count == 0) return answer(H::DD_OK);
+    // Full-frame, plain SRCCOPY onto the next flip surface. A CPU reader
+    // (Lock, GDI or a later blit) will still see it through HalSync.
+    if (gpu_backend && !fill && !clipped && (dst.caps & H::DDSCAPS_BACKBUFFER) &&
+        !(flags & ~(D::BltRopFlag2 | 0x1000000u | 0x200u)) &&
+        !drect.left && !drect.top && drect.right == dst.width && drect.bottom == dst.height &&
+        (srect.Width() != dst.width || srect.Height() != dst.height) &&
+        src.host && dst.host && dst.host != User::ScanoutBits())
+    {
+        Gpu::Surface target, source;
+        const int d[] = {0, 0, dst.width, dst.height};
+        const int s[] = {srect.left, srect.top, srect.right, srect.bottom};
+        if (HalSurfaceView(dst.lcl, target) && HalSurfaceView(src.lcl, source) &&
+            gpu_backend->BlitColor(target, d, &source, s, 0, true)) return answer(H::DD_OK);
+    }
     // The rasterizer's pictures into the bytes: the source is read, the
     // destination partly overwritten.
     if (has_src) HalSync(src.host, false);
@@ -2904,7 +2956,20 @@ unsigned Application::HalBlt(unsigned data)
         else if (!open(src, sread, true, in)) return answer(H::DDERR_INVALIDPARAMS);
         const int dw = drect.Width(), dh = drect.Height(), sw = srect.Width(), sh = srect.Height();
         const bool straight = dw == sw && dh == sh && !mirror_x && !mirror_y && !src_key && !dest_key;
-        for (unsigned c = 0; c < clip_count; ++c)
+        if (!straight && !clipped && !mirror_x && !mirror_y && !src_key && !dest_key &&
+            dw > 0 && dw <= 4096 && sw <= 65535 && sw == sread.Width() && sh == sread.Height() &&
+            dw == touched.Width() && dh == touched.Height() && out.pitch >= dw * dst.bytes &&
+            in.pitch >= sw * src.bytes)
+        {
+            switch (dst.bytes)
+            {
+            case 1: StretchRows<1>(in, sw, sh, out, dw, dh); break;
+            case 2: StretchRows<2>(in, sw, sh, out, dw, dh); break;
+            case 3: StretchRows<3>(in, sw, sh, out, dw, dh); break;
+            case 4: StretchRows<4>(in, sw, sh, out, dw, dh); break;
+            }
+        }
+        else for (unsigned c = 0; c < clip_count; ++c)
         {
             const Rect &cr = clips[c];
             for (int y = cr.top; y < cr.bottom; ++y)
@@ -2948,7 +3013,7 @@ unsigned Application::HalBlt(unsigned data)
     if (auto *record = HalSurfaceByLcl(dst.lcl)) ++record->generation;
     if (dst.host && dst.host == User::ScanoutBits())
     {
-        User::ScreenChanged();
+        User::DesktopBlit();
         // A whole picture onto the visible surface waits for the rest of the
         // refresh period, like a flip.
         if ((long long)touched.Width() * touched.Height() * 2 >= (long long)dst.width * dst.height) PaceFrame();

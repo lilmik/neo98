@@ -14,6 +14,35 @@
 #include <sys/stat.h>
 namespace LinuxHost
 {
+// Host IME commits arrive in UTF-8. The usual SDL_KEYDOWN path already
+// translates a single US key. A composed IME string can include ASCII
+// characters that arrived without corresponding physical key events.
+inline bool CommitChineseText(const char *utf8)
+{
+    if (!Win98Ansi::Active() || !utf8 || !*utf8 || User::InputBlocked()) return false;
+    if ((unsigned char)utf8[0] < 128 && !utf8[1]) return false;
+    const unsigned window = User::GetFocus();
+    if (!window) return false;
+    char klass[64] = {};
+    User::GetClassName(window, klass, sizeof klass);
+    // Windows 98 WordPad's RICHED20.DLL interprets the whole WM_CHAR
+    // value as a UTF-16 code unit even for its ANSI window class.
+    const bool wide = Win98Ansi::Same(klass, "RichEdit20A") || Win98Ansi::Same(klass, "RichEdit20W");
+    bool sent = false;
+    const std::string text = HostVolume::ToGuest(utf8);
+    for (size_t i = 0; i < text.size(); ++i) {
+        unsigned code = (unsigned char)text[i];
+        if (code < 32 || code == 127) continue;
+        if (Win98Ansi::Pair(text.data()+i, unsigned(text.size()-i)))
+            code = (code << 8) | (unsigned char)text[++i];
+        // Keep each DBCS character atomic for undo and text limits.
+        if (wide && code >= 128) code = Win98Ansi::dbcs.Wide(code);
+        if (!User::PostMessage(window, 0x102, code, 1)) break;
+        sent = true;
+    }
+    return sent;
+}
+
 inline std::function<bool(const std::string &,const std::string &)> native_input;
 // wheel=UP[,RIGHT] in notches (fractions add up) and scroll=UP,RIGHT[,begin|
 // momentum], a step of a trackpad in points, as the macOS host takes them;
@@ -367,6 +396,17 @@ class Script
                 if (sscanf(step.value.c_str(), "%lf,%lf", &up, &right) >= 1)
                     scroll_input(step.action == "scroll", up, right, step.value.find("begin") != std::string::npos,
                                  step.value.find("momentum") != std::string::npos);
+            }
+            else if (step.action == "commit")
+            {
+                // Exercise the same SDL event path as a host input method.
+                SDL_Event event{};
+                event.type = SDL_TEXTINPUT;
+                event.text.windowID = window ? SDL_GetWindowID(window) : 0;
+                if (step.value.size() < sizeof event.text.text) {
+                    std::memcpy(event.text.text, step.value.c_str(), step.value.size()+1);
+                    SDL_PushEvent(&event);
+                }
             }
             else if (step.action == "type" || step.action == "key")
             {

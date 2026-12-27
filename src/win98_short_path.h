@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "win98_ansi.h"
 
 // Short path names as Windows 98's KERNEL32.DLL resolves them.
 namespace Win98ShortPath
@@ -11,6 +12,12 @@ struct Names
     unsigned char short_name[14];
 };
 inline bool Separator(U byte) { return byte == '\\' || byte == '/'; }
+template <class E> bool Pair(E &e, U p, U first)
+{
+    if (!Win98Ansi::Lead(first)) return false;
+    const unsigned char bytes[2] = {static_cast<unsigned char>(first), static_cast<unsigned char>(e.Read8(p + 1))};
+    return Win98Ansi::Pair(bytes, 2);
+}
 
 // Output must initially contain 260 zero bytes,
 // as supplied by the original caller's HeapAlloc(HEAP_ZERO_MEMORY).
@@ -45,6 +52,12 @@ template <class E> U Resolve(E &e, U input, U output, bool long_name = false)
             }
             else
             {
+                if (Pair(e, cursor, byte))
+                {
+                    e.Write8(write++, byte);
+                    byte = e.Read8(++cursor);
+                    ++replacement;
+                }
                 ++cursor;
                 e.Write8(write++, byte);
             }
@@ -71,6 +84,12 @@ template <class E> U Resolve(E &e, U input, U output, bool long_name = false)
                 ++ordinary;
             if (static_cast<int>(write - output) >= 260)
                 return 161;
+            if (Pair(e, cursor, byte))
+            {
+                if (write - output >= 259) return 161;
+                e.Write8(write++, byte);
+                byte = e.Read8(++cursor);
+            }
             ++cursor;
             e.Write8(write++, byte);
             continue;

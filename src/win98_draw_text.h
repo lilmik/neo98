@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Original USER13 DrawText layout and USER6 prefix scan.
 #pragma once
+#include "win98_ansi.h"
 namespace Win98DrawText {
 using U=unsigned;inline int W(int x){U v=U(x)&65535;return v<32768?int(v):int(v)-65536;}
 struct Rect{int left,top,right,bottom;};
@@ -23,9 +24,35 @@ template<class E> int Measure(E&e,State&st,const char*s,U n,U flags,int x,int y,
 // USER. Center uses arithmetic shift, unlike single-line vertical centering.
 template<class E> void Line(E&e,State&st,const char*s,U n,U flags,int y){int x=st.rect.left;if(flags&3){int width=W(Measure(e,st,s,n,flags,x,y,false)+st.overhang);if(flags&1){int d=W(st.rect.right-st.rect.left-width);x=W(st.rect.left+(d>=0?d/2:-((-d+1)/2)));}else x=W(st.rect.right-width);}int width=W(Measure(e,st,s,n,flags,x,y,true)+st.overhang);if(st.maximum<width)st.maximum=width;}
 // USER. A whitespace byte at the start is one candidate itself.
-inline U Word(const char*s,U at,U end,U flags){U initial=1;while(at<end){char c=s[at];if(c=='\r'||c=='\n')return at;if((c==' '||c=='\t')&&(flags&0x10))return at+initial;++at;initial=0;}return at;}
-// USER. An overlong first word still consumes at least one byte.
-template<class E> U Fit(E&e,State&st,const char*s,U n,U flags){U low=0,high=n;while(high-low>1){U mid=low+(high-low)/2;if(PrefixWidth(e,s,mid,flags,st.overhang)>st.width)high=mid;else low=mid;}if(!low&&n)low=1;return low;}
+inline U Word(const char*s,U at,U end,U flags){
+ const U first=at;
+ const bool fullwidth=Win98Ansi::Active()&&(flags&0x10)&&!(flags&0x80000);
+ while(at<end){
+  const char c=s[at];
+  if(c=='\r'||c=='\n')return at;
+  if((c==' '||c=='\t')&&(flags&0x10))return at+(at==first);
+  // A full-width character has a wrap opportunity on either side. Keep
+  // an accelerator marker with its glyph, including at the end of a line.
+  if(fullwidth){
+   const U prefix=(!(flags&0x800)&&c=='&'&&at+1<end);
+   if(Win98Ansi::Pair(s+at+prefix,end-at-prefix))return at==first?at+prefix+2:at;
+   if(prefix&&s[at+1]=='&')++at;
+  }
+  ++at;
+ }
+ return at;
+}
+// USER. An overlong first word still consumes at least one character.
+template<class E> U Fit(E&e,State&st,const char*s,U n,U flags){
+ U low=0,high=n;
+ while(high-low>1){
+  U mid=low+(high-low)/2;
+  if(PrefixWidth(e,s,mid,flags,st.overhang)>st.width)high=mid;
+  else low=mid;
+ }
+ if(low<3&&n>=3&&!(flags&0x800)&&s[0]=='&'&&Win98Ansi::Pair(s+1,n-1))return 3;
+ return Win98Ansi::FirstRun(s,n,low);
+}
 struct Break{U count,next;};
 // USER and whitespace helper0DAC..0E17.
 template<class E> Break Next(E&e,State&st,const char*s,U start,U end,U flags){
@@ -51,10 +78,10 @@ template<class E> Break Next(E&e,State&st,const char*s,U start,U end,U flags){
 // ellipsis without prefix processing is provided.
 template<class E> void EllipsisLine(E&e,State&st,const char*s,U n,U flags,int y){
  if(!n||e.Extent(s,n)<=st.width){Line(e,st,s,n,flags,y);return;}
- char line[1024];if(n>sizeof line-4)n=sizeof line-4;for(U i=0;i<n;++i)line[i]=s[i];
+ char line[1024];if(n>sizeof line-4)n=Win98Ansi::Boundary(s,n,sizeof line-4);for(U i=0;i<n;++i)line[i]=s[i];
  U low=0,high=n;int width=W(st.width-W(e.Extent("...",3)-st.overhang));
  if(width>0){while(high>low){U mid=(high+low+1)/2;int measured=e.Extent(line,mid);if(measured<width)low=mid;else if(measured>width)high=mid-1;else{low=mid;break;}}}
- n=low?low:1;line[n]='.';line[n+1]='.';line[n+2]='.';n+=3;
+ n=Win98Ansi::FirstRun(s,n,low);line[n]='.';line[n+1]='.';line[n+2]='.';n+=3;
  Line(e,st,line,n,flags,y);
 }
 // USER initialization and1414..177A main body. Rendering/metrics,

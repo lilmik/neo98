@@ -239,6 +239,10 @@ static void film(const char *name, const WCHAR *path, int seconds)
     {
         quality->lpVtbl->get_FramesDrawn(quality, (int *)&drawn);
         quality->lpVtbl->get_FramesDroppedInRenderer(quality, (int *)&dropped);
+#ifdef NEO98_MEDIA_TIMES
+        wsprintfA(text, "%s quality=%ld,%ld,%lu", name, drawn, dropped, GetTickCount() - start);
+        line(text);
+#endif
         wsprintfA(text, "%s frames=%d", name, drawn > 0 && (drawn + dropped) * 4 >= seconds * 15 ? 1 : 0);
         line(text);
     }

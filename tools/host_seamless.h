@@ -11,6 +11,9 @@
 // picture with its alpha. tools/host_seamless.mm does what needs the NSWindow.
 #pragma once
 #include "../src/user.h"
+#ifdef NEO98_WITH_CHS_FONTS
+#include "host_volume.h"
+#endif
 #include "../src/win98_frame_control.h"
 #include <cstring>
 #include <string>
@@ -333,11 +336,14 @@ struct Item
     bool desktop = false;      // the icons of the shell's desktop: behind the Mac's windows
     bool minimized = false;    // minimized in the guest: its Mac window is in the Dock, the frame is empty
 };
-// The guest's text is Windows-1252; the Mac wants UTF-8.
+// Convert the guest's ANSI window title to UTF-8 for the host.
 inline std::string WindowTitle(unsigned handle)
 {
     char text[256] = {};
     User::GetWindowText(handle, text, sizeof text);
+#ifdef NEO98_WITH_CHS_FONTS
+    if (Win98Ansi::Active()) return HostVolume::ToHost(text);
+#endif
     std::string title;
     for (const unsigned char *p = reinterpret_cast<const unsigned char *>(text); *p; ++p)
     {

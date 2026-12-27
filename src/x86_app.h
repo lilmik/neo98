@@ -249,6 +249,9 @@ class Application final : private Pe32::AddressSpace
     // Pictures the display driver put on the screen: flips, and blits into
     // the primary surface (a game in a window). A frame counter for tests.
     unsigned HalPresents() const { return hal_presents; }
+    // A host may present a synchronized flip immediately. The display's
+    // retrace clock is shared by all programs, including shell children.
+    static unsigned PacedFrameSerial() { return paced_frame_serial; }
     // Progress the host can see from outside: API calls, plus the turns of a
     // DOS machine's loop, which runs DOSBox natively and calls no API while a
     // DOS program has the keyboard, and the turns of a modal loop of USER
@@ -1649,6 +1652,7 @@ private:
     unsigned DciBeginAccess(unsigned surface, int x, int y, int dx, int dy);
     bool dci_frame_access = false;
     unsigned long long dci_frame_time = 0;   // one clock for the whole display
+    static inline unsigned paced_frame_serial = 0;
     void PaceFrame();                        // src/x86_ddraw_driver.cpp
     unsigned DciEndAccess(unsigned surface);
     unsigned DciDestroySurface(unsigned surface);
@@ -3667,6 +3671,19 @@ private:
     static void FreeThreadFiber(Fiber *);
     unsigned Teb() const;
     bool Runnable(unsigned);
+    // The main thread takes slot zero. Each successful CreateThread uses
+    // the first free slot, so holes and reuse can only lower this bound.
+    unsigned ThreadSlotLimit() const
+    {
+        return threads_created < ThreadCapacity ? threads_created : ThreadCapacity;
+    }
+    unsigned ScheduledSlot(unsigned offset, unsigned limit) const
+    {
+        // Keep the cursor in the original 128-slot space. A new thread
+        // might occupy the slot immediately after the most recent turn.
+        unsigned index = (scheduler_cursor < limit ? scheduler_cursor : 0) + offset;
+        return index < limit ? index : index - limit;
+    }
     void ReleaseThread(unsigned);
     bool Signaled(unsigned, unsigned thread);
     unsigned MutexApi(ApiName, const unsigned *);
@@ -4643,6 +4660,10 @@ private:
         unsigned data = 0, locks = 0, flags = 0;
         unsigned local_size = 0;
     } allocations[8192] = {};
+    // Include the first unissued slot. Keep the original first-fit order
+    // and the full backing store, including the overflow pages.
+    unsigned allocation_span = 1;
+    Block *EmptyAllocationSlot();
     // Keep the initial array for existing saved states. More small GlobalAlloc
     // blocks need metadata pages, not a larger fixed per-process limit (Sonic CD).
     struct AllocationPage
@@ -4655,6 +4676,7 @@ private:
     {
         B *first;
         P *pages;
+        unsigned span;
         struct Iterator
         {
             B *block, *limit;
@@ -4671,11 +4693,11 @@ private:
                 }
             }
         };
-        Iterator begin() const { return {first, first + 8192, pages}; }
+        Iterator begin() const { return {first, first + span, pages}; }
         Iterator end() const { return {nullptr, nullptr, nullptr}; }
     };
-    AllocationRange<Block, AllocationPage> AllocationBlocks() { return {allocations, allocation_pages}; }
-    AllocationRange<const Block, const AllocationPage> AllocationBlocks() const { return {allocations, allocation_pages}; }
+    AllocationRange<Block, AllocationPage> AllocationBlocks() { return {allocations, allocation_pages, allocation_span}; }
+    AllocationRange<const Block, const AllocationPage> AllocationBlocks() const { return {allocations, allocation_pages, allocation_span}; }
     struct HeapSystem;
     HeapSystem *heap_system = nullptr;
     unsigned HeapApi(ApiName, const unsigned *);

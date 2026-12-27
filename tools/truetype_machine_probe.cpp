@@ -74,6 +74,11 @@ int main(int argc, char **argv)
         printf("start failed: %s\n", TrueTypeMachine::Failure());
         return 2;
     }
+    struct ReportFailure {
+        ~ReportFailure() {
+            if (*TrueTypeMachine::Failure()) fprintf(stderr, "%s\n", TrueTypeMachine::Failure());
+        }
+    } report;
     bool ok = false;
     unsigned arguments[8] = {TrueTypeMachine::String(font), 0};
     const unsigned file = TrueTypeMachine::Call(TrueTypeMachine::OpenFile, arguments, 2, ok);

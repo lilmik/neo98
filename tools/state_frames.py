@@ -80,7 +80,9 @@ def calls_of(obj):
     """Counts of (caller, callee) sites in one object, including inline
     sites. Keeping each site catches another callback in a known function."""
     CACHE.mkdir(parents=True, exist_ok=True)
-    stamp = hashlib.sha256((obj.name + str(Path(__file__).stat().st_mtime_ns)).encode()).hexdigest()[:24]
+    digest = hashlib.sha256(obj.read_bytes())
+    digest.update((obj.name + str(Path(__file__).stat().st_mtime_ns)).encode())
+    stamp = digest.hexdigest()[:24]
     cached = CACHE / f'{stamp}.pickle'
     if cached.exists():
         return pickle.loads(cached.read_bytes())

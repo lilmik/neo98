@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
+#include "win98_ansi.h"
 #include "win98_keyboard_layout.h"
 #include <string.h>
 #include <strings.h>
@@ -9,12 +10,15 @@ bool Application::ConfigureKeyboardLayout(const char *map)
     if(cpu || !map)return false;
     unsigned language=0;
     if(!strcmp(map,"DE"))language=0x407;
-    else if(!strcmp(map,"US"))language=0x409;
+    // A Chinese (PRC) US keyboard has the same key positions as English
+    // (US). RichEdit chooses the text run's code page from the input language.
+    else if(!strcmp(map,"US"))language=Win98Ansi::Active()?0x804:0x409;
     else if(!strcmp(map,"ES"))language=0x40a;
     else if(!strcmp(map,"LA"))language=0x80a;
     else return false;
     keyboard_layout_state={};keyboard_layout_state.enabled=1;keyboard_layout_state.count=1;
-    keyboard_layout_state.entries[0]={language|(language<<16),1,0};
+    const bool gb2312=language==0x804;
+    keyboard_layout_state.entries[0]={language|(language<<16),gb2312?0x40000u:1u,gb2312?134u:0u};
     return true;
 }
 struct Application::KeyboardLayoutEnvironment {
@@ -74,7 +78,10 @@ struct Application::KeyboardLayoutEnvironment {
     bool LoadDriver(unsigned file,unsigned hkl){const bool ok=file==1&&hkl==app.keyboard_layout_state.entries[0].layout;if(!ok)app.last_error=50;return ok;}
     bool UnloadDriver(unsigned){app.last_error=50;return false;} // The sole physical input driver cannot be removed.
     bool ResizeLayoutTable(unsigned n){if(n<=16)return true;app.last_error=8;return false;}
-    bool LocaleMetadata(unsigned,unsigned&,unsigned&){return false;}
+    bool LocaleMetadata(unsigned lang,unsigned&signature,unsigned&charset){
+        if(lang!=0x804)return false;
+        signature=0x40000; charset=134; return true;
+    }
     void DefaultMetadata(unsigned&signature,unsigned&charset){signature=1;charset=0;} // The native provider uses the ANSI character set.
     bool SuppressShell(){return false;}
     bool HasWindows(){return User::GetTopWindow(0)!=0;}

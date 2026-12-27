@@ -33,9 +33,9 @@ constexpr int Resolutions[16][2] = {
     {320, 200}, {320, 240}, {400, 256}, {512, 384}, {640, 200}, {640, 350}, {640, 400}, {640, 480},
     {800, 600}, {960, 720}, {856, 480}, {512, 256}, {1024, 768}, {1280, 1024}, {1600, 1200}, {400, 300},
 };
-// The linear frame buffer is 1024 pixels wide on the card: 2048 bytes a
-// line in the 16-bit formats, 4096 in the 32-bit ones.
-constexpr unsigned LfbPixels = 1024;
+// Keep the card's 1024-pixel pitch for ordinary modes. The two wider
+// modes need a complete row of their own in both lock formats.
+constexpr unsigned LfbPixels(int width) { return width > 1024 ? 2048u : 1024u; }
 
 float Float(unsigned word)
 {
@@ -270,6 +270,14 @@ void Context::PresentFront(Host &host)
 {
     Buffer &b = FrontBuffer();
     gpu.Sync(b.surface, false);
+    if (!trace && gamma_linear && width == target_width && height == target_height)
+    {
+        // The full-resolution buffer is already the requested image.
+        host.Present(b.pixels.data(), width, height, b.pixels.data(), width, height);
+        last_present = host.Microseconds();
+        front_dirty = false;
+        return;
+    }
     // One screen pixel is the middle of its block of target pixels.
     const int k = target_width / (width ? width : 1), half = k / 2;
     for (int y = 0; y < height; ++y)
@@ -769,9 +777,9 @@ unsigned Context::Lock(const unsigned *a, Host &host)
         if (!LfbPixelBytes(mode)) return 0;
     }
     else mode = 0;   // a read is 565
-    const unsigned pixel = LfbPixelBytes(mode), stride = LfbPixels * pixel;
+    const unsigned pixel = LfbPixelBytes(mode), stride = LfbPixels(width) * pixel;
     Lfb &l = lfb[type];
-    const unsigned needed = LfbPixels * 4 * unsigned(height);
+    const unsigned needed = LfbPixels(width) * 4 * unsigned(height);
     if (!l.address || l.bytes < needed)
     {
         l.address = host.Allocate(needed);
@@ -782,13 +790,25 @@ unsigned Context::Lock(const unsigned *a, Host &host)
     gpu.Sync(b->surface, false);
     // The buffer's pixels in the lock's format, so that a write lock sees
     // what is there and its unlock knows what the program changed.
-    std::vector<unsigned char> bytes(size_t(stride) * size_t(height), 0);
+    auto &bytes = l.snapshot;
+    bytes.resize(size_t(stride) * size_t(height));
     const int k = target_width / (width ? width : 1), half = k / 2;
     for (int y = 0; y < height; ++y)
     {
         const int sy = from == 1 ? height - 1 - y : y;
         const unsigned *line = b->pixels.data() + size_t(sy * k + half) * size_t(target_width);
         unsigned char *out = bytes.data() + size_t(y) * stride;
+        memset(out + width * pixel, 0, stride - width * pixel);
+        if (mode == 0 && k == 1)
+        {
+            // The common 565 lock can convert contiguous rows in parallel.
+            for (int x = 0; x < width; ++x)
+            {
+                const unsigned short v = To565(line[x]);
+                memcpy(out + x * 2, &v, sizeof v);
+            }
+            continue;
+        }
         for (int x = 0; x < width; ++x)
         {
             const unsigned c = line[x * k + half];
@@ -805,7 +825,6 @@ unsigned Context::Lock(const unsigned *a, Host &host)
         }
     }
     if (!host.Write(l.address, bytes.data(), unsigned(bytes.size()))) return 0;
-    l.snapshot.swap(bytes);
     l.locked = true;
     l.buffer = buffer;
     l.mode = mode;
@@ -830,7 +849,8 @@ unsigned Context::Unlock(unsigned type, unsigned buffer, Host &host)
     if (type == 0) { ++counted.lfb_reads; return 1; }
     Buffer *b = BufferOf(l.buffer);
     if (!b) return 1;
-    const unsigned pixel = LfbPixelBytes(l.mode), stride = LfbPixels * pixel;
+    const unsigned pixel = LfbPixelBytes(l.mode), stride = LfbPixels(width) * pixel;
+    if (l.snapshot.size() != size_t(stride) * size_t(height)) return 0;
     std::vector<unsigned char> now(l.snapshot.size());
     if (!host.Read(l.address, now.data(), unsigned(now.size()))) return 1;
     bool synced = false;
@@ -838,15 +858,29 @@ unsigned Context::Unlock(unsigned type, unsigned buffer, Host &host)
     {
         const unsigned char *was = l.snapshot.data() + size_t(y) * stride, *is = now.data() + size_t(y) * stride;
         if (!memcmp(was, is, size_t(width) * pixel)) continue;
+        if (!synced)
+        {
+            EndBatch();
+            gpu.Sync(b->surface, true);
+            synced = true;
+        }
+        if (l.mode == 0 && target_width == width && target_height == height)
+        {
+            const int sy = l.origin == 1 ? height - 1 - y : y;
+            unsigned *line = b->pixels.data() + size_t(sy) * width;
+            for (int x = 0; x < width; ++x)
+            {
+                unsigned short old_value, value;
+                memcpy(&old_value, was + x * 2, 2);
+                memcpy(&value, is + x * 2, 2);
+                if (old_value != value)
+                    line[x] = (line[x] & 0xff000000u) | Rgb565(value);
+            }
+            continue;
+        }
         for (int x = 0; x < width; ++x)
         {
             if (!memcmp(was + x * pixel, is + x * pixel, pixel)) continue;
-            if (!synced)
-            {
-                EndBatch();
-                gpu.Sync(b->surface, true);
-                synced = true;
-            }
             bool alpha = false;
             unsigned argb = LfbToArgb(l.mode, is + x * pixel, alpha);
             if (l.mode == 0x4 || l.mode == 0x5)

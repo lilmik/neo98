@@ -689,6 +689,17 @@ void ScreenChanged()
     PublishScreen();
     ++frame_serial;
 }
+void DesktopBlit()
+{
+    // A windowed DirectDraw program can issue hundreds of small blits in
+    // one frame. The desktop surface already has the new pixels. Defer the
+    // full copy and cursor composition until Pixels() observes the frame.
+    // A flip chain or a mode switch still follows the scanout provider.
+    if (rendering || scanout_bits || exclusive_mode || ScreenModeActive())
+        return ScreenChanged();
+    published_deferred = true;
+    ++frame_serial;
+}
 // Scanout continues even without GDI drawing. Applications in a custom or
 // exclusive DirectDraw mode often write the locked primary surface directly;
 // publish those pixels even when USER has no paint work. Otherwise Render
@@ -712,6 +723,7 @@ void ResetScanout()
     scanout_stride = 0;
 }
 const unsigned char *ScanoutBits() { return scanout_bits ? scanout_bits : screen_surface.bits; }
+int ScanoutStride() { return scanout_bits ? scanout_stride : screen_surface.stride; }
 namespace
 {
 const unsigned *overlay_bits = nullptr;

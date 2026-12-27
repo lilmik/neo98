@@ -3,6 +3,7 @@
 #include "win98_clipboard.h"
 #include "host_clipboard.h"
 #include "win98_nls.h"
+#include "win98_ansi.h"
 #include "win98_keyboard_xlat.h"
 #include "win98_localized_bytes.h"
 #ifdef NEO98_RUNTIME_CONTENT
@@ -45,6 +46,7 @@ bool MemoryFormat(unsigned format) {
 // through unchanged; here the word names the object by the rule of Gdi::Names.
 bool GdiFormat(unsigned format) { return format==2 || format==9 || format==0x82; }
 const Win98Nls::Table AnsiPage{OriginalCodePage1252,ResourceCapacity(OriginalCodePage1252)};
+const Win98Nls::Table &ClipboardAnsi() { return Win98Ansi::Active() ? Win98Ansi::dbcs : AnsiPage; }
 constexpr Word TextFormat=1,UnicodeFormat=13,DropFormat=15,DibFormat=8;
 // DROPEFFECT_COPY | DROPEFFECT_LINK, what Explorer's "Copy" names.
 constexpr unsigned CopyEffect=5;
@@ -138,6 +140,11 @@ struct Application::ClipboardContext final : Win98Clipboard::Environment {
     // of the keyboard driver, whose tables differ from CharToOem's
     // (src/win98_keyboard_xlat.h); without them, through the code pages.
     void TranslateText(const unsigned char*src,unsigned char*dst,bool to_oem)override {
+        if(Win98Ansi::Active() && app.system_locale.oem==936) {
+            // ANSI and OEM are the same DBCS page on Simplified Chinese 98.
+            do { *dst++ = *src; } while (*src++);
+            return;
+        }
         if(const auto*tables=app.KeyboardDriverTables()){Win98KeyboardXlat::Translate(*tables,src,dst,to_oem);return;}
         const Win98Nls::Table ansi{OriginalCodePage1252,ResourceCapacity(OriginalCodePage1252)};
         const Win98Nls::Table oem=app.system_locale.oem==850 ? Win98Nls::Table{OriginalCodePage850,ResourceCapacity(OriginalCodePage850)} : Win98Nls::Table{OriginalCodePage437,ResourceCapacity(OriginalCodePage437)};
@@ -337,10 +344,18 @@ void Application::RenderHostClipboard(unsigned wanted) {
     if(format==TextFormat || format==UnicodeFormat) {
         uint16_t *units=nullptr;unsigned count=0;
         if(!shared.provider->Text(shared.provider->context,&units,&count))return;
-        // Twice the room: a lone CR or LF becomes the pair.
+        // An input unit becomes at most two ANSI bytes (DBCS or CR+LF)
+        // or two UTF-16 units (CR+LF).
         if(count<ByteQuota/8)bytes=static_cast<unsigned char*>(malloc((size_t(count)*2+1)*(format==UnicodeFormat?2:1)));
         if(bytes) {
-            auto put=[&](unsigned c){ if(format==UnicodeFormat){bytes[size++]=c&255;bytes[size++]=(c>>8)&255;}else bytes[size++]=static_cast<unsigned char>(c<128?c:AnsiPage.Narrow(c)); };
+            auto put=[&](unsigned c){
+                if(format==UnicodeFormat){bytes[size++]=c&255;bytes[size++]=(c>>8)&255;}
+                else {
+                    const unsigned code=c<128?c:ClipboardAnsi().Narrow(c);
+                    if(code>255)bytes[size++]=code>>8;
+                    bytes[size++]=code&255;
+                }
+            };
             for(unsigned i=0;i<count && units[i];++i) {
                 const unsigned c=units[i];
                 if(c=='\r'){put('\r');put('\n');if(i+1<count && units[i+1]=='\n')++i;}
@@ -391,7 +406,15 @@ void Application::PublishClipboard() {
             const unsigned limit=format==UnicodeFormat?d->size/2:d->size;
             text=static_cast<uint16_t*>(malloc((size_t(limit)+1)*2));
             for(unsigned i=0;text && i<limit;++i) {
-                const unsigned c=format==UnicodeFormat?unsigned(d->bytes[i*2]|d->bytes[i*2+1]<<8):(format==7?oem:AnsiPage).Wide(d->bytes[i]);
+                unsigned c;
+                if(format==UnicodeFormat)c=unsigned(d->bytes[i*2]|d->bytes[i*2+1]<<8);
+                else {
+                    const auto &page=format==7 && system_locale.oem!=936 ? oem : ClipboardAnsi();
+                    unsigned code=d->bytes[i];
+                    if(page.Multibyte() && Win98Ansi::Pair(d->bytes+i,limit-i))
+                        code=(code<<8)|d->bytes[++i];
+                    c=page.Wide(code);
+                }
                 if(!c)break;
                 text[units++]=uint16_t(c);
             }
@@ -405,7 +428,12 @@ void Application::PublishClipboard() {
                 const unsigned begin=files_bytes;
                 for(;;) {
                     unsigned c=0;
-                    if(wide){if(i+1<d->size)c=d->bytes[i]|d->bytes[i+1]<<8;i+=2;if(c>127)c=AnsiPage.Narrow(c);}
+                    if(wide){
+                        if(i+1<d->size)c=d->bytes[i]|d->bytes[i+1]<<8;
+                        i+=2;
+                        if(c>127)c=ClipboardAnsi().Narrow(c);
+                        if(c>255)files[files_bytes++]=char(c>>8);
+                    }
                     else {if(i<d->size)c=d->bytes[i];++i;}
                     files[files_bytes++]=char(c);
                     if(!c)break;

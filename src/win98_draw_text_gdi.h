@@ -28,7 +28,7 @@ struct Environment {
         }
         void Draw(int x,int y,const char*s,unsigned n,unsigned flags){
             if(!okay)return;
-            if(flags&0x800){if(!Gdi::TextOutA(dc,x,y,s,n))okay=false;return;}
+            if((flags&0x800)||(Win98Ansi::Active()&&!memchr(s,'&',n))){if(!Gdi::TextOutA(dc,x,y,s,n))okay=false;return;}
             // USER has a 256-byte prefix buffer. Long prefixed runs stay an
             // explicit provider limit instead of reproducing its uninitialized tail.
             if(n>256){last_error=50;okay=false;return;}
@@ -39,7 +39,8 @@ struct Environment {
             // USER: last accelerator, advance minus overhang, ascent
             // plus border and glyph width minus half-overhang. Native border=1.
             if(prefix.underline)x=W(x+Extent(stripped,prefix.underline)-m.overhang);
-            int width=W(Extent(stripped+prefix.underline,1)-m.overhang/2);
+            const unsigned bytes=Win98Ansi::Pair(stripped+prefix.underline,prefix.count-prefix.underline)?2:1;
+            int width=W(Extent(stripped+prefix.underline,bytes)-m.overhang/2);
             y=W(y+(metrics.tmAscent+1)*m.ysign);
             Gdi::RECT underline={x,y,W(x+width),W(y+m.ysign)};
             unsigned color=Gdi::SetTextColor(dc,0);Gdi::SetTextColor(dc,color);

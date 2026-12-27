@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native Windows ABI adapter. New infrastructure, with native USER behavior.
+#include "win98_ansi.h"
 #include "x86_app.h"
 #include "win98_nonclient.h"
 #include "win16_machine.h"
@@ -2357,7 +2358,7 @@ Application::~Application()
     // among it must not keep its bits in this process.
     Gdi::DetachDibLeases(this);
     delete cpu;
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
     if (system_vm_shared) LinuxSharedMemory::Free(system_vm_storage);
     else free(system_vm_storage);
 #elif defined(__APPLE__) || defined(__linux__)
@@ -2825,6 +2826,18 @@ bool Application::Free(unsigned address)
         }
     return false;
 }
+Application::Block *Application::EmptyAllocationSlot()
+{
+    for (auto &b : AllocationBlocks())
+        if (!b.address)
+        {
+            if (allocation_span < sizeof allocations / sizeof *allocations &&
+                &b == &allocations[allocation_span - 1])
+                ++allocation_span;
+            return &b;
+        }
+    return nullptr;
+}
 unsigned Application::Allocate(unsigned size)
 {
     if (size > HeapArenaLimit - 15)
@@ -2837,13 +2850,7 @@ unsigned Application::Allocate(unsigned size)
     size = (size + 15) & ~15u;
     if (size < 16)
         size = 16;
-    Block *empty = nullptr;
-    for (auto &b : AllocationBlocks())
-        if (!b.address)
-        {
-            empty = &b;
-            break;
-        }
+    Block *empty = EmptyAllocationSlot();
     for (auto &b : AllocationBlocks())
         if (b.address && !b.used && b.size >= size)
         {
@@ -2857,7 +2864,7 @@ unsigned Application::Allocate(unsigned size)
         }
     auto acquire_slot = [&]() -> Block *
     {
-        for (auto &b : AllocationBlocks()) if (!b.address) return &b;
+        if (auto *slot = EmptyAllocationSlot()) return slot;
         auto *page = new (std::nothrow) AllocationPage;
         if (page)
         {
@@ -4881,9 +4888,9 @@ Application::State Application::Pump(unsigned slices)
         Files::ServiceCachePages();
         ScanThreadPriorities();
         unsigned index = ThreadCapacity;
-        for (unsigned n = 0; n < ThreadCapacity; ++n)
+        for (unsigned n = 0, limit = ThreadSlotLimit(); n < limit; ++n)
         {
-            unsigned i = (scheduler_cursor + n) % ThreadCapacity;
+            unsigned i = ScheduledSlot(n, limit);
             if (Runnable(i) && (index == ThreadCapacity ||
                 threads[i].control_priority.effective > threads[index].control_priority.effective))
                 index = i;
@@ -6261,7 +6268,12 @@ unsigned Application::ParseMenu(const unsigned char *data, unsigned length, unsi
             position += 2;
             if (!ch)
                 break;
-            label[n++] = ch < 256 ? ch : '?';
+            const unsigned code = Win98Ansi::Active() ? Win98Ansi::dbcs.Narrow(ch) : ch < 256 ? ch : '?';
+            if (!Win98Ansi::Append(label, sizeof label, n, code))
+            {
+                Fail("Menu label too long");
+                return 0;
+            }
         }
         label[n] = 0;
         if (!n && !(flags & 16))
@@ -7050,6 +7062,14 @@ struct EditWireText
 }
 unsigned Application::Edit(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
+    // A non-null WM_PAINT wParam asks the edit to draw into that DC.
+    // Paint uses this to transfer the active text box into its bitmap
+    // before the edit is destroyed. Keep the caller's viewport and clip.
+    if ((message == 0x0f || message == 0x318) && wp)
+    {
+        User::PrintControl(hwnd, wp);
+        return 0;
+    }
     // A superclass reaches the native edit procedure through CallWindowProc.
     // Allocate its edit state on WM_NCCREATE, as for the built-in class.
     if(message==0x81&&!User::IsEdit(hwnd)){
@@ -8768,12 +8788,16 @@ unsigned Application::Api(ApiName name, const unsigned *a)
                     Fail("String resource too long");
                     return 0;
                 }
+                unsigned bytes = 0;
                 for (unsigned j = 0; j < n; ++j)
                 {
-                    unsigned ch = word(at + j * 2);
-                    text[j] = AnsiNarrow(ch);
+                    if (!Win98Ansi::Append(text, sizeof text, bytes, AnsiNarrow(word(at + j * 2))))
+                    {
+                        Fail("String resource too long");
+                        return 0;
+                    }
                 }
-                text[n] = 0;
+                text[bytes] = 0;
                 return PutString(a[2], text, a[3]);
             }
             at += n * 2;

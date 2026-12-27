@@ -29,6 +29,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'third_party/unicorn'
@@ -729,6 +730,35 @@ def patch_cpu_exec_c_exception(text):
 # The groups apply in this order; `--without` leaves single groups out so a
 # measurement can say what one of them is worth. "build" is not optional: the
 # pinned tree carries one target and uc.c would not compile without it.
+def patch_uc_priv_h_mirror(text):
+    marker = '    bool memory_region_update_pending;'
+    assert text.count(marker) == 1
+    return text.replace(marker, marker + '\n    bool neo98_collect_maps;')
+
+
+def patch_memory_c_mirror(text):
+    """Coalesce only the secondary engine's consecutive uc_mem_map_ptr calls.
+
+    Each mapping still validates permissions and overlap and adds its memory
+    region immediately. No guest code runs until the address space dispatch
+    table and memory listeners have seen every region.
+    """
+    marker = 'static void memory_region_transaction_commit(MemoryRegion *mr)\n{\n'
+    assert text.count(marker) == 1
+    return text.replace(marker, marker + '''    if (mr->uc->neo98_collect_maps)
+        return;
+''') + '''
+UNICORN_EXPORT void uc_neo98_mirror(uc_engine *uc, int start);
+UNICORN_EXPORT
+void uc_neo98_mirror(uc_engine *uc, int start)
+{
+    uc->neo98_collect_maps = start != 0;
+    if (!start && uc->memory_region_update_pending)
+        memory_region_transaction_commit(uc->system_memory);
+}
+'''
+
+
 PATCHES = {
     'build': {'uc.c': patch_uc_c, 'include/uc_priv.h': patch_uc_priv_h},
     'measure': {'qemu/accel/tcg/cputlb.c': patch_cputlb_c,
@@ -755,6 +785,10 @@ PATCHES = {
     'tscpause': {'qemu/target/i386/misc_helper.c': patch_misc_helper_c_tscpause,
                  'uc.c': patch_uc_c_tscpause},
 }
+
+if sys.platform == 'linux' and os.uname().machine in ('aarch64', 'arm64'):
+    PATCHES['mirror'] = {'include/uc_priv.h': patch_uc_priv_h_mirror,
+                         'qemu/softmmu/memory.c': patch_memory_c_mirror}
 
 
 def patched_sources(without=()):
@@ -834,7 +868,12 @@ def library(force=False, without=()):
     jobs = os.environ.get('NEO98_NATIVE_JOBS', '4')
     subprocess.run(['cmake', '--build', str(build), '--parallel', jobs], check=True, env=environment, cwd=ROOT)
     result.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(build / LIBRARY_NAME, result)
+    # The desktop can still have the previous library mapped. Replacing
+    # the directory entry leaves that process's mapped pages intact.
+    with tempfile.TemporaryDirectory(dir=result.parent) as temp:
+        staged = Path(temp) / LIBRARY_NAME
+        shutil.copy2(build / LIBRARY_NAME, staged)
+        os.replace(staged, result)
     if sys.platform == 'darwin':
         # The runners link with -rpath on this directory, so the library has to
         # name itself the way the loader will look it up.

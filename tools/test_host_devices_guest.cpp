@@ -26,6 +26,9 @@ public:
         if(present){out.media=1;out.medium[0].id=99;Text(out.medium[0].name,"Fixture USB");Medium m;m.id=99;m.path=fixture_directory;m.name="Fixture USB";media[99]=m;}
         // A second stick arrives while Windows runs, which AutoPlay opens.
         if(present&&connected){auto &late=out.medium[out.media++];late.id=100;Text(late.name,"Late USB");Medium m;m.id=100;m.path=fixture_directory;m.name="Late USB";media[100]=m;}
+        // A manually shared medium must stay unattached when the others
+        // automatically receive drive letters.
+        if(present&&connected){auto &off=out.medium[out.media++];off.id=101;off.flags=AH_MEDIA_MANUAL;Text(off.name,"Manual USB");Medium m;m.id=101;m.path=fixture_directory;m.name="Manual USB";media[101]=m;}
     }
     unsigned Action(const AH_Request &r,std::string&)override
     {if(r.action==AH_SCAN)present=false;else if(r.action==AH_CONNECT)connected=true;else if(r.action==AH_SELECT_ADAPTER)adapter=r.id;else if(r.action==AH_CAMERA_START)camera=true;else if(r.action==AH_CAMERA_STOP)camera=false;return 0;}
@@ -44,6 +47,7 @@ int main(int argc,char **argv)
 {
     assert(argc>=4);HostDeviceService::fixture_directory=argv[2];
     assert(!SDL_Init(SDL_INIT_JOYSTICK));
+    if(SDL_NumJoysticks()!=0){fputs("This test requires an isolated SDL joystick backend\n",stderr);return 77;}
     SDL_VirtualJoystickDesc desc{};desc.version=SDL_VIRTUAL_JOYSTICK_DESC_VERSION;desc.type=SDL_JOYSTICK_TYPE_GAMECONTROLLER;
     desc.naxes=4;desc.nbuttons=12;desc.nhats=1;desc.name="Virtual Controller";desc.Rumble=Rumble;
     int index=SDL_JoystickAttachVirtualEx(&desc);assert(index>=0);
@@ -56,6 +60,7 @@ int main(int argc,char **argv)
     assert(!SDL_JoystickRumble(joystick,0,0,0));assert(!rumble_last);
     rumble_peak=rumble_last=0;rumble_calls=0;
     const int nohat=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN,2,2,0);assert(nohat>=0);
+    assert(index==0&&nohat==1&&SDL_JoystickIsVirtual(0)&&SDL_JoystickIsVirtual(1));
     assert(!SDL_JoystickSetVirtualAxis(joystick,0,-12345));assert(!SDL_JoystickSetVirtualAxis(joystick,1,23456));
     assert(!SDL_JoystickSetVirtualButton(joystick,2,1));assert(!SDL_JoystickSetVirtualHat(joystick,0,SDL_HAT_UP));
     HostDeviceService::Service hardware([]{return HostDeviceService::PowerStatus(SDL_POWERSTATE_ON_BATTERY,3600,42);});hardware.Install();
@@ -71,10 +76,10 @@ int main(int argc,char **argv)
     const bool ui=!strcmp(argv[1],"--ui");
     LinuxHost::Options options;options.exe=ui?"C:\\WINDOWS\\EXPLORER.EXE":argv[1];options.desktop_width=800;options.desktop_height=600;options.quiet=!getenv("NEO98_VERBOSE");
     LinuxHost::Session session(argc,argv,options);assert(session.Start());
-    assert(HostDeviceService::Service::SeedFiles()); // NEO98HW.EXE and NEO98CAP.DRV of build/host-devices
+    if(!ui)assert(HostDeviceService::Service::SeedFiles()); // Camera files for the headless guest
     if(ui)
     {
-        unsigned stage=0,manager=0,power=0;auto next=std::chrono::steady_clock::now();
+        unsigned stage=0,manager=0,power=0,panel=0;auto next=std::chrono::steady_clock::now();
         auto deadline=next+std::chrono::seconds(100);
         while(std::chrono::steady_clock::now()<deadline)
         {
@@ -122,9 +127,19 @@ int main(int argc,char **argv)
             {
                 // The Game Controllers panel (JOY.CPL of DirectX 8 calls itself
                 // Gaming Options) lists the virtual SDL controllers.
-                auto panel=User::FindWindow("#32770","Game Controllers");
+                panel=User::FindWindow("#32770","Game Controllers");
                 if(!panel)panel=User::FindWindow("#32770","Gaming Options");
-                if(!panel||!User::IsVisible(panel))continue;
+                // JOY.CPL on Simplified Chinese Windows, before and after DirectX.
+                if(!panel)panel=User::FindWindow("#32770","\xd3\xce\xcf\xb7\xbf\xd8\xd6\xc6\xc6\xf7");
+                if(!panel)panel=User::FindWindow("#32770","\xd3\xce\xcf\xb7\xd1\xa1\xcf\xee");
+                if(!panel||!User::IsVisible(panel)||!User::GetDlgItem(panel,1))continue;
+                // The property sheet is visible before JOY.CPL creates the
+                // list control. Let DirectInput enumerate the devices first.
+                stage=23;next=now+std::chrono::seconds(2);
+            }
+            else if(stage==23)
+            {
+                assert(User::IsVisible(panel));
                 session.Screenshot(std::string(argv[2])+"/controllers.png");
                 User::PostMessage(panel,0x10,0,0);stage=21;next=now+std::chrono::seconds(1);
             }
@@ -144,7 +159,9 @@ int main(int argc,char **argv)
             }
             else if(stage==4)
             {
-                power=User::FindWindow("#32770","Power Management Properties");if(!power)continue;
+                power=User::FindWindow("#32770","Power Management Properties");
+                if(!power)power=User::FindWindow("#32770","\xb5\xe7\xd4\xb4\xb9\xdc\xc0\xed\x20\xca\xf4\xd0\xd4");
+                if(!power)continue;
                 if(!User::IsVisible(power)||!User::GetDlgItem(power,1))continue;
                 stage=5;next=now+std::chrono::seconds(1);
             }
@@ -166,6 +183,8 @@ int main(int argc,char **argv)
                     {if(!User::IsVisible(child))continue;char value[512]={};User::GetWindowText(child,value,sizeof value);text+=value;text+='\n';self(self,child);}
                 };children(children,power);
                 std::ofstream(std::string(argv[2])+"/power-text.txt")<<text;
+                AH_Status status{};hardware.Status(status);
+                assert(status.media==3&&status.medium[2].id==101&&!status.medium[2].letter);
                 session.Screenshot(std::string(argv[2])+"/original-power.png");
                 assert(text.find("42%")!=std::string::npos||text.find("42 %")!=std::string::npos);
                 puts("HOST DEVICES UI PASS: automatic tray startup, wireless network window and connect action, Game Controllers panel, automatic USB drive, original POWERCFG/BATMETER displays 42 percent");return 0;

@@ -23,7 +23,7 @@ struct Totals
     ~Totals() { Report(); }
     void Report() const
     {
-        static const char *names[] = {"gl_call", "gl_draw", "gl_queue", "gl_flush", "gpu_draw",
+        static const char *const names[] = {"gl_call", "gl_draw", "gl_queue", "gl_flush", "gpu_draw",
             "gpu_bindings", "gpu_textures", "gpu_readback", "gpu_wait", "gl_present",
             "native_ldt", "native_registers", "native_resume", "user_geometry", "user_visible",
             "user_frame", "user_render", "user_begin_paint", "user_drawing"};

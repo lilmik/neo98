@@ -5,6 +5,7 @@
 #include "win98_search_path.h"
 #include "win98_short_alias.h"
 #include "win98_nls.h"
+#include "win98_ansi.h"
 #include "win98_localized_bytes.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
@@ -157,6 +158,20 @@ struct Application::KernelPathEnvironment
         // Native conversion provider: compose the already verified SBCS NLS
         // table lookups. This is not an implementation of CharToOem/OemToChar itself.
         if (!app.InitializeNls()) return;
+        if (app.system_locale.ansi == app.system_locale.oem)
+        {
+            // Both are CP936 on Chinese SE. Never feed a lead and trail
+            // separately through the single-byte mapping tables below.
+            if (to == from) return;
+            for (U n = 0; n < Maximum; ++n)
+            {
+                const U c = Read8(from + n);
+                Write8(to + n, c);
+                if (!c) return;
+            }
+            Invalid("DOS task path exceeds native storage");
+            return;
+        }
         static const Win98Nls::Table tables[] = {
             {OriginalCodePage1252, ResourceCapacity(OriginalCodePage1252)},
             {OriginalCodePage437, ResourceCapacity(OriginalCodePage437)},
@@ -204,9 +219,13 @@ struct Application::KernelPathEnvironment
         const char *star = nullptr, *retry = name;
         while (*name)
         {
-            if (*pattern == '?' || Fold(static_cast<unsigned char>(*pattern)) == Fold(static_cast<unsigned char>(*name))) ++pattern, ++name;
+            if (*pattern == '?') { ++pattern; name += Win98Ansi::Pair(name) ? 2 : 1; }
             else if (*pattern == '*') star = pattern++, retry = name;
-            else if (star) pattern = star + 1, name = ++retry;
+            else if (Win98Ansi::Pair(name) && Win98Ansi::Pair(pattern) && name[0] == pattern[0] && name[1] == pattern[1])
+                pattern += 2, name += 2;
+            else if (!Win98Ansi::Pair(name) && !Win98Ansi::Pair(pattern) &&
+                     Fold(static_cast<unsigned char>(*pattern)) == Fold(static_cast<unsigned char>(*name))) ++pattern, ++name;
+            else if (star) { pattern = star + 1; retry += Win98Ansi::Pair(retry) ? 2 : 1; name = retry; }
             else return false;
         }
         while (*pattern == '*') ++pattern;
@@ -216,7 +235,7 @@ struct Application::KernelPathEnvironment
     {
         if (search) { Error(4); return ~0u; }
         char path[260]; if (!Absolute(p, path)) return ~0u;
-        char *part = strrchr(path, '\\');
+        char *part = const_cast<char *>(Win98Ansi::LastSlash(path));
         if (!part || !part[1]) { Error(2); return ~0u; }
         char pattern[256]; strcpy(pattern, part + 1);
         if (part == path + 2) part[1] = 0; else *part = 0;

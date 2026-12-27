@@ -14,6 +14,7 @@
 #include "x86_app.h"
 #include "x86_state_parts.h"
 #include "linux_shared_memory.h"
+#include "win98_ansi.h"
 #if defined(__APPLE__) || defined(__linux__)
 #include <string.h>
 #include <sys/mman.h>
@@ -40,8 +41,8 @@ unsigned char *WindowStorage(unsigned address, unsigned size)
         // A saved state knows the window by its name (src/x86_state.cpp).
         void *reserved = MachineState::ReserveWindow("session arena", 1ull << 32);
         if (!reserved) return nullptr;
-#if defined(__linux__) && defined(__x86_64__)
-        if (ProcessCpuBackend() == CpuBackend::Native && !LinuxSharedMemory::Allocate(1ull << 32, reserved, PROT_NONE)) return nullptr;
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+        if ((ProcessCpuBackend() == CpuBackend::Native || ProcessCpuBackend() == CpuBackend::Fex) && !LinuxSharedMemory::Allocate(1ull << 32, reserved, PROT_NONE)) return nullptr;
 #endif
         session_window = static_cast<unsigned char *>(reserved);
     }
@@ -849,6 +850,13 @@ void Application::ShareImageSections(unsigned module)
     for (unsigned i = 0; i < count; ++i)
     {
         const unsigned address = base + sections[i].rva, size = RoundPages(sections[i].size);
+        // The Chinese IMM32 keeps its attach-once flag and the address
+        // of the IMM.DLL target table together in .data. In this runtime
+        // each process has its own hosted Win16 module and selectors. Let
+        // DllMain initialize that table in every process, including those
+        // that receive INDICDLL through a global keyboard hook.
+        if (m.kind == 3 && Win98Ansi::Active() && SameFold(Leaf(m.path), "IMM32.DLL") &&
+            Same(sections[i].name, ".data")) continue;
         char name[NameBytes];
         block_name(i, name);
         const auto stays_private = [&](const char *reason, unsigned value) {

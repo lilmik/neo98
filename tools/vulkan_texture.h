@@ -5,8 +5,48 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 namespace HostVulkan::Texture
 {
+// Win32 surfaces are BGRA, while the Vulkan target and staging buffer
+// are RGBA. Convert a whole row without a temporary frame. A missing
+// alpha channel reads opaque on upload and zero on guest readback.
+inline void SwapRB32(const unsigned char *in, int source_pitch, unsigned char *out, int dest_pitch,
+                     int width, int height, bool keep_alpha, unsigned char fill)
+{
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    const uint8x16_t indices = keep_alpha
+        ? uint8x16_t{2,1,0,3, 6,5,4,7, 10,9,8,11, 14,13,12,15}
+        : uint8x16_t{2,1,0,16, 6,5,4,16, 10,9,8,16, 14,13,12,16};
+    const uint8x16_t fallback = vdupq_n_u8(fill);
+#endif
+    for (int y = 0; y < height; ++y)
+    {
+        const auto *p = in + size_t(y) * source_pitch;
+        auto *q = out + size_t(y) * dest_pitch;
+        int x = 0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+        for (; x + 4 <= width; x += 4)
+            vst1q_u8(q + x * 4, vqtbx1q_u8(fallback, vld1q_u8(p + x * 4), indices));
+#endif
+        for (; x < width; ++x)
+        {
+            const unsigned char red = p[4*x], blue = p[4*x+2];
+            q[4*x] = blue;
+            q[4*x+1] = p[4*x+1];
+            q[4*x+2] = red;
+            q[4*x+3] = keep_alpha ? p[4*x+3] : fill;
+        }
+    }
+}
+inline bool PlainBGRA(const Gpu::Surface &s)
+{
+    return s.bits && s.width > 0 && s.height > 0 && s.width <= 4096 && s.height <= 4096 &&
+        s.pitch >= s.width * 4 && s.bit_count == 32 && !s.fourcc && !s.indexed && !s.bump && !s.color_key &&
+        s.r_mask == 0xff0000 && s.g_mask == 0xff00 && s.b_mask == 0xff && (!s.a_mask || s.a_mask == 0xff000000);
+}
 inline unsigned Channel(unsigned v, unsigned mask, unsigned fallback = 0)
 {
     if (!mask)
@@ -153,6 +193,11 @@ inline bool Decode(const Gpu::Surface &s, std::vector<unsigned char> &out)
             Decode16<5>(s, out.data());
             return true;
         }
+    }
+    if (PlainBGRA(s))
+    {
+        SwapRB32(s.bits, s.pitch, out.data(), s.width * 4, s.width, s.height, s.a_mask != 0, 255);
+        return true;
     }
     if (!s.indexed && !s.bump && !s.color_key && (stride == 3 || stride == 4) && s.r_mask == 0xff0000 &&
         s.g_mask == 0xff00 && s.b_mask == 0xff && (!s.a_mask || s.a_mask == 0xff000000))

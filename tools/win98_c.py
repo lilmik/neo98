@@ -47,6 +47,11 @@ NOT_READY = ("No Windows 98 installation at {folder}. Run setup first:\n"
              "    python3 neo98.py setup --iso '/path/to/Windows 98 Second Edition.iso'")
 
 
+def ansi_codec(folder):
+    marker = Path(folder) / ".neo98-ansi"
+    return "cp936" if marker.is_file() and marker.read_bytes() == b"936\n" else "cp1252"
+
+
 def metadata_name(name):
     return name.startswith((".neo98-", "." + bytes((97,114,109,57,56)).decode() + "-"))
 
@@ -98,14 +103,14 @@ def parts(guest: str) -> list[str]:
     return [part for part in text.split("/") if part and part != "."]
 
 
-def _aliases(directory: Path) -> dict[str, str]:
+def _aliases(directory: Path, encoding="latin-1") -> dict[str, str]:
     """8.3 alias -> long name of one directory, out of its sidecar."""
     out = {}
     try:
-        text = legacy_read(directory / SIDECAR).read_bytes().decode("latin-1")
+        text = legacy_read(directory / SIDECAR).read_bytes().decode(encoding, "surrogateescape")
     except OSError:
         return out
-    for line in text.splitlines():
+    for line in text.split("\n"):
         if line.startswith("#"):
             continue
         fields = line.split("\t")
@@ -167,7 +172,7 @@ def _path(names: list[str], folder: Path | None) -> Path | None:
         names.sort(key=lambda n: unicodedata.normalize("NFC", n) != n)
         name = next((n for n in names if unicodedata.normalize("NFC", n).upper() == upper and not metadata_name(n)), None)
         if name is None:
-            long = _aliases(current).get(upper)
+            long = _aliases(current, "cp936" if ansi_codec(folder) == "cp936" else "latin-1").get(upper)
             # Sidecar names are guest bytes; the host spells them as the code
             # points of the same numbers (tools/host_volume.h ToHost).
             name = next((n for n in names if long is not None and

@@ -918,6 +918,7 @@ bool SetScreenColors(unsigned start, unsigned count, const unsigned *colors);
 void InstallScreenPaletteSink();
 void PublishScreen();
 void ScreenChanged();      // Screen contents changed; publish a new frame.
+void DesktopBlit();        // A DirectDraw blit updated the current scanout.
 bool ScanoutScreen();      // Scan out the application or exclusive-mode surface.
 // The scanout start defaults to screen memory. A DirectDraw HAL flip selects
 // the back buffer instead, as a display card changes its start address. See
@@ -928,6 +929,7 @@ void ResetScanout();
 // the image remains unchanged.
 void SettleScanout();
 const unsigned char *ScanoutBits();   // Bytes currently scanned out.
+int ScanoutStride();
 // Driver-owned BGRA image at its native resolution, such as Glide's scaled
 // front buffer. While present, the host displays it instead of the standard
 // screen surface, which retains application-resolution pixels. Storage

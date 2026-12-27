@@ -796,7 +796,7 @@ static bool Model2ToMsl(const unsigned *tokens, unsigned count, const char *name
             case M2IfC: case M2BreakC:
             {
                 const std::string a = source(op, p), b = source(op, p);
-                static const char *compare[7] = {"!=", ">", "==", ">=", "<", "!=", "<="};
+                static const char *const compare[7] = {"!=", ">", "==", ">=", "<", "!=", "<="};
                 const char *c = op.control < 7 ? compare[op.control] : "!=";
                 if (op.opcode == M2IfC) body += "if (" + scalar(a) + " " + c + " " + scalar(b) + ") {\n";
                 else body += "if (" + scalar(a) + " " + c + " " + scalar(b) + ") break;\n";

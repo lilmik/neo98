@@ -4,6 +4,7 @@
 // win98_kernel_ordinals_a.h define behavior; this file supplies guest memory,
 // heaps, NLS, threads, and unsupported-transition errors.
 #include "win98_kernel_ordinals_a.h"
+#include "win98_ansi.h"
 #include "win98_segment_map.h"
 #include "win98_win16_module.h"
 #include "x86_app.h"
@@ -21,6 +22,16 @@ namespace K = Win98KernelOrdinals;
 bool Application::BuildOemTables()
 {
     if (oem_tables_ready) return true;
+    // ACP and OEMCP are both 936 on Simplified Chinese Windows. Converting
+    // a run of all high bytes would combine lead and trail bytes, leaving
+    // fewer than 128 entries in these single-byte keyboard lookup tables.
+    if (Win98Ansi::Active())
+    {
+        for (unsigned i = 0; i < 128; ++i)
+            ansi_high[i] = oem_high[i] = (unsigned char)(0x80 + i);
+        oem_tables_ready = true;
+        return true;
+    }
     const unsigned alloc[] = {0x40, 0x300};
     const unsigned scratch = Api("GlobalAlloc", alloc);
     if (!scratch) { Fail("OEM table scratch allocation failed"); return false; }
@@ -70,6 +81,21 @@ unsigned Application::OemStringApi(unsigned ordinal, const unsigned *a)
     {
         last_error = K::InvalidParameter;
         return 0;
+    }
+    if (Win98Ansi::Active())
+    {
+        // Preserve embedded zeros and the control bytes which the Western
+        // glyph table would substitute. Both APIs accept in-place calls.
+        if (source == target) return 1;
+        unsigned char bytes[512];
+        for (unsigned left = length; left;)
+        {
+            const unsigned part = left < sizeof bytes ? left : sizeof bytes;
+            const unsigned at = target > source ? left - part : length - left;
+            if (!Read(source + at, bytes, part) || !Store(target + at, bytes, part)) return 0;
+            left -= part;
+        }
+        return 1;
     }
     const unsigned char *high = to_oem ? ansi_high : oem_high;
     auto read = [&](unsigned i) { unsigned char c = 0; Read(source + i, &c, 1); return c; };
@@ -410,7 +436,38 @@ unsigned Application::KernelOrdinalApi(unsigned ordinal, const unsigned *a)
         ++win16_module_requests;
         return 0; // GetModuleHandle16 answers below 0x20 without a 16-bit loader.
     }
-    case 46: // ThunkInitSL(block, name16, checksum, dll16?, dll16): Windows 98 answers zero below 0x20.
+    case 41: // Legacy flat thunk to a hosted Win16 module
+    case 46: // ThunkInitSL
+    {
+        // The original Simplified Chinese IMM pair uses the older format.
+        // The NE export contains a checksum followed by a 16:16 table
+        // pointer. LS publishes the 16-bit targets to the x86 stubs, SL
+        // gives the 16-bit trampolines the 32-bit dispatch table.
+        const bool ls = ordinal == 41;
+        if (a[4] && a[0] && a[3] && a[1] && Win16HostedEngine() &&
+            a[2] == (ls ? 0xcd567u : 0x1924f4u) &&
+            !strcmp(ReadString(a[1]), ls ? "FT_ImmFThkThkConnectionData" : "Imm32ThkConnectionDataSL") &&
+            !strcmp(ReadString(a[3]), "Imm.dll") && !strcmp(ReadString(a[4]), "Imm32.dll"))
+        {
+            unsigned module = 0;
+            const unsigned block = Win16HostedThunkData(ReadString(a[3]), ReadString(a[1]), true, module);
+            if (block && Read32(block) == a[2])
+            {
+                const unsigned far = Read32(block + 4);
+                const unsigned table = far >> 16 ? Win16Linear(far >> 16, far & 0xffff) : 0;
+                if (table && virtual_memory.Access(ls ? a[0] : table, 4, true))
+                {
+                    Write32(ls ? a[0] : table, ls ? table : a[0]);
+                    return 1;
+                }
+            }
+            if (module)
+                Win16FreeLibrary(module);
+            return 0;
+        }
+        ++win16_module_requests;
+        return 0;
+    }
     case 52: // GetThunkBuff: SYSTHUNK.DLL!ThkBuf through the same 16-bit lookup.
     case 53: // GetThunkStuff(dll16, export16)
         ++win16_module_requests;

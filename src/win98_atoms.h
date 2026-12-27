@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "win98_ansi.h"
 namespace Win98Atoms
 {
 // KRNL386. Storage and allocation are supplied services;
@@ -86,13 +87,15 @@ inline unsigned Search(Environment &e, const unsigned char *name, unsigned opera
     if (!Initialize(e, 0))
         return 0;
     unsigned length = 0, hash = 0;
+    bool trail = false;
     for (const auto *p = name; *p; ++p)
     {
         if (++length == 256)
             return 0;
         const unsigned left = ((hash << 1) | (hash >> 15)) & 65535;
         const unsigned right = (hash >> 1) | ((hash & 1) << 15);
-        hash = (left + right + hash + e.Upper(*p)) & 65535;
+        hash = (left + right + hash + (trail ? *p : e.Upper(*p))) & 65535;
+        trail = !trail && Win98Ansi::Pair(p, 2);
     }
     if (!length)
         return 0;
@@ -107,8 +110,12 @@ inline unsigned Search(Environment &e, const unsigned char *name, unsigned opera
         if (!node)
             break;
         bool equal = e.Byte(node + 4) == length;
-        for (unsigned i = 0; equal && i < length; ++i)
-            equal = e.Upper(e.Byte(node + 5 + i)) == e.Upper(name[i]);
+        trail = false;
+        for (unsigned i = 0; equal && i < length; ++i) {
+            const unsigned c = e.Byte(node + 5 + i);
+            equal = trail ? c == name[i] : e.Upper(c) == e.Upper(name[i]);
+            trail = !trail && Win98Ansi::Pair(name + i, length - i);
+        }
         if (equal)
             break;
         link = node;

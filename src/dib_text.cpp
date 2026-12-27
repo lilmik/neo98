@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dib_text.h"
+#include "dib_dbcs.h"
+#include "win98_ansi.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "gdi_font_catalog.h"
 #else
@@ -197,6 +199,83 @@ Font OriginalFont(unsigned i)
 }
 #endif
 
+// A mixed ANSI run keeps the existing raster/TrueType path for its
+// single-byte spans. A DBCS pair has one advance and one full-width cell,
+// even when the caller supplies two byte-indexed lpDx entries.
+namespace {
+bool HasPairs(const unsigned char *text, unsigned n, const Font &font)
+{
+    if (!DibDbcs::rasterize || !Win98Ansi::Active() || font.data[0x55] == 2 ||
+        font.Height() > DibDbcs::Limit) return false;
+    for (unsigned i = 0; i + 1 < n; ++i)
+        if (Win98Ansi::Pair(text + i, n - i)) return true;
+    return false;
+}
+unsigned MixedText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip, const unsigned char *text,
+                   int count, const Font &font, DrawMode &dm, const short *dx, const Rect *opaque, unsigned options)
+{
+    const bool draw = count > 0;
+    const unsigned n = unsigned(draw ? count : -count);
+    const int height = int(font.Height());
+    Rect bounded{};
+    if (draw) {
+        if (!bitmap || !DibEng::Valid(*bitmap) || Overflow(x) || Overflow(y)) return 0x80000000u;
+        if (!Intersect(bounded, clip, {0, 0, bitmap->width, bitmap->height})) return 0;
+        if ((options & 4) && opaque && !Intersect(bounded, bounded, *opaque)) return 0;
+        Rect fill;
+        if ((options & 2) && opaque && Intersect(fill, bounded, *opaque)) Fill(*bitmap, fill, dm.background);
+    }
+    int pen = 0, width = 0;
+    Spacing spacing(dm, dx);
+    for (unsigned i = 0; i < n;) {
+        if (Win98Ansi::Pair(text + i, n - i)) {
+            int advance = dx ? int(dx[i]) + int(dx[i + 1]) : height;
+            advance += spacing.Extra(false);
+            if (draw) {
+                Rect area;
+                const int origin = x + pen;
+                if (Intersect(area, bounded, {origin, y, origin + height, y + height})) {
+                    DibDbcs::Glyph glyph;
+                    const auto unicode = Win98Ansi::dbcs.Wide(Win98Ansi::Code(text + i));
+                    const bool mapped = DibDbcs::rasterize(unicode, height, glyph);
+                    for (int row = area.top; row < area.bottom; ++row)
+                        for (int col = area.left; col < area.right; ++col) {
+                            const bool ink = mapped && glyph.Ink(col - origin, row - y);
+                            if (ink || dm.background_mode == 2)
+                                DibEng::WritePixel(*bitmap, col, row, ink ? dm.foreground : dm.background);
+                        }
+                }
+            }
+            if (pen + height > width) width = pen + height;
+            pen += advance;
+            i += 2;
+        } else {
+            const unsigned begin = i;
+            while (i < n && !Win98Ansi::Pair(text + i, n - i)) ++i;
+            const auto *part = text + begin;
+            const auto *delta = dx ? dx + begin : nullptr;
+            const unsigned length = i - begin;
+            DrawMode run = dm;
+            run.break_error = spacing.error;
+            if (draw && ExtTextOut(bitmap, x + pen, y, bounded, part, int(length), font, run, delta,
+                                   nullptr, 0) == 0x80000000u) return 0x80000000u;
+            for (unsigned k = 0; k < length; ++k) {
+                const unsigned index = font.Index(part[k]);
+                const int glyph = int(font.Width(index));
+                if (pen + glyph > width) width = pen + glyph;
+                pen += (delta ? delta[k] : glyph) + spacing.Extra(index == font.data[0x62]);
+                if (pen > width) width = pen;
+                if (Overflow(pen)) break;
+            }
+        }
+        if (pen > width) width = pen;
+        if (Overflow(pen) || width > 32767) { width = 32767; break; }
+    }
+    dm.break_error = spacing.error;
+    return draw ? 0 : (font.Height() << 16) | unsigned(width);
+}
+}
+
 unsigned ExtTextOut(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
                     const unsigned char *text, int count, const Font &font, DrawMode &dm,
                     const short *dx, const Rect *opaque, unsigned options)
@@ -205,6 +284,8 @@ unsigned ExtTextOut(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
         options & ~0x16u || (dm.background_mode != 1 && dm.background_mode != 2)) return 0x80000000;
     if(options&0x10)
         return font.outline&&outline_text?outline_text(bitmap,x,y,clip,text,count,font,dm,dx,opaque,options):0x80000000u;
+    if (HasPairs(text, unsigned(count < 0 ? -count : count), font))
+        return MixedText(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options);
     if (count < 0) return Measure(font, text, -count, dm, dx);
     if (font.outline)
         return outline_text ? outline_text(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options) : 0x80000000;

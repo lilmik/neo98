@@ -2,6 +2,7 @@
 #include "x86_app.h"
 #include "win98_font_width.h"
 #include "win98_font_query.h"
+#include "win98_ansi.h"
 #include "gdi_truetype.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
@@ -50,6 +51,23 @@ unsigned Application::FontWidthApi(ApiName name,const unsigned*a){
         Win98FontWidth::ExpandAbc(memory,a[3],count);return result;
     }
     int probe=0;Gdi::TEXTMETRICA metrics{};
+    // RichEdit requests the advances of the individual UTF-16 characters
+    // before drawing a line with ExtTextOutW and an explicit dx array.
+    // A full-width character uses the same square cell as MixedText in dib_text.cpp.
+    if (Win98Ansi::Active() && a[3] && count && first <= last && last != 65535 &&
+        Gdi::GetTextMetricsA(a[0], &metrics) &&
+        (metrics.tmCharSet == 134 || (metrics.tmCharSet == 0 && last >= 128)) &&
+        Gdi::GetCharWidth32A(a[0], 0, 0, &probe))
+    {
+        for (U i = 0; i < count; ++i)
+        {
+            const U code = Win98Ansi::dbcs.Narrow(first + i);
+            int width = metrics.tmHeight;
+            if (code <= 255 && !Gdi::GetCharWidth32A(a[0], code, code, &width)) return 0;
+            if (!Store(a[3] + i * 4, &width, sizeof width)) return 0;
+        }
+        return 1;
+    }
     if(a[3]&&count&&first<=last&&last!=65535&&Gdi::GetTextMetricsA(a[0],&metrics)&&
        metrics.tmCharSet==0&&Gdi::GetCharWidth32A(a[0],0,0,&probe)){
         struct E:Memory{

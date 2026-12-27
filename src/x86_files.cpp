@@ -283,7 +283,7 @@ unsigned Application::FileApi(ApiName name, const unsigned *a)
                                       : files.Write(a[0], buffer, size, done);
         if (!error && read && done && !Store(a[1], buffer, done))
             error = 998;
-        if (!error && write && log)
+        if (!error && write && log && (Files::TraceWrites || trace_calls))
         {
             unsigned hash = 2166136261u;
             for (unsigned i = 0; i < done; ++i)

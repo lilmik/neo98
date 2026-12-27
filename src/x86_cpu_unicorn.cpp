@@ -56,7 +56,7 @@ unsigned FaultKind(uc_mem_type type)
     }
 }
 
-// The functions of the patch groups "budget" and "registers" of
+// The functions of the patch groups "budget", "registers" and "mirror" of
 // tools/build_unicorn_host.py. Other builds of the engine (the pip package of
 // the guest tests under tools/) lack them, so on the host they are looked up at
 // run time.
@@ -66,6 +66,7 @@ struct EngineExtensions
     void (*budget)(uc_engine *, int) = nullptr;
     void (*budget_hook)(uc_engine *, BudgetCallback, void *) = nullptr;
     uint64_t *(*registers)(uc_engine *, uint64_t **) = nullptr;
+    void (*mirror)(uc_engine *, int) = nullptr;
 };
 const EngineExtensions &Extensions()
 {
@@ -76,6 +77,8 @@ const EngineExtensions &Extensions()
             dlsym(RTLD_DEFAULT, "uc_neo98_budget_hook"));
         e.registers = reinterpret_cast<uint64_t *(*)(uc_engine *, uint64_t **)>(
             dlsym(RTLD_DEFAULT, "uc_neo98_x86_registers"));
+        if (!getenv("NEO98_UC_NO_BATCH"))
+            e.mirror = reinterpret_cast<void (*)(uc_engine *, int)>(dlsym(RTLD_DEFAULT, "uc_neo98_mirror"));
 
         if (!e.budget || !e.budget_hook)
             e.budget = nullptr, e.budget_hook = nullptr;
@@ -400,6 +403,10 @@ class UnicornCpu final : public Cpu
     unsigned Map(unsigned address, unsigned size, unsigned prot) override
     {
         return uc_mem_map(uc, address, size, prot);
+    }
+    void BatchHostMaps(bool begin) override
+    {
+        if (auto mirror = Extensions().mirror) mirror(uc, begin);
     }
     unsigned MapHost(unsigned address, unsigned size, unsigned prot, void *host) override
     {

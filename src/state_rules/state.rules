@@ -165,6 +165,11 @@ field MachineState::(anonymous namespace)::TestBox@x86_state_machine.cpp::bounda
 field MachineState::(anonymous namespace)::TestBox@x86_state_machine.cpp::boundary_spare skip # unused allocations while finding the adjacent pair
 field MachineState::(anonymous namespace)::TestBox@x86_state_machine.cpp::spare skip       # blocks the test only allocates to find two neighbours
 field X86::Application::DirectDrawHal::surfaces count surface_count # the surfaces in use; behind them the block was never filled and holds what the allocator left there
+# Direct3D grows these arrays with realloc and deletes by moving the last live
+# entry. Spare slots may contain uninitialised words or stale shader pointers.
+field X86::Application::DirectDrawHal::pixel_shaders count pixel_shader_count # only live pixel shaders own token arrays
+field X86::Application::DirectDrawHal::vertex_shaders count vertex_shader_count # only live vertex shaders own declarations and tokens
+field X86::Application::DirectDrawHal::declarations9 count declaration9_count # spare vertex declarations have no initialized elements
 
 var X86::Application::Win16HostedLoadFrame::head auto # persistent LoadLibrary16 controller, released after its captured callers unwind
 

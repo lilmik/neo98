@@ -238,6 +238,9 @@ void Application::WinEventNotify(unsigned event, unsigned hwnd, unsigned object,
 }
 bool Application::HasWinEvents(unsigned thread_index) const
 {
+    // ReleaseEventHook discards its queued events before dropping the count.
+    // Hooks pending a callback still contribute to it until their last use.
+    if (!event_hook_count) return false;
     for (const auto &p : event_records)
         if (p.used && p.target == this && p.target_thread == threads[thread_index].id)
             return true;
@@ -247,6 +250,7 @@ bool Application::HasWinEvents(unsigned thread_index) const
 // oldest first, as the owner's message retrieval does.
 void Application::ProcessWinEvents()
 {
+    if (!event_hook_count) return;
     for (unsigned round = 0; round < EventRecordCapacity; ++round)
     {
         EventRecord *next = nullptr;

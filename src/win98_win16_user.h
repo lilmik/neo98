@@ -367,6 +367,8 @@ inline const Ordinal *UserOrdinals(U &count)
         {27, 3, "EnumProps"},          {499, 4, "WNetErrorText"},   {295, 3, "MonitorFromPoint"},  {296, 3, "MonitorFromRect"}, {297, 2, "MonitorFromWindow"},
         {298, 3, "GetMonitorInfo"},    {372, 4, "GetInternalIconHeader"},
         {828, 6, "SystemParametersInfo32"}, {831, 6, "TranslateCharsetInfo"},
+        {950, 3, "GetWindowThreadProcessIdReal"}, {951, 1, "GetWindowIMMTLink"},
+        {953, 2, "GetWindowIMC"},
         {6, 1, "PostQuitMessage"},     {13, 0, "GetTickCount"},
         {22, 1, "SetFocus"},           {23, 0, "GetFocus"},
         {117, 1, "WindowFromDC"},

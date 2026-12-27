@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "gdi_truetype.h"
+#include "win98_ansi.h"
 #include "gdi_display_dpi.h"
 namespace GdiFonts
 {
@@ -18,7 +19,6 @@ unsigned substitute_count = 0;
 
 unsigned Word(const unsigned char *p) { return p[0] | unsigned(p[1]) << 8; }
 unsigned Dword(const unsigned char *p) { return Word(p) | Word(p + 2) << 16; }
-char Upper(char c) { return c >= 'a' && c <= 'z' ? char(c - 32) : c; }
 void Copy(char *out, const char *in, unsigned size)
 {
     unsigned i = 0;
@@ -124,13 +124,7 @@ unsigned char *ScaledFnt(const Face &face, unsigned scale, unsigned &length)
 
 bool SameFace(const char *a, const char *b)
 {
-    for (;; ++a, ++b)
-    {
-        if (Upper(*a) != Upper(*b))
-            return false;
-        if (!*a)
-            return true;
-    }
+    return Win98Ansi::Same(a, b);
 }
 void Reset()
 {

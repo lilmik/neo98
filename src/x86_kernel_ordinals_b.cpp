@@ -747,6 +747,10 @@ unsigned Application::KernelOrdinalsBApi(unsigned ordinal, const unsigned *a)
         if(!Protect(page,((area+31)&~0xfffu)-page+0x1000,Prot::Read|Prot::Write|Prot::Exec))return 0;
         ++loader_writes;const bool written=Store(area,code,sizeof code);--loader_writes;
         if(!written)return 0;
+        // This replaces the caller's just-executed priming stub. A mapped
+        // shared page can be updated without the CPU seeing a write. Drop
+        // the old translation before tail-calling the new thunk in place.
+        if(!Check(cpu->InvalidateCode(area,sizeof code)))return 0;
         Register(Reg::Eflags,Register(Reg::Eflags)&~0x400u);
         if(!quick)Register(Reg::Esp,sp+8);
         Register(Reg::Eip,area);pending=0;

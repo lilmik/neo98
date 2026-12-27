@@ -3,6 +3,7 @@
 #include "win98_font_create.h"
 #include "gdi_font_catalog.h"
 #include "gdi_truetype.h"
+#include "win98_ansi.h"
 #include <stdlib.h>
 #include <string.h>
 #ifndef NEO98_RUNTIME_CONTENT
@@ -147,6 +148,16 @@ unsigned Application::FontCreateApi(ApiName name,const unsigned*a){
         U scale=1;
         const auto*face=GdiFonts::Match(physical,height,Win98FontCreate::Word(logical+8),italic,logical[13],
                                         logical[16]==2?nullptr:&scale);
+        // OUT_TT_ONLY_PRECIS also applies to a nameless LOGFONT. A raster
+        // fallback would leave GetGlyphOutline and wglUseFontOutlines empty.
+        if (Win98Ansi::Active() && logical[14] == 7 && (!face || !face->truetype))
+        {
+            const auto *fallback = GdiFonts::Match("SimSun", height, Win98FontCreate::Word(logical+8),
+                                                   italic, logical[13]);
+            if (!fallback || !fallback->truetype)
+                fallback = GdiFonts::Match("Arial", height, Win98FontCreate::Word(logical+8), italic, 0);
+            if (fallback && fallback->truetype) { face = fallback; scale = 1; }
+        }
         if(escapement && (!face || !face->truetype)){free(logical);last_error=50;return 0;}
         if(marlett&&!face){
 #ifndef NEO98_RUNTIME_CONTENT

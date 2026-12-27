@@ -11,7 +11,8 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
     if(count>4096||(flags&~0x16u)){last_error=50;return 0;}
     if(count&&(!source||!virtual_memory.Access(source,count*2,false))){last_error=87;return 0;}
     Gdi::TEXTMETRICA metrics{};
-    if(count&&(!Gdi::GetTextMetricsA(a[0],&metrics)||(metrics.tmCharSet!=0&&metrics.tmCharSet!=2))){last_error=50;return 0;}
+    if(count&&(!Gdi::GetTextMetricsA(a[0],&metrics)||(metrics.tmCharSet!=0&&metrics.tmCharSet!=2&&
+            !(Win98Ansi::Active()&&metrics.tmCharSet==134)))){last_error=50;return 0;}
     Gdi::RECT rect{};int advances[4096];const Gdi::RECT*rectangle=nullptr;const int*dx=nullptr;
     if(extended&&a[4]){int input[4];if(!Read(a[4],input,16))return 0;
         rect={Win98GdiWideText::SignedWord(input[0]),Win98GdiWideText::SignedWord(input[1]),Win98GdiWideText::SignedWord(input[2]),Win98GdiWideText::SignedWord(input[3])};rectangle=&rect;}
@@ -72,6 +73,43 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
             return (U(size.cx)&65535)|((U(size.cy)&65535)<<16);}
         bool Mapped(){return false;}U Map(U v,U){return v;}
     }e{*this,a[0],extent?0:Win98GdiWideText::SignedWord(a[1]),extent?0:Win98GdiWideText::SignedWord(a[2]),rectangle,dx,outline,metrics.tmCharSet};
+    // The SBCS wrapper always emits one byte per WCHAR. On the Chinese
+    // installation measure and draw a mixed run through the same ANSI path
+    // as TextOutA. Keep symbol fonts and ETO_GLYPH_INDEX untouched.
+    if (Win98Ansi::Active() && count && !(flags & 0x10) && metrics.tmCharSet != 2)
+    {
+        if (!Read(source, e.glyphs, count * 2)) return 0;
+        U n = 0;
+        for (U i = 0; i < count; ++i)
+        {
+            const U code = Win98Ansi::dbcs.Narrow(e.glyphs[i]);
+            if (n + (code > 255 ? 2 : 1) > sizeof e.bytes) { last_error = 87; return 0; }
+            e.glyphs[i] = code;
+            if (code > 255) e.bytes[n++] = char(code >> 8);
+            e.bytes[n++] = char(code);
+        }
+        if (n != count || metrics.tmCharSet == 134)
+        {
+            if (extent)
+            {
+                Gdi::SIZE size{};
+                return a[3] && Gdi::GetTextExtentPoint32A(a[0], e.bytes, n, &size) &&
+                       Store(a[3], &size, sizeof size);
+            }
+            // ExtTextOutW uses one advance per WCHAR, the A variant one
+            // per byte. Expand backwards so that neither array is overrun.
+            if (dx)
+                for (U i = count, at = n; i; --i)
+                {
+                    const int advance = advances[i - 1];
+                    if (e.glyphs[i - 1] > 255) advances[--at] = 0;
+                    advances[--at] = advance;
+                }
+            const U result = e.Draw(0, n, flags);
+            if (result) User::DrawingChanged(a[0]);
+            return result;
+        }
+    }
     if(extent){U packed=0;U result=Win98GdiWideText::ExtentPoint(e,source,count,packed);
         Gdi::SIZE size{Win98GdiWideText::SignedWord(packed),Win98GdiWideText::SignedWord(packed>>16)};
         if(!a[3]||!Store(a[3],&size,8))return 0;return e.failed?0:result;}

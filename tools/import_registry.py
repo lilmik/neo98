@@ -145,6 +145,8 @@ def records(data):
 
 def parse(path):
     """Decode a CREG hive into a key tree with its values, in stored order."""
+    import win98_c
+    encoding = win98_c.ansi_codec(path.parent.parent)
     data = path.read_bytes()
     assert data[:4] == b'CREG' and data[0x20:0x24] == b'RGKN', f'{path.name} is not a CREG hive'
     first, found = records(data)
@@ -162,7 +164,7 @@ def parse(path):
         for _ in range(count):
             kind, reserved, n, length = struct.unpack_from('<IIHH', data, cursor)
             cursor += 12
-            name = data[cursor:cursor + n].decode('cp1252')
+            name = data[cursor:cursor + n].decode(encoding, 'surrogateescape')
             cursor += n
             payload = data[cursor:cursor + length]
             cursor += length
@@ -181,7 +183,7 @@ def parse(path):
             seen.add(absolute)
             word = node(absolute)
             record = found.get(word[6])
-            name = data[record[0] + 20:record[0] + 20 + record[2]].decode('cp1252') if record else ''
+            name = data[record[0] + 20:record[0] + 20 + record[2]].decode(encoding, 'surrogateescape') if record else ''
             assert '\\' not in name, 'A key name may not contain a separator'
             full = f'{path_text}\\{name}' if path_text else name
             assert full.lower() not in tree, f'Duplicate key {full}'

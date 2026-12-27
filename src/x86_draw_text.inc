@@ -30,14 +30,16 @@ unsigned Application::DrawTextApi(ApiName name,const unsigned *a)
     // DT_WORD_ELLIPSIS (40000h) is the end ellipsis per line; the list view of
     // the Windows 95 COMCTL32 measures every label with it. A single line
     // takes either ellipsis with its prefix too (below).
-    if((flags&~0x4afffu)||(flags&0x1000)||((flags&0x48000)&&!(flags&0x800)&&!(flags&0x20))){last_error=50;return 0;}
+    const unsigned supported=0x4afffu|(Win98Ansi::Active()?0x80000u:0u);
+    if((flags&~supported)||(flags&0x1000)||((flags&0x48000)&&!(flags&0x800)&&!(flags&0x20))){last_error=50;return 0;}
     if(!Gdi::ValidDC(a[0])){last_error=6;return 0;}
     char text[8192]={};unsigned length=count;
     if(count==65535){const char*s=ReadString(a[1]);length=strlen(s);if(length>=sizeof text){last_error=50;return 0;}memcpy(text,s,length);}
     else if(count){if(count>=sizeof text){last_error=50;return 0;}if(!Read(a[1],text,count))return 0;if(virtual_memory.Access(a[1]+count,1,false))Read(a[1]+count,text+count,1);}
     Win98DrawTextGdi::Environment e{last_error,a[0]};
     Gdi::TEXTMETRICA check={};if(count&&Gdi::GetTextMetricsA(a[0],&check)&&
-        (check.tmCharSet==128||check.tmCharSet==129||check.tmCharSet==130||check.tmCharSet==134||check.tmCharSet==136)){last_error=50;return 0;}
+        (check.tmCharSet==128||check.tmCharSet==129||check.tmCharSet==130||
+         (check.tmCharSet==134&&!Win98Ansi::Active())||check.tmCharSet==136)){last_error=50;return 0;}
     int saved=Gdi::SaveDC(a[0]);if(!saved)return 0;
     if(!(flags&0x100))Gdi::IntersectClipRect(a[0],r.left,r.top,r.right,r.bottom);
     // USER fit and1224:132F/1395 end-ellipsis assembly, which serves the end

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_draw_text_gdi.h"
 #include "user.h"
+#include "win98_ansi.h"
 #include "win98_mouse_acceleration.h"
 #include <new>
 #include "gdi_truetype.h"
@@ -286,16 +287,24 @@ HWND focus = 0, menu_window = 0;
 Win98Capture::Globals capture_globals;
 struct CaptureSlot { unsigned thread = 0; bool used = false; Win98Capture::Queue queue; };
 CaptureSlot capture_slots[64];
+// InputThread consults the queues of every process on the scheduler's hot
+// path. Keep the original slot order and trim only the unused tail.
+unsigned capture_top = 0;
 bool automatic_capture=false;unsigned capture_serial=0;
 static Win98Capture::Queue *CaptureSlotFor(unsigned thread, bool create)
 {
     CaptureSlot *spare = nullptr;
-    for (auto &slot : capture_slots)
+    for (unsigned i = 0; i < capture_top; ++i)
     {
+        auto &slot = capture_slots[i];
         if (slot.used && slot.thread == thread) return &slot.queue;
         if (!spare && (!slot.used || (!slot.queue.capture && !slot.queue.flags))) spare = &slot;
     }
-    if (!create || !spare) return nullptr;
+    if (!create) return nullptr;
+    if (!spare) {
+        if (capture_top == sizeof(capture_slots) / sizeof(*capture_slots)) return nullptr;
+        spare = &capture_slots[capture_top++];
+    }
     *spare = {thread, true, {}};
     return &spare->queue;
 }
@@ -313,10 +322,13 @@ static unsigned ThreadCaptureFlags(unsigned thread)
 // A capture held by a thread of the process, the foreground queue's first.
 HWND ProcessCaptureOf(unsigned pid)
 {
+    if (!capture_top) return 0;
     if (const HWND h = QueueCapture(ForegroundQueue()); h && WindowProcess(h) == pid) return h;
-    for (const auto &slot : capture_slots)
+    for (unsigned i = 0; i < capture_top; ++i) {
+        const auto &slot = capture_slots[i];
         if (slot.used && slot.queue.capture && IsWindow(slot.queue.capture) && WindowProcess(slot.queue.capture) == pid)
             return slot.queue.capture;
+    }
     return 0;
 }
 HWND foreground = 0;
@@ -1912,7 +1924,10 @@ void PaintNativeClient(HWND h, Window &w, Gdi::POINT p, Gdi::RECT client, Gdi::R
                 unsigned run=first;
                 for(unsigned i=first;i<=last;++i)if(i==last||w.edit->Data()[i]=='\t'){
                     if(i>run)Gdi::TextOutA(screen,cp.x+format.left+w.edit->LineOffset(row)+x-w.edit->HorizontalPosition(),y,w.edit->Data()+run,i-run);
-                    for(unsigned j=run;j<=i&&j<last;++j)x+=w.edit->CharacterAdvance((unsigned char)w.edit->Data()[j],x);
+                    for(unsigned j=run;j<=i&&j<last;++j) {
+                        if (Win98Ansi::Pair(w.edit->Data()+j,last-j)) { ++j; x+=w.edit->LineHeight(); }
+                        else x+=w.edit->CharacterAdvance((unsigned char)w.edit->Data()[j],x);
+                    }
                     run=i+1;
                 }
             };
@@ -2744,7 +2759,7 @@ void Shutdown()
     ReleaseMetricFonts();
     if (system_font) Gdi::DeleteObject(system_font); system_font = 0;
     delete[] published_frame; published_frame = nullptr;
-    ReleaseScreen(); queued = focus = open_menu = press_owner = 0;for(auto&slot:capture_slots)slot={};capture_globals={};automatic_capture=false;capture_serial=0; class_store.Reset();
+    ReleaseScreen(); queued = focus = open_menu = press_owner = 0;for(auto&slot:capture_slots)slot={};capture_top=0;capture_globals={};automatic_capture=false;capture_serial=0; class_store.Reset();
     control_context=nullptr;owner_draw=nullptr;control_color=nullptr;guest_paint_context=nullptr;guest_paint=nullptr;guest_frame_context=nullptr;guest_frame=nullptr;rendering=false;
     common_context=nullptr;common_draw=nullptr;
     last_click_window = last_click_time = 0;
@@ -4347,6 +4362,7 @@ void ForgetThreadQueue(unsigned thread)
     if (thread == activation_globals.previous_queue) activation_globals.previous_queue = 0;
     if (auto *slot = QueueSlot(thread, false)) *slot = {};
     for (auto &slot : capture_slots) if (slot.used && slot.thread == thread) slot = {};
+    while (capture_top && !capture_slots[capture_top-1].used) --capture_top;
 }
 bool TakeQueuePass(unsigned thread)
 {
@@ -6255,6 +6271,7 @@ bool ReplaceEditSelection(HWND h,const char *text,unsigned length,bool undo)
         if(i<e.SelectionStart()||i>=e.SelectionEnd())kept+=e.Data()[i]=='\n'?2:1;
     unsigned available=w->edit_limit>kept?w->edit_limit-kept:0, count=0;
     while(count<length){const unsigned bytes=text[count]=='\n'?2:1;if(bytes>available)break;available-=bytes;++count;}
+    count=Win98Ansi::Boundary(text,length,count);
     count=e.FitInsertion(text,count,(w->style&4u)!=0,(w->style&0x80u)||(w->style&0x100000u),(w->style&0x40u)||(w->style&0x200000u));
     const bool truncated=count<length;
     char *folded=(w->style&0x18u)&&count?new char[count]:nullptr;
@@ -6325,7 +6342,13 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
     // and in byte +38h of the edit record. Every path that changes text tests
     // it first and does nothing when set. Copying and selecting stay allowed.
     const bool readonly=(w->style&0x800u)!=0;
-    auto input=[&](const char*text,unsigned count){if(readonly)return false;unsigned kept=e.Length()-(e.SelectionEnd()-e.SelectionStart());unsigned available=w->edit_limit>kept?w->edit_limit-kept:0;if(count>available)count=available;return e.Insert(text,count);};
+    auto input=[&](const char*text,unsigned count){
+        if(readonly)return false;
+        const unsigned kept=e.Length()-(e.SelectionEnd()-e.SelectionStart());
+        const unsigned available=w->edit_limit>kept?w->edit_limit-kept:0;
+        if(count>available)count=Win98Ansi::Boundary(text,count,available);
+        return e.Insert(text,count);
+    };
     switch(msg) {
     // EM_SETREADONLY. hands the style helper the code 508h
     // with wParam, mirrors the same bit into byte +38h of the edit record,
@@ -6487,6 +6510,10 @@ unsigned EditMessageBody(HWND h, unsigned msg, unsigned wp, unsigned lp)
         // inserts it like any other); the single-line body has no case for it
         // and beeps like for every control character it does not name, which Application::Edit does.
         else if(wp==9){if(w->style&4u){const char tab='\t';changed=input(&tab,1);}}
+        else if(wp>255 && Win98Ansi::Lead(wp>>8)){
+            const char pair[2]={char(wp>>8),char(wp)};
+            if(Win98Ansi::Pair(pair,2))changed=input(pair,2);
+        }
         else if(wp>=32 || ((w->style&4u)&&(wp==13 || wp==10))){char ch=wp==13?'\n':(char)wp;EditCaseFold(h,*w,&ch,1);changed=input(&ch,1);}
         dirty=true;break;
     default:return 0;
@@ -8083,6 +8110,9 @@ bool Render()
     // for other windows.
     if(!dirty&&!screen_touched)return false;
     USER_PROFILE(UserRender);
+    // Preserve the last complete desktop before any owner-draw callbacks
+    // yield to the host in the middle of this pass.
+    if (!scanout_bits && !exclusive_mode && !ScreenModeActive()) MaterializeScreen();
     const int render_save=Gdi::SaveDC(screen);
     if(!render_save)return false;
     USER_TRACE("RENDER dirty=%u\n", dirty ? 1u : 0u);

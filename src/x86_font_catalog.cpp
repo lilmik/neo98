@@ -3,6 +3,7 @@
 #include "x86_app.h"
 #include "gdi_font_catalog.h"
 #include "gdi_truetype.h"
+#include "win98_ansi.h"
 #include "win98_gdi_parameters.h"
 #include "win98_frame_control.h"
 #include "registry.h"
@@ -343,6 +344,30 @@ void Application::LoadInstalledFonts()
                 char name[260] = {};
                 memcpy(name, value->data, value->size);
                 Install(name);
+                // The driver can report a Latin family such as SimSun while
+                // localized applications use the name in the Fonts key.
+                // Associate the two only for an actual installed font file.
+                if (!Win98Ansi::Active() || !value->name) continue;
+                const char suffix[] = " (TrueType)";
+                const size_t n = strlen(value->name);
+                if (n < sizeof suffix || n >= 32 + sizeof suffix - 1 ||
+                    !Same(value->name + n - sizeof suffix + 1, suffix, sizeof suffix - 1)) continue;
+                char local[32] = {};
+                memcpy(local, value->name, n - sizeof suffix + 1);
+                bool localized = false;
+                for (const char *p = local; *p; ++p)
+                    if (Win98Ansi::Pair(p)) { localized = true; break; }
+                if (!localized) continue;
+                for (U j = 0; j < GdiFonts::Count(); ++j)
+                {
+                    const auto *face = GdiFonts::At(j);
+                    if (face->truetype && GdiFonts::SameFace(Leaf(name), face->file))
+                    {
+                        if (!GdiFonts::SameFace(local, face->name))
+                            GdiFonts::AddSubstitute(local, face->name);
+                        break;
+                    }
+                }
             }
     }
     if (ReadGuestFile("C:\\WINDOWS\\WIN.INI", ini, size))

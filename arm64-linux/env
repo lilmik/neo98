@@ -1,0 +1,6 @@
+export U=$PWD/build/local/usr
+export PATH=$U/bin:$PATH LD_LIBRARY_PATH=$U/lib/aarch64-linux-gnu
+export PYTHONPATH=$PWD/tools
+export CPATH=$U/include:$U/include/aarch64-linux-gnu:$U/lib/aarch64-linux-gnu/glib-2.0/include
+for d in SDL2 gtk-3.0 glib-2.0 pango-1.0 atk-1.0 cairo gdk-pixbuf-2.0 harfbuzz fribidi freetype2 pixman-1; do CPATH=$CPATH:$U/include/$d; done
+export QEMU_MODULE_DIR=$U/lib/aarch64-linux-gnu/qemu NEO98_TOOLKIT=$U TESSDATA_PREFIX=$U/share/tessdata

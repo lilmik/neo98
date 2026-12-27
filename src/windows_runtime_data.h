@@ -52,7 +52,8 @@ inline Win98LocalizedBytes<1024> OriginalEditMenu;
 
 
 namespace Win98UserResources {
-
+// ANSI labels in MessageBox button order, including the error caption.
+inline char DialogLabels[9][256] = {};
 
 inline unsigned DefaultIcon10[10 * 10] = {};
 static const int DefaultIcon10Width = 10, DefaultIcon10Height = 10;
@@ -395,6 +396,7 @@ template<class Visit> void VisitWindowsRuntimeData(Visit visit)
     visit("OriginalSystemMenu1", OriginalSystemMenu1.bytes, OriginalSystemMenu1.size);
     visit("OriginalSystemMenu2", OriginalSystemMenu2.bytes, OriginalSystemMenu2.size);
     visit("OriginalEditMenu", OriginalEditMenu.bytes, OriginalEditMenu.size);
+    visit("DialogLabels", &Win98UserResources::DialogLabels, sizeof Win98UserResources::DialogLabels);
     visit("Win98UserResources::DefaultIcon10", &Win98UserResources::DefaultIcon10, sizeof Win98UserResources::DefaultIcon10);
     visit("Win98UserResources::DefaultIcon12", &Win98UserResources::DefaultIcon12, sizeof Win98UserResources::DefaultIcon12);
     visit("Win98UserResources::DefaultIcon14", &Win98UserResources::DefaultIcon14, sizeof Win98UserResources::DefaultIcon14);

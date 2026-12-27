@@ -52,7 +52,7 @@ struct Import
 struct State
 {
     X86::Cpu *cpu = nullptr;
-    bool started = false, tried = false, stopped = false;
+    bool started = false, tried = false, stopped = false, chinese_thunks = false;
     char failure[200] = {};
     Import imports[160] = {};
     U import_count = 0;
@@ -370,7 +370,7 @@ U Serve(const char *name, U esp)
     if (is("GetSystemDefaultLCID"))
         return machine.locale;
     if (is("GetOEMCP"))
-        return 437;
+        return machine.chinese_thunks ? 936 : 437;
     if (is("GetCurrentProcessId"))
         return 1;
     if (is("lstrlenA"))
@@ -601,9 +601,11 @@ U Long(const unsigned char *p) { return Word(p) | Word(p + 2) << 16; }
 // pushes the checksum of the thunk script, its own name and the target table:
 // one stub per entry, ascending. The stub of a driver entry pops the 16-bit
 // arguments and calls the driver; its other calls go through import jumps
-// (FF 25). The checksum is that of the interface with these 35 entries, so
-// another one has no known order and is refused.
+// (FF 25). The Simplified Chinese SE interface has one extra thunk
+// before FileView. Keep public entry numbers identical and adjust only
+// the table base. Reject other layouts.
 constexpr U FontThunkChecksum = 0x000a8e4e;
+constexpr U ChineseFontThunkChecksum = 0x000b2ad1;
 bool FindEntries(const unsigned char *image, U size, U text, U text_end)
 {
     static const char name[] = "FdThkConnectionDataSL";
@@ -615,10 +617,20 @@ bool FindEntries(const unsigned char *image, U size, U text, U text_end)
             title = i;
     U table = 0;
     for (U i = text; title && i + 17 <= text_end && !table; ++i)
-        if (image[i] == 0x68 && Long(image + i + 1) == FontThunkChecksum && image[i + 5] == 0x68 &&
-            Long(image + i + 6) == ImageBase + title && image[i + 10] == 0x68 && image[i + 15] == 0x52 &&
-            image[i + 16] == 0xe9)
-            table = Long(image + i + 11) - ImageBase;
+    {
+        if (image[i] != 0x68 || image[i + 5] != 0x68 || Long(image + i + 6) != ImageBase + title ||
+            image[i + 10] != 0x68 || image[i + 15] != 0x52 || image[i + 16] != 0xe9) continue;
+        const U checksum = Long(image + i + 1);
+        if (checksum != FontThunkChecksum && checksum != ChineseFontThunkChecksum) continue;
+        table = Long(image + i + 11) - ImageBase;
+        if (checksum == ChineseFontThunkChecksum)
+        {
+            if (table < text || table > text_end - 4) return false;
+            table += 4;
+            machine.locale = 0x804;
+            machine.chinese_thunks = true;
+        }
+    }
     if (table < text || table >= text_end || text_end - table < EntryEnd * 4)
         return false;
     for (U n = FileView; n < EntryEnd; ++n)
@@ -814,6 +826,18 @@ U Call(U entry, const U *arguments, U count, bool &ok)
     ok = false;
     if (!machine.started || machine.stopped || entry < FileView || entry >= EntryEnd)
         return 0;
+    // The Chinese thunk passes an extra pointer to the font-file view
+    // descriptor. A zero first field requests a new file-backed view.
+    U open[3];
+    if (entry == OpenFile && machine.chinese_thunks && count == 2)
+    {
+        constexpr U view = StackBase + StackBytes - 64;
+        const unsigned char empty[64]{};
+        if (!Put(view, empty, sizeof empty)) return 0;
+        open[0] = arguments[0]; open[1] = arguments[1]; open[2] = view;
+        arguments = open;
+        count = 3;
+    }
     U esp = StackBase + StackBytes - 64 - count * 4;
     for (U i = 0; i < count; ++i)
         SetDword(esp + i * 4, arguments[i]);

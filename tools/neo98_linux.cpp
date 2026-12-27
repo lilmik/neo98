@@ -309,6 +309,12 @@ int main(int argc, char **argv)
     }
     HostState::save_path = options.state_save;
     HostState::load_path = options.state_load;
+#if defined(__aarch64__)
+    // An Explorer desktop repeatedly launches the same guest DLLs. A
+    // single-program machine normally gets no benefit from this cache.
+    if (options.game_machine.empty() && !strcasecmp(options.exe.c_str(), "C:\\WINDOWS\\EXPLORER.EXE"))
+        setenv("NEO98_FEX_REUSE", "1", 0);
+#endif
     if (options.help)
     {
         LinuxHost::Help(true);
@@ -324,6 +330,27 @@ int main(int argc, char **argv)
         options.open_host = path; g_free(path); g_free(host);
     }
     if (options.open_host.find_first_of("\r\n") != std::string::npos) return 2;
+#ifdef NEO98_WITH_CHS_FONTS
+    // A handoff to an existing process also needs the target code page.
+    // Paths on Linux and saved game-machine settings have separate encodings.
+    if (!HostVolume::Scan(argc, argv).ram &&
+        !HostWindowsData::PrimeAnsi(LinuxHost::InstallationRoot(argc, argv)))
+    {
+        fprintf(stderr, "Could not read the installed Chinese code page.\n");
+        return 2;
+    }
+    if (Win98Ansi::Active())
+    {
+        if (options.game_machine.empty())
+        {
+            if (SystemTreeHost::GuestPath(options.exe.c_str())) options.exe = HostVolume::ToGuest(options.exe);
+            options.command = HostVolume::ToGuest(options.command);
+        }
+        options.directory = HostVolume::ToGuest(options.directory);
+        if (options.program_action.empty() && SystemTreeHost::GuestPath(options.open_host.c_str()))
+            options.open_host = HostVolume::ToGuest(options.open_host);
+    }
+#endif
     if (!options.program_action.empty()) options.open_host = HostVolume::ToGuest(options.open_host);
     if (options.program_action == "quit")
     {
@@ -507,16 +534,18 @@ int main(int argc, char **argv)
     std::string launch_directory = options.directory.empty() ? preferences.StartDirectory() : std::string();
     if (options.directory.empty() && launch_directory.empty() && HostSystemFont::GuestPath(options.exe.c_str()))
     {
-        const auto slash = options.exe.rfind('\\');
-        if (slash != std::string::npos)
+        if (const char *at = Win98Ansi::LastSlash(options.exe.c_str()))
+        {
+            const auto slash = at - options.exe.c_str();
             launch_directory = options.exe.substr(0, slash == 2 ? 3 : slash);
+        }
     }
     if (!states.Rebuilt() && !HostState::loaded && !launch_directory.empty() && session.app->files.SetDirectory(launch_directory.c_str()))
         fprintf(stderr, "Could not open guest working directory: %s\n", launch_directory.c_str());
     int width, height;
     User::PixelsSize(width, height);
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> window(
-        SDL_CreateWindow("Neo98 Linux x64 | Ctrl+Shift+M: Machine", SDL_WINDOWPOS_CENTERED,
+        SDL_CreateWindow("Neo98 Linux | Ctrl+Shift+M: Machine", SDL_WINDOWPOS_CENTERED,
                          SDL_WINDOWPOS_CENTERED, width * options.scale, height * options.scale,
                          SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI),
         SDL_DestroyWindow);
@@ -525,7 +554,16 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s\n", SDL_GetError());
         return 1;
     }
-    SDL_Renderer *made = SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_ACCELERATED);
+    // Do not create a second GLX swapchain on a Vulkan X11 drawable.
+    // Its unconsumed Present notifications retain two XCB events every
+    // frame, even if no pixels ever pass through the SDL fallback.
+    bool native_present = false;
+#ifdef NEO98_WITH_VULKAN
+    native_present = gpu_backend && !strcmp(SDL_GetCurrentVideoDriver(), "x11") &&
+        !(getenv("NEO98_VULKAN_PRESENT") && !strcmp(getenv("NEO98_VULKAN_PRESENT"), "copy"));
+    if (native_present) SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+#endif
+    SDL_Renderer *made = native_present ? nullptr : SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_ACCELERATED);
     if (!made)
         made = SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_SOFTWARE);
     std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)> renderer(made, SDL_DestroyRenderer);
@@ -548,8 +586,7 @@ int main(int argc, char **argv)
     } gtk_end;
 #ifdef NEO98_WITH_VULKAN
     bool vulkan_desktop = false;
-    if (gpu_backend &&
-        !(getenv("NEO98_VULKAN_PRESENT") && !strcmp(getenv("NEO98_VULKAN_PRESENT"), "copy")))
+    if (native_present)
     {
         SDL_SysWMinfo wm; SDL_VERSION(&wm.version);
         if (SDL_GetWindowWMInfo(window.get(), &wm) && wm.subsystem == SDL_SYSWM_X11)
@@ -559,7 +596,12 @@ int main(int argc, char **argv)
     if (vulkan_desktop)
         User::SetHostScanoutProvider(&scanout_enabled, [](void *context, const unsigned char *bits, bool read) {
             if (read) { HostVulkan::ReadScanout(bits); return true; }
-            return *static_cast<bool *>(context) && HostVulkan::CanPresent(bits);
+            if (!*static_cast<bool *>(context)) return false;
+            int w, h, depth;
+            User::ScreenMode(w, h, depth);
+            if (depth == 8)
+                return bits && User::ScreenColors() && HostVulkan::CanPresentIndexed(w, h, User::ScanoutStride());
+            return HostVulkan::CanPresent(bits);
         });
     struct VulkanEnd { ~VulkanEnd() { User::SetHostScanoutProvider(nullptr, nullptr); HostVulkan::Detach(); } } vulkan_end;
 #endif
@@ -623,6 +665,7 @@ int main(int argc, char **argv)
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+    if (Win98Ansi::Active() && !SDL_IsTextInputActive()) SDL_StartTextInput();
     SDL_RenderSetLogicalSize(renderer.get(), width, height);
     std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)> texture(nullptr, SDL_DestroyTexture);
     static LinuxHost::Clipboard clipboard;
@@ -662,7 +705,8 @@ int main(int argc, char **argv)
     menu.refresh = options.refresh;
     // The refresh rate of Windows and of the window (tools/host_refresh.h).
     // The monitor is asked once a second: the window can move to another one.
-    std::chrono::microseconds present_interval{};
+    std::chrono::microseconds present_interval{}, present_period{};
+    bool matches_guest_rate = false;
     auto refresh_asked = std::chrono::steady_clock::now();
     auto follow_monitor = [&](bool say) {
         refresh_asked = std::chrono::steady_clock::now();
@@ -673,7 +717,9 @@ int main(int argc, char **argv)
         const unsigned guest = HostRefresh::Guest(menu.refresh, menu.monitor_refresh), before = X86::Application::RefreshHertz();
         X86::Application::SetRefreshRate(guest);
         const unsigned shown = HostRefresh::Shown(guest, menu.monitor_refresh);
+        matches_guest_rate = shown == guest;
         present_interval = HostRefresh::Interval(shown);
+        present_period = std::chrono::microseconds((1000000 + shown / 2) / shown);
         if (!say && guest == before) return;
         printf("NEO98 HOST refresh choice=%s guest=%u shown=%u monitor=%u\n", HostRefresh::Text(menu.refresh).c_str(), guest, shown,
                menu.monitor_refresh);
@@ -926,6 +972,16 @@ int main(int argc, char **argv)
     };
     auto start = std::chrono::steady_clock::now();
     auto last_present = start - std::chrono::milliseconds(16);
+    // Busy windowed programs can finish a guest slice a few milliseconds
+    // after the display deadline. Carry that delay to the next deadline so
+    // it doesn't accumulate on every frame. Rebase after an idle interval.
+    auto presented = [&](std::chrono::steady_clock::time_point now) {
+        const auto elapsed = now - last_present;
+        if (elapsed < present_interval || elapsed >= present_period * 3 / 2)
+            last_present = now;
+        else
+            last_present += present_period;
+    };
     bool texture_dirty = true, display_dirty = true;
     // A new canvas size (a display mode, the desktop's size): the window
     // follows it, as the Mac window does. False when SDL has no texture of
@@ -959,9 +1015,11 @@ int main(int argc, char **argv)
     unsigned long long uploads = 0, presentations = 0;
     unsigned long long gpu_presentations = 0;
     const bool frame_stats = getenv("NEO98_FRAME_STATS") != nullptr;
+    const bool frame_times = getenv("NEO98_FRAME_TIMES") != nullptr;
     const bool uncapped = getenv("NEO98_UNCAPPED") != nullptr;
     auto frame_sample = start;
     unsigned frame_presents = session.app->HalPresents();
+    unsigned last_paced_frame = X86::Application::PacedFrameSerial();
     unsigned long long frame_displayed = 0;
     double frame_pump_ms = 0, frame_render_ms = 0, frame_menu_ms = 0;
     auto next_handoff = start;
@@ -1579,6 +1637,11 @@ int main(int argc, char **argv)
             else if (event.type == SDL_KEYDOWN && (event.key.keysym.mod & KMOD_CTRL) &&
                      (event.key.keysym.mod & KMOD_SHIFT) && event.key.keysym.sym == SDLK_p)
                 HostMenu::Perform("pause", nullptr);
+            else if (event.type == SDL_TEXTINPUT && !machine_paused && !auto_paused && !menu.paused)
+            {
+                if (LinuxHost::CommitChineseText(event.text.text))
+                    last_input_time = std::chrono::steady_clock::now();
+            }
             else if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)
             {
                 const auto mods = event.key.keysym.mod;
@@ -2299,7 +2362,7 @@ int main(int argc, char **argv)
             if (now - last_present >= present_interval)
             {
                 seamless.Present(window.get(), menu, pixels, texture_dirty || display_dirty);
-                last_present = now;
+                presented(now);
                 texture_dirty = display_dirty = false;
                 if (const char *path = getenv("NEO98_SEAMLESS_DUMP"))
                     seamless.Describe(path);
@@ -2345,7 +2408,9 @@ int main(int argc, char **argv)
         const bool video_new = false;
 #endif
         const auto now = std::chrono::steady_clock::now();
-        if ((texture_dirty || display_dirty) && (uncapped || video_new || now - last_present >= present_interval))
+        const unsigned paced_frame = X86::Application::PacedFrameSerial();
+        const bool paced = matches_guest_rate && paced_frame != last_paced_frame;
+        if ((texture_dirty || display_dirty) && (paced || uncapped || video_new || now - last_present >= present_interval))
         {
             bool gpu_shown = false;
 #ifdef NEO98_WITH_VULKAN
@@ -2353,7 +2418,13 @@ int main(int argc, char **argv)
             {
                 int output_width = 0, output_height = 0;
                 SDL_GetWindowSize(window.get(), &output_width, &output_height);
-                if (HostVulkan::Present(User::ScanoutBits(), output_width, output_height, width, height))
+                int w, h, depth;
+                User::ScreenMode(w, h, depth);
+                const bool presented = depth == 8 ?
+                    HostVulkan::PresentIndexed(User::ScanoutBits(), w, h, User::ScanoutStride(), User::ScreenColors(),
+                                               output_width, output_height, width, height) :
+                    HostVulkan::Present(User::ScanoutBits(), output_width, output_height, width, height);
+                if (presented)
                 {
                     ++gpu_presentations;
                     gpu_shown = true;
@@ -2456,7 +2527,15 @@ int main(int argc, char **argv)
                 LinuxGtk::Present(renderer.get(),pixels,width,height);
             }
             ++presentations;
-            last_present = now;
+            if (frame_times)
+                fprintf(stderr, "NEO98 DISPLAY us=%lld gpu=%u\n",
+                        static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - start).count()), unsigned(gpu_shown));
+            // A second display deadline after an already synchronized guest
+            // flip can defer it until the next guest time slice.
+            last_paced_frame = paced_frame;
+            if (paced) last_present = now;
+            else presented(now);
             texture_dirty = display_dirty = false;
         }
         if (options.seconds &&

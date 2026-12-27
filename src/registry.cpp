@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "win98_ansi.h"
 #include "registry.h"
 #include "registry_hives.h"
 #ifndef NEO98_NO_REGISTRY_IMAGE
@@ -40,6 +41,7 @@ namespace
 {
 bool Equal(const char *a, const char *b)
 {
+    if (Win98Ansi::Active()) return Win98Ansi::Same(a, b);
     for (;; ++a, ++b)
     {
         unsigned x = (unsigned char)*a, y = (unsigned char)*b;
@@ -479,8 +481,9 @@ U Store::Open(U parent, const char *path, bool create, U &node, bool &created, c
         unsigned n = 0;
         while (*p && *p != '\\')
         {
-            ++n;
-            ++p;
+            const unsigned step = Win98Ansi::Pair(p) ? 2 : 1;
+            n += step;
+            p += step;
         }
         if (n > 255)
             return 87;
@@ -497,7 +500,10 @@ U Store::Open(U parent, const char *path, bool create, U &node, bool &created, c
         char part[256];
         U n = 0;
         while (*p && *p != '\\')
+        {
+            if (Win98Ansi::Pair(p)) part[n++] = *p++;
             part[n++] = *p++;
+        }
         part[n] = 0;
         U next = Child(current, part);
         if (next == Missing)

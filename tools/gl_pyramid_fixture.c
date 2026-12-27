@@ -29,6 +29,9 @@ API U DefWindowProcA(U, U, U, U);
 API U ShowWindow(U, int);
 API U SetForegroundWindow(U);
 API U GetDC(U);
+#ifdef GL_DESKTOP
+API U GetSystemMetrics(int);
+#endif
 API U GetMessageA(void *, U, U, U);
 API U PeekMessageA(void *, U, U, U, U);
 API U TranslateMessage(const void *);
@@ -202,8 +205,13 @@ void __stdcall mainCRTStartup(void)
     class_fields[1] = (U)window_procedure;
     class_fields[9] = (U) "GLPyramid";
     RegisterClassA(class_fields);
+#ifdef GL_DESKTOP
+    int width = GetSystemMetrics(0), height = GetSystemMetrics(1);
+#else
+    const int width = 640, height = 480;
+#endif
     /* WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS */
-    window = CreateWindowExA(0, "GLPyramid", "OpenGL Pyramide", 0x96000000u, 0, 0, 640, 480, 0, 0, 0, 0);
+    window = CreateWindowExA(0, "GLPyramid", "OpenGL Pyramide", 0x96000000u, 0, 0, width, height, 0, 0, 0, 0);
     number("GLPYR window", window ? 1 : 0);
     if (!window) fail(1);
     ShowWindow(window, 5);
@@ -260,11 +268,23 @@ void __stdcall mainCRTStartup(void)
     }
 #endif
 
-    glViewport(0, 0, 640, 480);
+#ifdef GL_DESKTOP
+    float maximum[2] = {0, 0};
+    glGetFloatv(0x0d3a, maximum); /* GL_MAX_VIEWPORT_DIMS */
+    number("GLPYR max_width", (U)maximum[0]);
+    number("GLPYR max_height", (U)maximum[1]);
+    if (maximum[0] < width || maximum[1] < height) fail(5);
+#endif
+    glViewport(0, 0, width, height);
     glMatrixMode(0x1701);   /* GL_PROJECTION */
     glLoadIdentity();
-    /* 60 degrees vertical field of view, 4:3, near 1, far 100. */
+    /* 60 degrees vertical field of view, near 1, far 100. */
+#ifdef GL_DESKTOP
+    double half_width = 0.5773503 * width / height;
+    glFrustum(-half_width, half_width, -0.5773503, 0.5773503, 1.0, 100.0);
+#else
     glFrustum(-0.7698004, 0.7698004, -0.5773503, 0.5773503, 1.0, 100.0);
+#endif
     glClearColor(0.0f, 0.0f, 64.0f / 255.0f, 1.0f);
     glEnable(0x0b71);   /* GL_DEPTH_TEST */
     glDepthFunc(0x0203);   /* GL_LEQUAL */

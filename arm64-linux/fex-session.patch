@@ -1,0 +1,43 @@
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -221,2 +221,4 @@
+   using NEO98CodePageFn = const uint8_t* (*)(void* Opaque, uint64_t Page);
++#define NEO98_FEX_SESSION 1
++  FEX_DEFAULT_VISIBILITY virtual void NEO98SetReusablePageLookup(NEO98CodePageFn Lookup, bool Verify) = 0;
+   FEX_DEFAULT_VISIBILITY virtual void NEO98SetCodePageLookup(NEO98CodePageFn Lookup, void* Opaque) = 0;
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -493,2 +493,8 @@
+   void* NEO98CodePageOpaque {};
++  NEO98CodePageFn NEO98ReusablePage {};
++  bool NEO98VerifyReuse {};
++  void NEO98SetReusablePageLookup(NEO98CodePageFn Lookup, bool Verify) override {
++    NEO98ReusablePage = Lookup;
++    NEO98VerifyReuse = Verify;
++  }
+   NEO98CheckedFn NEO98Checked {};
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -78,2 +78,3 @@
+ #include <utility>
++#include "NEO98Session.h"
+ #include <xxhash.h>
+@@ -988,5 +989,11 @@
+   std::optional<uint64_t> DiskCacheGuestCodeKey;
++  NEO98Session Session(*this, GuestRIP);
+   {
+     FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedDiskCacheLookupTime);
+-    Hit = DiskCache.Lookup(Thread, Region, GuestRIP, DiskCacheGuestCodeKey);
++    // Calls entering a single-step trap or supplying their own IR always
++    // go through the original translation path.
++    if (!NEO98ReusablePage || MaxInst || Frame->State.flags[X86State::RFLAG_TF_RAW_LOC] ||
++        HasCustomIRHandlers.load(std::memory_order_relaxed) || !Session.Find(Hit)) {
++      Hit = DiskCache.Lookup(Thread, Region, GuestRIP, DiskCacheGuestCodeKey);
++    }
+     if (Hit && !DiskCache.IsValidating()) {
+@@ -1088,2 +1095,5 @@
+     auto BlockInfo = Thread->FrontendDecoder->GetDecodedBlockInfo();
++    if (NEO98ReusablePage && GuestRIP == StartAddr && DebugData->Relocations) {
++      Session.Record(CompiledCode, *BlockInfo, *DebugData->Relocations, Length);
++    }
+     CodePages.reserve(BlockInfo->CodePages.size());

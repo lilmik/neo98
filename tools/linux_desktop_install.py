@@ -44,16 +44,23 @@ def main():
     text += 'Actions=Setup;\n\n[Desktop Action Setup]\nName=Set up Windows 98\nExec=/usr/bin/env -- ' + quote(program) + ' --setup-linux\n'
     temporary = target.with_name(target.name + '.' + str(os.getpid()))
     temporary.write_text(text); temporary.replace(target)
+    register_types(target)
+    print(f'Launcher installed: {target}')
+    return 0
+
+
+def register_types(target):
+    """Register Open With choices without writing any default handlers."""
     mime = target.parent.parent / 'mime'
     (mime / 'packages').mkdir(parents=True, exist_ok=True)
-    (mime / 'packages/neo98.xml').write_text('''<?xml version="1.0" encoding="UTF-8"?>
+    definition = mime / 'packages/neo98.xml'
+    if not definition.exists():
+        definition.write_text('''<?xml version="1.0" encoding="UTF-8"?>
 <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
   <mime-type type="application/x-neo98-pif"><comment>Windows program information</comment><glob pattern="*.pif"/></mime-type>
 </mime-info>
 ''')
     for command in (['update-mime-database', str(mime)], ['update-desktop-database', str(target.parent)]):
         if shutil.which(command[0]): subprocess.run(command, check=True)
-    print(f'Launcher installed: {target}')
-    return 0
 
 if __name__ == '__main__': raise SystemExit(main())
