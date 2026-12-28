@@ -1165,7 +1165,9 @@ class MetalBackend final : public Gpu::Backend
         if (has_depth) depth_texture = DepthTexture(current_depth, clear);
         else depth_texture = nil;
         depth_stencil = depth_texture && depth_texture.pixelFormat == MTLPixelFormatDepth32Float_Stencil8;
-        if (r.linear && (clear & 1)) PrepareScreenPipelines();
+        // Some games fill the colour buffer through DirectDraw and clear
+        // only Z here. Both clear paths establish the attachment layout.
+        if (clear) PrepareScreenPipelines(clear);
         command_buffer = [queue commandBuffer];
         discard_color = discard_depth = false;
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -2615,11 +2617,13 @@ class MetalBackend final : public Gpu::Backend
     // A loading screen can clear for hundreds of frames before the first
     // menu or particle effect. Use that time to prepare four screen-space
     // states once per actual attachment layout. Never guess guest shaders.
-    void PrepareScreenPipelines()
+    void PrepareScreenPipelines(unsigned clear)
     {
         const unsigned layout = depth_stencil ? 4u : depth_texture ? 2u : 1u;
         if (prepared_layouts & layout) return;
         prepared_layouts |= layout;
+        if (getenv("NEO98_METAL_STATS"))
+            fprintf(stderr, "METAL pipeline prepare layout=%u clear=%u\n", layout, clear);
         auto prepare = [&](unsigned src, unsigned dst) {
             Pipeline(src != 0, src, dst, false, VertexScreen, false, nullptr, nullptr, 15, true);
         };
