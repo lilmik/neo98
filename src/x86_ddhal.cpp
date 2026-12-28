@@ -2899,10 +2899,25 @@ unsigned Application::HalBlt(unsigned data)
         if ((flags & D::BltRopFlag2) && rop == D::RopBlackness) value = 0;
         if ((flags & D::BltRopFlag2) && rop == D::RopWhiteness) value = 0xffffffffu;
         value &= mask;
+        // An unkeyed clear does not need a read/modify/write per pixel.
+        // Keep clip edges and row padding intact, including unaligned DCs.
+        const bool repeated = ((value & 255u) * 0x01010101u & mask) == value;
+        unsigned char packed[4] = {};
+        StorePixel(packed, dst.bytes, value);
         for (unsigned c = 0; c < clip_count; ++c)
             for (int y = clips[c].top; y < clips[c].bottom; ++y)
             {
                 unsigned char *p = pixel_at(clips[c].left, y);
+                if (!dest_key && repeated)
+                {
+                    memset(p, packed[0], size_t(clips[c].Width()) * dst.bytes);
+                    continue;
+                }
+                if (!dest_key && dst.bytes == 4)
+                {
+                    for (int x = clips[c].left; x < clips[c].right; ++x, p += 4) memcpy(p, packed, 4);
+                    continue;
+                }
                 for (int x = clips[c].left; x < clips[c].right; ++x, p += dst.bytes)
                 {
                     if (dest_key)

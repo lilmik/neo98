@@ -190,7 +190,9 @@ class Application final : private Pe32::AddressSpace
     unsigned ConsoleInputSpace() const;
     unsigned ConsoleCodePage();
     void EndConsoleInput();
-    State Pump(unsigned slices = 32);
+    // A host following the guest refresh can display a completed frame
+    // before another guest turn in the same batch replaces it.
+    State Pump(unsigned slices = 32, bool yield_on_frame = false);
     static void PumpChildren(unsigned slices = 8);
     static unsigned LiveChildren();
     // Called for every child process right after its image started; a host

@@ -850,10 +850,17 @@ bool PendingControlPaint();
 // UpdateWindow for a native control: it paints now if it owes a paint.
 void UpdateControl(HWND);
 const unsigned char *Pixels();
+// For immediate display only. The returned storage can belong to a guest
+// flip chain. Consume it before the next guest call or display change.
+// Screenshots and callers needing a stable snapshot must use Pixels().
+const unsigned char *PresentationPixels();
 // Optional host scanout. A false read asks whether the resident GPU image
 // can be shown; a true read materializes its bytes for USER and screenshots.
 using HostScanout = bool (*)(void *, const unsigned char *, bool read);
-void SetHostScanoutProvider(void *, HostScanout);
+// A provider may also lend completed, tightly packed BGRA pixels for the
+// duration of a synchronous presentation. Null requests the normal read.
+using HostScanoutView = const unsigned char *(*)(const unsigned char *, int width, int height);
+void SetHostScanoutProvider(void *, HostScanout, HostScanoutView = nullptr);
 bool DeferScreenRead();
 // Pixels dimensions follow the desktop mode, defaulting to 800x600. Rows
 // are contiguous 32-bit pixels.

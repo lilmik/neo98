@@ -4845,8 +4845,9 @@ bool Application::Service()
             return false;
     }
 }
-Application::State Application::Pump(unsigned slices)
+Application::State Application::Pump(unsigned slices, bool yield_on_frame)
 {
+    const unsigned frame_at_entry = paced_frame_serial;
     // The round of the host starts with the outermost Pump (HandSendOver).
     static unsigned pumping = 0;
     struct Round { Round() { if (!pumping++) handoff_round = Now(); } ~Round() { --pumping; } } round;
@@ -4904,6 +4905,8 @@ Application::State Application::Pump(unsigned slices)
             return state;
         HandSendOver(index);
         if (state == Failed || state == Exited)
+            return state;
+        if (yield_on_frame && paced_frame_serial != frame_at_entry)
             return state;
         // NEO98_TEST_SEND_YIELDS=1, for the tests of an order a busy machine
         // brings about: the round of a process ends where one of its threads
