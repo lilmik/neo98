@@ -19,7 +19,8 @@ TOOLS = Path(__file__).resolve().parent
 STRING = r'@"(?:[^"\\]|\\.)*"(?:\s*@"(?:[^"\\]|\\.)*")*'
 CASES = {'Machine': 'Máquina', 'Install Neo98 1.2 …': 'Instalar Neo98 1.2…', '3 saved states': '3 estados guardados',
          'Open "A.EXE"': 'Abrir «A.EXE»', 'D: /Volumes/Games': 'D: /Volumes/Games', 'Drive C': 'Unidad C',
-         'Drive E': 'Unidad E', 'Drive Doom (running)': 'Drive Doom (en ejecución)'}
+         'Drive E': 'Unidad E', 'Drive Doom (running)': 'Drive Doom (en ejecución)',
+         '131.1 MiB written since boot': '131.1 MiB escritos desde el arranque'}
 NAMES = {'Drive Doom (running)': 'Drive Doom (en ejecución)', 'Program: A (running)': 'Programa: A (running)',
          '/Games (running)': '/Games (running)'}
 
@@ -62,7 +63,8 @@ def main():
     for locale in ('zh', 'zh_Hans_CN', 'zh-CN', 'zh-Hans'):
         assert run(NEO98_LANGUAGE=locale) == [
             '虚拟机', '安装 Neo98 1.2…', '3 份存档', '打开“A.EXE”', 'D: /Volumes/Games',
-            'C 盘', 'E 盘', 'Drive Doom（运行中）', 'Drive Doom（运行中）', '程序 A (running)', '/Games (running)']
+            'C 盘', 'E 盘', 'Drive Doom（运行中）', '本次启动已写入 131.1 MiB',
+            'Drive Doom（运行中）', '程序 A (running)', '/Games (running)']
     assert run(NEO98_LANGUAGE='en') == [*CASES, *NAMES]
     assert run(SDL_VIDEODRIVER='dummy') == [*CASES, *NAMES]
     print(f'HOST TEXT MAC PASS: {len(texts)} texts')

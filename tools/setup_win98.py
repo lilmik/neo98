@@ -497,6 +497,24 @@ def monitor_reply(connection):
     return bytes(reply)
 
 
+def guest_disk_writes(monitor):
+    """QEMU's cumulative C: write bytes for this boot, when available."""
+    try:
+        with socket.socket(socket.AF_UNIX) as connection:
+            connection.settimeout(1)
+            connection.connect(str(monitor))
+            monitor_reply(connection)
+            connection.sendall(b"info blockstats\n")
+            reply = monitor_reply(connection)
+    except OSError:
+        return None
+    # Restrict the match to the first IDE disk. Unsupported HMP output,
+    # a reboot or a busy monitor must never interrupt the installation.
+    found = re.search(rb"(?m)^ide0-hd0:[^\n]*\n(?:[ \t]*bytes[ \t]+operations[^\n]*\n)?"
+                      rb"[ \t]*Read:[^\n]*\n[ \t]*Write:[ \t]*(\d{1,20})\b", reply)
+    return int(found[1]) if found else None
+
+
 def capture_screen(monitor, screen):
     screen.unlink(missing_ok=True)
     try:
@@ -837,8 +855,14 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
                         next_screen_check = elapsed + 0.5
                     if elapsed >= next_report and "NEO98_SETUP_START" in seen:
                         allocated = disk.stat().st_blocks * SECTOR // (1024 * 1024)
-                        print(f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB disk space used",
-                              flush=True)
+                        line = f"setup: {int(elapsed // 60)} min elapsed, {allocated} MiB disk space used"
+                        # Registry rewrites can keep the sparse image's allocated
+                        # size unchanged for several minutes during driver setup.
+                        if language == "CN" and sys.platform == "darwin":
+                            written = guest_disk_writes(monitor)
+                            if written is not None:
+                                line += f", {written / (1 << 20):.1f} MiB written since boot"
+                        print(line, flush=True)
                         next_report += 60
                     if "NEO98_DOS_BOOT" not in seen and elapsed > 180:
                         raise RuntimeError(f"DOS did not boot; see {qemu_log}")

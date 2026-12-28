@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -97,7 +98,8 @@ def main():
     check('nothing created, nothing started',
           not target.exists() and not (settings / 'settings.ini').exists() and 'NEO98 HOST drive C:' not in log
           and code == 0 and lines[-1] == 'quit')
-    tools_here = all(any(Path(d, tool).exists() for d in ('/opt/homebrew/bin', '/usr/local/bin'))
+    tools_here = all(any(Path(d, tool).exists() for d in (ROOT / 'build/setup-toolkit/bin',
+                                                          '/opt/homebrew/bin', '/usr/local/bin'))
                      for tool in ('qemu-system-i386', 'mformat', 'cabextract', 'tesseract'))
     if tools_here:
         steps = [f'iso={dummy_iso}', f'folder={target}', 'key=ABCDE-12345', 'install', 'quit']
@@ -226,11 +228,18 @@ def main():
                            + ''.join(f'(deny file-read-data (subpath "{path}"))\n'
                                      for path in sorted({str(ROOT), str(main_checkout), '/opt/homebrew', '/usr/local'}))
                            + f'(allow file-read-data (subpath "{out}"))\n')
-        steps = [f'iso={iso}', f'key={KEY}', f'folder={target}', 'install']
-        code, log = run_host(['/usr/bin/sandbox-exec', '-f', str(profile), str(app / 'Contents/MacOS/Neo98')],
-                             environment(settings, NEO98_HOST_WIZARD=';'.join(steps),
-                                         NEO98_HOST_INPUT='0:wait=Shell_TrayWnd;1:idle=1000;1:menu=quit'),
-                             out / 'install.log')
+        # A private ISO may live in the checkout's ignored iso/ directory.
+        # Keep the sandbox's denial of access to the checkout intact.
+        with tempfile.TemporaryDirectory(dir=out) as media:
+            disc = iso.resolve()
+            if disc.is_relative_to(ROOT) or disc.is_relative_to(main_checkout):
+                disc = Path(media) / iso.name
+                subprocess.run(['cp', '-c', iso, disc], check=True)
+            steps = [f'iso={disc}', f'key={KEY}', f'folder={target}', 'install']
+            code, log = run_host(['/usr/bin/sandbox-exec', '-f', str(profile), str(app / 'Contents/MacOS/Neo98')],
+                                 environment(settings, NEO98_HOST_WIZARD=';'.join(steps),
+                                             NEO98_HOST_INPUT='0:wait=Shell_TrayWnd;1:idle=1000;1:menu=quit'),
+                                 out / 'install.log')
         lines = wizard(log)
         status = [line[len('status '):] for line in lines if line.startswith('status ')]
         check('status lines of setup are shown',

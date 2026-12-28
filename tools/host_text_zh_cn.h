@@ -461,6 +461,8 @@ inline NSDictionary<NSString *, NSString *> *SimplifiedChineseTexts()
             @"已用 %@ 分钟",
         @"%@ MiB disk space used" :
             @"虚拟盘占用 %@ MiB",
+        @"%@ MiB written since boot" :
+            @"本次启动已写入 %@ MiB",
         @"copying the installation into %@" :
             @"正在将系统文件复制到 %@",
         @"importing the registry and generating assets" :

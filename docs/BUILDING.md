@@ -51,8 +51,9 @@ On macOS the bootable Chinese CD is staged in the private setup image.
 The original disc remains mounted read-only. Between boots, the installer
 compares the temporary driver cabinets with the verified CD and rechecks
 any files it had to restore. Set `NEO98_STAGE_SETUP=0` when starting the
-installer to compare with direct CD reads. The MiB count reports allocated
-disk space. Decompression, hardware detection and first-start dialogs can
+installer to compare with direct CD reads. Disk usage reports allocated
+space. The separate write counter, when available, includes rewrites and
+starts over with each QEMU boot. Hardware detection and first-start dialogs can
 take time even while that count stays fixed. QEMU exits after setup.
 
 For local checks, install `mingw-w64` in addition to the build tools above.
@@ -65,7 +66,9 @@ python3 tools/verify_macos_chinese.py --only graphics --show --drive "$HOME/Neo9
 ```
 
 The I/O test reads and writes a 16 MiB file with 512, 4096 and 65536 byte
-requests. OS caches can serve those operations. The graphics test counts
+requests. OS caches can serve those operations. The textures test checks
+Direct3D Texture, Texture2 and execute buffers on the stock installation.
+The graphics test counts
 SDL present calls after a warm-up and also reports guest flip counters.
 Use `--show` to exercise the real display instead of the SDL dummy driver.
 For games that tie their speed to retrace, start at the default 60 Hz.

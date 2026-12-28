@@ -21,6 +21,18 @@ class ChineseSetup(unittest.TestCase):
         language.start()
         self.addCleanup(language.stop)
 
+    def test_write_counter_ignores_cd_and_unavailable_monitor(self):
+        disk = b'ide0-hd0: idle_time_ns=90\r\nRead: 4096 8 0 0\r\nWrite: 123456 42 0 0\r\n'
+        table = disk.replace(b'Read:', b'    bytes    operations    total_time_ns    merged\r\nRead:')
+        cd = b'ide1-cd0: idle_time_ns=0\nRead: 123 1 0 0\nWrite: 0 0 0 0\n'
+        with patch.object(setup.socket, 'socket') as sock, patch.object(setup, 'monitor_reply') as reply:
+            for output, expected in ((disk + cd, 123456), (cd + table, 123456), (cd, None),
+                                     (b'ide0-hd0:\n' + cd, None), (b'unsupported', None)):
+                reply.side_effect = [b'(qemu) ', output]
+                self.assertEqual(setup.guest_disk_writes('test'), expected)
+            sock.return_value.__enter__.return_value.connect.side_effect = TimeoutError
+            self.assertIsNone(setup.guest_disk_writes('test'))
+
     def test_mac_stage_default_and_opt_out(self):
         with patch.dict(os.environ), patch.object(sys, 'platform', 'darwin'):
             os.environ.pop('NEO98_STAGE_SETUP', None)

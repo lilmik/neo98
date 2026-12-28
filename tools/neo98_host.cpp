@@ -5103,6 +5103,14 @@ int main(int real_argc, char **real_argv)
         updates.Begin(HostMachineState::Engines(), game_machine_folder.empty() ? settings.machine : settings.game_source,
                       !game_machine_folder.empty());
     pacing.Start();
+#ifdef NEO98_WITH_CHS_FONTS
+    auto commit_text = [&](const char *text) {
+        if (!machine_paused && HostChineseInput::CommitChineseText(text)) {
+            last_input_time = std::chrono::steady_clock::now();
+            pacing.Input();
+        }
+    };
+#endif
     // A turn of this loop that takes long is a stand of the whole machine:
     // every Windows thread and the sound streams wait. The beats tell the
     // mixer that the machine still goes; without them it holds the sound
@@ -5934,16 +5942,14 @@ int main(int real_argc, char **real_argv)
                     pacing.Input();
                     continue;
                 }
+#ifdef NEO98_WITH_CHS_FONTS
                 if (s.action == "commit") {
-                    SDL_Event event{};
-                    event.type = SDL_TEXTINPUT;
-                    event.text.windowID = SDL_GetWindowID(window);
-                    if (s.path.size() < sizeof event.text.text) {
-                        memcpy(event.text.text, s.path.c_str(), s.path.size() + 1);
-                        SDL_PushEvent(&event);
-                    }
+                    // Use the same handler as a Cocoa IME commit. Synthetic
+                    // SDL_TEXTINPUT stalls in SDL_PushEvent on sdl2-compat.
+                    commit_text(s.path.c_str());
                     continue;
                 }
+#endif
                 if (s.action == "key" || s.action == "ctrl" || s.action == "type") {
                     // The modifiers the layout needs go down around the key,
                     // and USER translates the key with that key state.
@@ -6345,10 +6351,7 @@ int main(int real_argc, char **real_argv)
                 break;
 #ifdef NEO98_WITH_CHS_FONTS
             case SDL_TEXTINPUT:
-                if (!machine_paused && HostChineseInput::CommitChineseText(ev.text.text)) {
-                    last_input_time = std::chrono::steady_clock::now();
-                    pacing.Input();
-                }
+                commit_text(ev.text.text);
                 break;
 #endif
             case SDL_KEYDOWN:

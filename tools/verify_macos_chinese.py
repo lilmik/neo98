@@ -48,20 +48,27 @@ def compile_native(out):
           ["files", "registry", "volume", "system_tree", "registry_persist", "config_manager", "text_edit"])
 
 
-def compile_graphics(out):
+def compile_graphics(out, programs):
     common = ["i686-w64-mingw32-gcc", "-O2", "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
               "-nostdlib", "-Wl,-e,_mainCRTStartup", "-Wl,--enable-stdcall-fixup", "-mwindows"]
-    for name, args in scenes().items():
-        subprocess.run(common + args + ["-luser32", "-lgdi32", "-lkernel32", "-lmsvcrt",
+    for name, args in programs.items():
+        # Homebrew MinGW's default CRT can import modern API sets missing in 98.
+        subprocess.run(common + args + ["-luser32", "-lgdi32", "-lkernel32", "-lmsvcrt-os",
                                         "-o", out / (name + ".EXE")], cwd=ROOT, check=True)
 
 
 def scenes():
     tests = {f"STAR{depth}": [f"-DDEPTH={depth}", "arm64-linux/ddraw-scroll.c", "-lddraw", "-ldxguid"]
              for depth in (8, 16, 32)}
-    tests["PYRAMID"] = ["-DINTERACTIVE", "-DTEXTURED", "tools/gl_pyramid_fixture.c", "-lopengl32"]
+    tests["PYRAMID"] = ["-DINTERACTIVE", "tools/gl_pyramid_fixture.c", "-lopengl32"]
+    tests["GLTEXT"] = ["-DINTERACTIVE", "-DTEXTURED", "tools/gl_pyramid_fixture.c", "-lopengl32"]
     tests["GLIDE"] = ["-DINTERACTIVE", "-DMOVING", "tools/glide_fixture.c"]
     return tests
+
+
+def texture_tests():
+    return {name.upper(): [f"tools/d3d_{name}_texture_fixture.c", "-lddraw", "-ldxguid"]
+            for name in ("legacy", "execute")}
 
 
 @contextlib.contextmanager
@@ -132,8 +139,10 @@ def desktop(args, drive):
     def test(name, exe, steps, extra=()):
         shot = args.out / (name + ".ppm")
         shot.unlink(missing_ok=True)
+        # First boot can still be finishing RunOnce on a pristine clone.
         log = launch(args.binary, drive, args.out, name, "WINDOWS\\" + exe,
-                     steps.replace("{shot}", str(shot)), extra=extra)
+                     steps.replace("{shot}", str(shot)), extra=extra,
+                     timeout=120 if name == "desktop" else 40)
         check(shot.exists(), f"Missing {shot}. Inspect {args.out / name}.log")
         subprocess.run(["sips", "-s", "format", "png", shot, "--out", shot.with_suffix(".png")],
                        stdout=subprocess.DEVNULL, check=True)
@@ -154,8 +163,10 @@ def desktop(args, drive):
         dump = drive.parent / (name + ".txt")
         reopen = name == "reopen"
         pre = "" if reopen else "0.7:commit=简体中文;1.2:type=98;"
-        post = ("4:menu=quit" if reopen else "3.8:ctrl=53;4:wait=#32770;4.4:ctrl=41;4.8:type=C:\\;"
-                "5.1:commit=中文验证;5.5:type=.txt;6:key=0d;8:tops=1;9:menu=quit")
+        # Use the Chinese File > Save As menu, including its A mnemonic.
+        post = ("4:menu=quit" if reopen else "3.8:click=22,28@Notepad;4.1:wait=#32768;4.5:type=a;"
+                "4.8:wait=#32770;6.6:ctrl=41;7:type=C:\\;7.6:commit=中文验证;"
+                "8.1:type=.txt;9.6:key=0d;12:tops=1;13:menu=quit")
         test(name, "NOTEPAD", "0:wait=Notepad;" + pre + "1.6:tops=2;2:shot={shot};"
              f"2.3:ctrl=41;2.6:ctrl=43;3.3:pbdump={dump};" + post,
              ["--command", r"NOTEPAD.EXE C:\中文验证.txt"] if reopen else [])
@@ -165,19 +176,61 @@ def desktop(args, drive):
         print(f"{name} GBK text, filename and clipboard passed", flush=True)
 
 
+def textures(args, drive):
+    # Test the Direct3D APIs on the installation CD, without a DirectX upgrade.
+    report = drive.parent / "report"
+    report.mkdir()
+    for name in texture_tests():
+        install_fixture(drive, args.out / (name + ".EXE"))
+        log = launch(args.binary, drive, args.out, name.lower(), name,
+                     extra=["--drive", "E=" + str(report)])
+        check(b"NEO98 HOST exited code=0 " in log, f"{name} did not exit cleanly")
+    rows = list(struct.iter_unpack("<6I", (report / "LEGACY.BIN").read_bytes()))
+    check(len(rows) == 48, "Incomplete texture report")
+    for index, row in enumerate(rows):
+        test, item = divmod(index, 12)
+        expected = {3: 1, 4: 1, 9: 0x123456}.get(item, 0)
+        result = 0x88760082 if item == 6 else 0
+        check(row == (test, item, result, expected, 0, 0), f"Texture {index} returned {row}")
+    pixels = dict(struct.iter_unpack("<2I", (report / "EXECUTE.BIN").read_bytes()))
+    check(pixels[179] == 0 and [pixels[107 + i * 10] for i in (0, 1, 3, 4, 6)] ==
+          [0x7e0, 0, 0, 0x7e0, 0xf800], "Direct3D execute pixels differ")
+    print("Direct3D Texture and Texture2 (48 checks) and execute buffer pixels passed", flush=True)
+
+
 def graphics(args, drive):
     for scene in args.scene or scenes():
         install_fixture(drive, args.out / (scene + ".EXE"))
         name = scene.lower()
         shot = args.out / (name + ".ppm")
+        early = args.out / (name + "-early.ppm")
         shot.unlink(missing_ok=True)
+        early.unlink(missing_ok=True)
         log = launch(args.binary, drive, args.out, name, scene,
-                     f"{args.seconds - 1}:shot={shot};{args.seconds}:menu=quit", visible=args.show,
+                     f"1.25:shot={early};{args.seconds - 1}:shot={shot};{args.seconds}:menu=quit",
+                     visible=args.show,
                      extra=["--refresh-rate", str(args.hz)], timeout=args.seconds + 15)
         frames = [(int(us), int(hal), int(paced)) for us, hal, paced in
                   re.findall(rb"NEO98 DISPLAY us=(\d+) hal=(\d+) paced=(\d+)", log)
                   if 2_000_000 <= int(us) < (args.seconds - 1) * 1_000_000]
-        check(len(frames) > 1 and shot.is_file(), f"No presentation data for {scene}")
+        check(len(frames) > 2 and shot.is_file() and early.is_file(), f"No presentation data for {scene}")
+        if args.show:
+            check(b"NEO98 DISPLAY renderer=metal" in log, f"{scene} window did not use Metal")
+        raw = shot.read_bytes().split(b"\n", 3)
+        check(len(raw) == 4 and raw[0] == b"P6" and raw[2] == b"255", f"Invalid image for {scene}")
+        w, h = map(int, raw[1].split())
+        rgb = raw[3]
+        check(len(rgb) == w * h * 3, f"Incomplete image for {scene}")
+        colors = {rgb[i:i+3] for i in range(0, len(rgb), 93)}
+        if scene in ("PYRAMID", "GLTEXT"):
+            # Only one or two faces of the rotating pyramid may be visible.
+            primary = {bytes.fromhex(code) for code in ("ff0000", "00ff00", "0000ff", "ffff00")}
+            check(len(colors & primary) >= (4 if scene == "GLTEXT" else 1), f"Missing colors for {scene}")
+        else:
+            check(len(colors) >= 5, f"Blank image for {scene}")
+        # The four-color OpenGL texture is deliberately static.
+        if scene != "GLTEXT":
+            check(early.read_bytes() != shot.read_bytes(), f"{scene} did not animate")
         duration = (frames[-1][0] - frames[0][0]) / 1e6
         intervals = [(b[0] - a[0]) / 1000 for a, b in zip(frames, frames[1:])]
         p95 = statistics.quantiles(intervals, n=20, method="inclusive")[-1]
@@ -193,7 +246,8 @@ def main():
     p.add_argument("--drive", type=Path, default=Path.home() / "Neo98/C")
     p.add_argument("--binary", type=Path, default=ROOT / "build/native-app/neo98-host")
     p.add_argument("--out", type=Path, default=ROOT / "build/mac-zh-check")
-    p.add_argument("--only", choices=["native", "io", "desktop", "graphics"])
+    suites = ["native", "io", "desktop", "textures", "graphics"]
+    p.add_argument("--only", choices=suites)
     p.add_argument("--loops", type=int, default=3)
     p.add_argument("--seconds", type=int, default=9)
     p.add_argument("--hz", type=int, default=60)
@@ -211,13 +265,16 @@ def main():
         p.error("keep test outputs outside the Windows installation")
     args.out.mkdir(parents=True, exist_ok=True)
     os.environ["PATH"] = neo98.tool_environment()["PATH"]
-    selected = [args.only] if args.only else ["native", "io", "desktop", "graphics"]
+    selected = [args.only] if args.only else suites
     if "native" in selected:
         compile_native(args.out)
     if "io" in selected:
         runpy.run_path(str(ROOT / "arm64-linux/verify-guest.py"))["build"](args.out)
+    if "textures" in selected:
+        compile_graphics(args.out, texture_tests())
     if "graphics" in selected:
-        compile_graphics(args.out)
+        tests = scenes()
+        compile_graphics(args.out, {key: tests[key] for key in args.scene or tests})
     if args.compile_only:
         return
     for suite in selected:
@@ -228,7 +285,7 @@ def main():
                     subprocess.run([args.out / "test-chinese-paths", drive, scratch], check=True)
                     subprocess.run([args.out / "test-code-page-import"], check=True)
             else:
-                {"io": guest_io, "desktop": desktop, "graphics": graphics}[suite](args, drive)
+                {"io": guest_io, "desktop": desktop, "textures": textures, "graphics": graphics}[suite](args, drive)
 
 
 if __name__ == "__main__":

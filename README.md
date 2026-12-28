@@ -10,10 +10,10 @@
 
 本分支为 Apple Silicon Mac 适配简体中文 Windows 98 第二版。请从 [lilmik/neo98 的 macos-arm64-zh-cn 分支](https://github.com/lilmik/neo98/tree/macos-arm64-zh-cn) 构建。下方上游发行版的下载链接指向原版。
 
-1. 按 [macOS 构建说明](docs/BUILDING.md#macos) 生成 `build/Neo98.app`。安装器可随应用一起打包。
+1. 按 [简体中文安装与测试指南](docs/MACOS-ARM64-ZH-CN.md) 生成 `build/Neo98.app`。安装器可随应用一起打包。
 2. 启动应用，选择自己持有的简体中文 Windows 98 SE 完整版镜像，输入对应的产品密钥。默认系统目录为 `~/Neo98/C`。请将镜像、密钥和安装目录保留在本机。
-3. 首次安装使用 QEMU 模拟 x86 PC。安装器先把安装文件复制到临时虚拟硬盘，首次重启时对照原盘校验 CAB。界面中的 MiB 是虚拟盘已占用空间。检测设备时数值可能长时间不变。
-4. 安装后由 FEXCore、Unicorn、DOSBox Pure 和 Metal 运行程序。简体中文字体来自你安装的 Windows。可用 macOS 输入法提交中文，在“显示”菜单中调整刷新率。
+3. 首次安装使用 QEMU 模拟 x86 PC。安装器先把安装文件复制到临时虚拟硬盘，首次重启时对照原盘校验 CAB。“虚拟盘占用”表示已分配的空间，检测设备时可能长时间不变。QEMU 提供统计时，“本次启动已写入”会累计显示虚拟硬盘的写入量，每次重启后重新计数。
+4. 安装后由 [FEXCore](https://github.com/FEX-Emu/FEX)、Unicorn、DOSBox Pure 和 Metal 运行程序。简体中文字体来自你安装的 Windows。可用 macOS 输入法提交中文。默认刷新率为 60 Hz，支持高刷的显示器可在“显示”→“刷新率”中选择“跟随显示器”。部分旧游戏会随刷新率加速，遇到这种情况可以切回 60 Hz。
 
 ## Linux ARM64 · Windows 98 SE 简体中文
 

@@ -547,7 +547,7 @@ unsigned Application::OpenGLApi(unsigned entry, const unsigned *a)
         if (context->Swap(picture, false))
         {
             OpenGLPresent(hwnd, picture);
-#if defined(__linux__) && defined(__aarch64__)
+#if (defined(__linux__) || defined(__APPLE__)) && defined(__aarch64__)
             // Use the same guest refresh clock for a completed double
             // buffer swap as for DirectDraw and Glide. No wait on glFlush.
             PaceFrame();

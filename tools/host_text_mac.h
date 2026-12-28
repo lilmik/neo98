@@ -471,6 +471,8 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"%@ min transcurridos",
         @"%@ MiB disk space used" :
             @"%@ MiB de espacio en disco usado",
+        @"%@ MiB written since boot" :
+            @"%@ MiB escritos desde el arranque",
         @"copying the installation into %@" :
             @"copiando la instalación en %@",
         @"importing the registry and generating assets" :

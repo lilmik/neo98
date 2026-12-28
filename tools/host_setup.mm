@@ -53,7 +53,9 @@ std::vector<std::string> ToolDirectories()
 {
     const char *other = getenv("NEO98_SETUP_TOOL_DIRS");
     std::string text = other ? other : "/opt/homebrew/bin:/usr/local/bin";
-    if (const std::string toolkit = Toolkit(); !toolkit.empty())
+    // Headless diagnostics can request an empty tool search path even
+    // when a complete setup toolkit has already been built locally.
+    if (const std::string toolkit = Toolkit(); !toolkit.empty() && !(other && Headless()))
         text = toolkit + "/bin:" + text;
     std::vector<std::string> out;
     size_t at = 0;
@@ -314,6 +316,7 @@ void AssistantMenu()
     NSTextView *logView;
     NSScrollView *logScroll;
     NSTask *task;
+    id<NSObject> setupActivity;
     NSMutableData *partial;
     std::vector<std::string> steps;
     size_t nextStep;
@@ -704,6 +707,11 @@ void AssistantMenu()
         [self message:"Could not start Python: " + Utf8(error.localizedDescription)];
         return NO;
     }
+    // Keep the assistant processing progress and prompts while its window
+    // is covered. Respect the user's normal idle sleep settings.
+    setupActivity = [NSProcessInfo.processInfo
+        beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+        reason:@"Neo98 Windows Setup"];
     @try
     {
         if (key)
@@ -745,7 +753,7 @@ void AssistantMenu()
     [logView scrollToEndOfDocument:nil];
     if (!line.compare(0, 7, "setup: "))
     {
-        // "5 min elapsed, 300 MiB disk space used" is two texts.
+        // Translate elapsed time, sparse disk usage and guest writes independently.
         NSMutableArray<NSString *> *parts = [NSMutableArray array];
         const bool time = line.find(" min elapsed, ") != std::string::npos;
         for (NSString *part in time ? [Text(line.substr(7)) componentsSeparatedByString:@", "] : @[ Text(line.substr(7)) ])
@@ -767,6 +775,11 @@ void AssistantMenu()
 }
 - (void)ended:(int)status
 {
+    if (setupActivity)
+    {
+        [NSProcessInfo.processInfo endActivity:setupActivity];
+        setupActivity = nil;
+    }
     [self stopPreview];
     NSFileHandle *reading = [task.standardOutput fileHandleForReading];
     reading.readabilityHandler = nil;
