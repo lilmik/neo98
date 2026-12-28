@@ -43,8 +43,11 @@ bool Installed(const char *file);
 void SetRole(Role, const char *file);
 const Face *RoleFace(Role);
 // WIN.INI [FontSubstitutes]: a face name that stands for another.
-void AddSubstitute(const char *from, const char *to);
+void AddSubstitute(const char *from, const char *to, bool installed_name = false);
 const char *Substitute(const char *face);
+// Only an installed, localized registry name can be returned to applications
+// enumerating TrueType families. WIN.INI aliases remain one-way.
+const char *InstalledName(const char *face);
 bool SameFace(const char *a, const char *b);
 // The physical font for a logical request, following the rules of
 // Null when no installed face carries the name. With `scale` the mapper may

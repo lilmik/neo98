@@ -2344,6 +2344,9 @@ int main(int real_argc, char **real_argv)
     int texture_w = 800, texture_h = 600;
     if (!window || !renderer || !texture) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 10; }
     const bool frame_times = getenv("NEO98_FRAME_TIMES") != nullptr;
+    const bool compare_frames = frame_times && getenv("NEO98_FRAME_CONTENT");
+    std::vector<unsigned char> previous_frame;
+    int previous_width = 0;
     if (frame_times) {
         SDL_RendererInfo info{};
         if (SDL_GetRendererInfo(renderer, &info) == 0)
@@ -5128,19 +5131,33 @@ int main(int real_argc, char **real_argv)
         // A paused machine is not run at all : Pump is the
         // only way into the Windows threads and the ARM64 processors. The
         // window, the menu and the script below go on.
-        const auto slice_end = std::chrono::steady_clock::now() + guest_slice;
+        const auto slice_start = std::chrono::steady_clock::now();
+        auto slice_end = slice_start + guest_slice;
+#if defined(__APPLE__) && defined(__aarch64__)
+        // An unpaced DIB game can keep the guest runnable indefinitely.
+        // Bound the next turn by the pending refresh, even if the previous
+        // event loop used only part of the time before that refresh.
+        slice_end = std::min(slice_end, last_present + present_interval);
+#endif
         if (!machine_paused) {
             pacing.BeginRun();
-            while (std::chrono::steady_clock::now() < slice_end) {
+            // Make forward progress even after a late display or window event.
+            auto turn_start = slice_start;
+            do {
                 // Pump of a first process that has ended still runs the others.
                 if ((a->Status() == X86::Application::Exited || a->Status() == X86::Application::Failed) && !game_goes_on()) break;
+#if defined(__APPLE__) && defined(__aarch64__)
+                a->Pump(slice_end - turn_start < std::chrono::milliseconds(3) ? 8 : 32);
+#else
                 a->Pump();
+#endif
                 Sound::Shared().Beat();
                 // A completed, retrace-paced flip can be presented now.
                 if (matches_guest_rate && X86::Application::PacedFrameSerial() != last_paced_frame) break;
                 // Nothing to run anywhere: every thread of every process waits.
                 if (!a->SystemRunnable()) break;
-            }
+                turn_start = std::chrono::steady_clock::now();
+            } while (turn_start < slice_end);
             // Retained offscreen work must also reach the GPU when the guest
             // yields without a DirectDraw present. Keep logical batches open.
             if (gpu_backend) gpu_backend->Flush();
@@ -6971,12 +6988,29 @@ int main(int real_argc, char **real_argv)
                             }
                     }
                 }
+                // Optional game measurements compare the guest image before
+                // the Mac adds its pointer and window decorations. A queued
+                // present alone does not tell us that the game drew a frame.
+                int changed = -1;
+                if (compare_frames) {
+                    const bool use_overlay = full && overlay;
+                    const void *picture = use_overlay ? (const void *)full : (const void *)pixels;
+                    const int w = use_overlay ? width : frame_w, h = use_overlay ? height : frame_h;
+                    const size_t bytes = size_t(w) * h * 4;
+                    changed = previous_width != w || previous_frame.size() != bytes ||
+                              memcmp(previous_frame.data(), picture, bytes) != 0;
+                    if (changed) {
+                        previous_frame.resize(bytes);
+                        memcpy(previous_frame.data(), picture, bytes);
+                        previous_width = w;
+                    }
+                }
                 SDL_RenderPresent(renderer);
                 if (frame_times)
-                    fprintf(stderr, "NEO98 DISPLAY us=%lld hal=%u paced=%u\n",
+                    fprintf(stderr, "NEO98 DISPLAY us=%lld hal=%u paced=%u changed=%d\n",
                             static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
                                 std::chrono::steady_clock::now() - host_start).count()),
-                            a->HalPresents(), X86::Application::PacedFrameSerial());
+                            a->HalPresents(), X86::Application::PacedFrameSerial(), changed);
                 pacing.Frame();
             }
         }

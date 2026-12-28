@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "x86_app.h"
+#include "gdi_truetype.h"
 #include "win98_font_charset.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "windows_runtime_data.h"
@@ -40,15 +41,36 @@ unsigned Application::FontCharsetApi(ApiName name,const unsigned*a){
         U Table(U,U){return 0;} // FNT resources have no SFNT/OS2 reference.
         U Entry(U table,U index){return OriginalGdiCharsetInfo[table][index];}
         bool LocaleSignature(U locale,U*out){
-            // Use the same KERNEL locale API/provider. The current locale
-            // provider does not yet publish LOCALE_FONTSIGNATURE (0058).
+            // Use the locale signature of the installed LOCALE.NLS.
             U temporary=app.Allocate(36);if(!temporary){app.last_error=8;return false;}
             const U args[]={locale,0x58,temporary,0x22};
             U result=app.LocaleInfo(args);bool ok=result&&app.Read(temporary,out,32);
             app.Free(temporary);return ok;
         }
     }e{*this};
-    if(API_IS(name,"GetTextCharsetInfo"))return Win98FontCharset::Signature(e,a[0],a[1]);
+    if(API_IS(name,"GetTextCharsetInfo")){
+        // A TrueType family can cover several code pages. Games looking for
+        // a fallback font compare its signature with LOCALE_FONTSIGNATURE.
+        // Obtain the selected face's actual ranges, even when the realized
+        // character set happens to be Western.
+        if(a[1] && e.Writable(a[1],24) && Gdi::ValidDC(a[0])){
+            const auto *font=GdiTrueType::FontOf(Gdi::SelectedFont(a[0]));
+            if(font){
+                unsigned char table[86]{};
+                const U size=GdiTrueType::FontData(*font,0x322f534f,0,table,sizeof table);
+                if(size!=~0u && size>=sizeof table && (table[0]||table[1])){
+                    const auto big=[&](U offset){
+                        return U(table[offset])<<24 | U(table[offset+1])<<16 |
+                               U(table[offset+2])<<8 | U(table[offset+3]);
+                    };
+                    for(U i=0;i<4;++i) e.Write32(a[1]+4*i,big(42+4*i));
+                    for(U i=0;i<2;++i) e.Write32(a[1]+16+4*i,big(78+4*i));
+                    return e.Charset(a[0]);
+                }
+            }
+        }
+        return Win98FontCharset::Signature(e,a[0],a[1]);
+    }
     return Win98FontCharset::Translate(e,a[0],a[1],a[2]);
 }
 } // namespace X86

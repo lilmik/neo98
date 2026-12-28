@@ -118,7 +118,9 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 if(printer&&entry.type!=GdiFonts::TrueType)continue;
                 char physical[32]{};Gdi::TEXTMETRICA metrics{};if(!font.FaceName(physical)||!Gdi::FontMetrics(font,&metrics))continue;
                 if(named&&!SameInstalledFace(target,physical))continue;
-                if(alias&&mode==2&&entry.type==GdiFonts::TrueType)continue;
+                const char *local=entry.truetype?GdiFonts::InstalledName(physical):nullptr;
+                if(local&&named&&!SameInstalledFace(filter,local))local=nullptr;
+                if(alias&&mode==2&&entry.type==GdiFonts::TrueType&&!local)continue;
                 // EnumFontFamiliesEx with a face lists each of its TrueType
                 // files (regular, bold, italic) per character set; otherwise
                 // a TrueType face comes once.
@@ -195,9 +197,12 @@ unsigned Application::FontQueryApi(ApiName name,const unsigned*a)
                 // (Windows 98 leaves what was in the buffer).
                 if(outline){
                     auto bounded=[](const char*text,U limit){U n=0;while(n<limit&&text[n])++n;return n;};
+                    // A localized full name lets the caller resolve the
+                    // file in the Windows Fonts key, e.g. for FreeType.
+                    if(local){memset(p+28,0,32);memcpy(p+28,local,strlen(local));}
                     if(mode){
-                        memcpy(p+60,physical,strlen(physical)+1);
-                        if(outline->full[0]){memset(p+60,0,64);memcpy(p+60,outline->full,bounded(outline->full,63));}
+                        const char *full=local?local:(outline->full[0]?outline->full:physical);
+                        memcpy(p+60,full,bounded(full,63));
                         memcpy(p+124,outline->style,bounded(outline->style,31));
                     }
                     // NTM_REGULAR only for a face of weight 400 (Marlett,

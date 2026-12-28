@@ -14,7 +14,7 @@ Face faces[Capacity];
 unsigned char *owned[Capacity];
 unsigned count = 0;
 int roles[RoleCount] = {-1, -1, -1};
-struct Pair { char from[32], to[32]; } substitutes[SubstituteCapacity];
+struct Pair { char from[32], to[32]; bool installed_name; } substitutes[SubstituteCapacity];
 unsigned substitute_count = 0;
 
 unsigned Word(const unsigned char *p) { return p[0] | unsigned(p[1]) << 8; }
@@ -209,13 +209,21 @@ void SetRole(Role role, const char *file)
         }
 }
 const Face *RoleFace(Role role) { return roles[role] < 0 ? nullptr : faces + roles[role]; }
-void AddSubstitute(const char *from, const char *to)
+void AddSubstitute(const char *from, const char *to, bool installed_name)
 {
     if (substitute_count == SubstituteCapacity || !*from || !*to)
         return;
     Copy(substitutes[substitute_count].from, from, 32);
     Copy(substitutes[substitute_count].to, to, 32);
+    substitutes[substitute_count].installed_name = installed_name;
     ++substitute_count;
+}
+const char *InstalledName(const char *face)
+{
+    for (unsigned i = 0; i < substitute_count; ++i)
+        if (substitutes[i].installed_name && SameFace(substitutes[i].to, face))
+            return substitutes[i].from;
+    return nullptr;
 }
 const char *Substitute(const char *face)
 {

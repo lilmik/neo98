@@ -364,7 +364,7 @@ void Application::LoadInstalledFonts()
                     if (face->truetype && GdiFonts::SameFace(Leaf(name), face->file))
                     {
                         if (!GdiFonts::SameFace(local, face->name))
-                            GdiFonts::AddSubstitute(local, face->name);
+                            GdiFonts::AddSubstitute(local, face->name, true);
                         break;
                     }
                 }
