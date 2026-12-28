@@ -20,6 +20,13 @@
     "license": "GPL-3.0-or-later (COPYING), with libmspack LGPL-2.1",
     "use": "extracts the boot files from the CAB archives of the user's ISO"
   },
+  "chi_sim": {
+    "version": "tessdata_fast 4.1.0",
+    "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/chi_sim.traineddata",
+    "sha256": "a5fcb6f0db1e1d6d8522f39db4e848f05984669172e584e8d76b6b3141e1f730",
+    "license": "Apache-2.0",
+    "use": "reads Simplified Chinese Windows 98 SE Setup dialogs locally"
+  },
   "python-linux-x64": {
     "version": "CPython 3.12.16 (python-build-standalone 20261026)",
     "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261026/cpython-3.12.16%2B20261026-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",

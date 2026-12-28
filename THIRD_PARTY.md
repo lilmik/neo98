@@ -13,6 +13,7 @@ the app carries a copy of them in `Neo98.app/Contents/Resources`.
 | Project | What Neo98 uses it for | License |
 | --- | --- | --- |
 | [FEX](https://github.com/FEX-Emu/FEX) | Translating x86 code to ARM64 | MIT |
+| [FreeType](https://freetype.org/) | Rendering the installed Windows SimSun font on Apple Silicon | FreeType License or GPL-2.0 |
 | [Unicorn](https://github.com/unicorn-engine/unicorn), based on [QEMU](https://www.qemu.org) | Running 16-bit code, and as a second CPU backend | GPL-2.0, with parts under LGPL-2.1, BSD and MIT |
 | [DOSBox Pure](https://github.com/schellingb/dosbox-pure) | DOS programs | GPL-2.0-or-later |
 | [SDL](https://www.libsdl.org) (SDL 3 with sdl2-compat on the Mac, SDL 2.30 in the Linux package) | Window, input, sound and game controllers | zlib |
@@ -49,7 +50,7 @@ linked into Neo98 and keep their own licenses (copies in `toolkit/licenses`).
 | [QEMU](https://www.qemu.org) `qemu-system-i386`, with [SeaBIOS](https://www.seabios.org) and the VGA BIOS | Running Windows 98 Setup once | GPL-2.0; BIOS images LGPL-3.0 and LGPL-2.1 |
 | [mtools](https://www.gnu.org/software/mtools/) | Writing the FAT disk and boot floppy of Setup | GPL-3.0-or-later |
 | [cabextract](https://www.cabextract.org.uk) with libmspack | Unpacking boot files from the CAB archives on your CD | GPL-3.0-or-later, libmspack LGPL-2.1 |
-| [Tesseract](https://github.com/tesseract-ocr/tesseract) with [Leptonica](https://github.com/DanBloomberg/leptonica) and the English model | Reading Setup's dialogs to answer them | Apache-2.0, Leptonica BSD-2-Clause |
+| [Tesseract](https://github.com/tesseract-ocr/tesseract) with [Leptonica](https://github.com/DanBloomberg/leptonica) and the English and [Simplified Chinese models](https://github.com/tesseract-ocr/tessdata_fast) | Reading Setup's dialogs to answer them | Apache-2.0, Leptonica BSD-2-Clause |
 | [Python](https://www.python.org) ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)) | Running the setup assistant | PSF-2.0 |
 
 The libraries these programs need (GLib, pixman, and on Linux the libraries

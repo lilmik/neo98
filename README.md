@@ -6,6 +6,15 @@
 
 <p align="center"><a href="arm64-linux/README.md"><b>Linux ARM64 简体中文指南</b></a> · <a href="arm64-linux/RESULTS.md">测试与限制</a> · <a href="https://github.com/horvath456/neo98/releases/latest">Upstream releases</a></p>
 
+## macOS ARM64 · Windows 98 SE 简体中文
+
+本分支为 Apple Silicon Mac 适配简体中文 Windows 98 第二版。请从 [lilmik/neo98 的 macos-arm64-zh-cn 分支](https://github.com/lilmik/neo98/tree/macos-arm64-zh-cn) 构建。下方上游发行版的下载链接指向原版。
+
+1. 按 [macOS 构建说明](docs/BUILDING.md#macos) 生成 `build/Neo98.app`。安装器可随应用一起打包。
+2. 启动应用，选择自己持有的简体中文 Windows 98 SE 完整版镜像，输入对应的产品密钥。默认系统目录为 `~/Neo98/C`。请将镜像、密钥和安装目录保留在本机。
+3. 首次安装使用 QEMU 模拟 x86 PC。安装器先把安装文件复制到临时虚拟硬盘，首次重启时对照原盘校验 CAB。界面中的 MiB 是虚拟盘已占用空间。检测设备时数值可能长时间不变。
+4. 安装后由 FEXCore、Unicorn、DOSBox Pure 和 Metal 运行程序。简体中文字体来自你安装的 Windows。可用 macOS 输入法提交中文，在“显示”菜单中调整刷新率。
+
 ## Linux ARM64 · Windows 98 SE 简体中文
 
 这个 fork 在 [上游 Neo98](https://github.com/horvath456/neo98/tree/9d49fe5) 的基础上增加了 Linux ARM64 支持，已在 Deepin 25 上运行简体中文版 Windows 98 SE。32 位 x86 程序使用 FEXCore，16 位代码按需切换到 Unicorn，DOS 程序使用 DOSBox Pure。图形加速使用 Vulkan。
@@ -48,7 +57,7 @@ The project is young. Plenty of programs already work, some don't yet. If you ru
 For the ARM64 Linux build, see the [ARM64 setup guide](arm64-linux/README.md#从源码重建). For the upstream packages, you need
 
 - A Mac with Apple Silicon (M1 or newer) and macOS 15 or later, or a 64-bit x86 PC with Linux 5.11 or newer and a desktop with X11 or XWayland (tested on Ubuntu 24.04; 3D games need a Vulkan driver)
-- A Windows 98 Second Edition CD image in English, German or Spanish. It has to be the full version, not the upgrade. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
+- A full Windows 98 Second Edition CD image in English, German, Spanish or, in this fork, Simplified Chinese. An `.iso` file works, and so does an `.iso` inside a `.zip` or `.7z` archive.
 - The product key that came with your copy of Windows
 - About 2 GB of free disk space
 
@@ -134,7 +143,7 @@ Not every program runs yet, and some run with glitches. If you find one, please 
 
 Some limits you should know about:
 
-- Only the English, the German and the Spanish Windows 98 Second Edition CD can be installed for now. The German and the Spanish one are new and have seen little testing.
+- Simplified Chinese requires matching Windows 98 SE installation files. Other editions, upgrade discs and Traditional Chinese have not been validated by this branch.
 - Saving a game's state doesn't work in every situation yet.
 - The Linux version is newer than the Mac version and has seen fewer programs so far.
 - [docs/KNOWN-GAPS.md](docs/KNOWN-GAPS.md) lists what Windows 98 SE does and Neo98 does not do yet, one line each.

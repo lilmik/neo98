@@ -28,7 +28,9 @@ import check_release_language as language  # noqa: E402
 
 # Top-level entries a public checkout may contain.
 TOP_LEVEL = release.DIRECTORIES | {name for name in release.FILES if '/' not in name} | {
-    'docs', '.github', '.githooks'}
+    'docs', '.github', '.githooks',
+    # This fork also tracks its ARM64 launcher and guest test sources.
+    'neo98-arm64', 'arm64-linux'}
 # Raster formats a screenshot or extracted resource would use; own .ico/.svg icons are fine.
 IMAGE_SUFFIXES = {'.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.tif', '.tiff'}
 BUILD_PARTS = {'__pycache__', '.pytest_cache', 'build', '.DS_Store', 'third_party'}

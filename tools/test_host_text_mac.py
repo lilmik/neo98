@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The Spanish texts of the Mac menu bar (tools/host_text_mac.h): every fixed
+"""Spanish and Simplified Chinese texts of the Mac menu bar: every fixed
 text of the menus has one, names and numbers go into them, and a run without a
 screen stays English, which is what the other tests read."""
 from pathlib import Path
@@ -31,8 +31,11 @@ def main():
     pairs = re.findall(r'^        @"((?:[^"\\]|\\.)*)" :\n            @"((?:[^"\\]|\\.)*)",$', header, re.M)
     texts = dict(pairs)
     assert len(texts) == len(pairs) > 100, 'a text is there twice'
-    for english, spanish in pairs:
-        assert english.count('%@') == spanish.count('%@'), english
+    chinese = (TOOLS / 'host_text_zh_cn.h').read_text()
+    zh_pairs = re.findall(r'^        @"((?:[^"\\]|\\.)*)" :\n            @"((?:[^"\\]|\\.)*)",$', chinese, re.M)
+    assert len(dict(zh_pairs)) == len(zh_pairs) and dict(zh_pairs).keys() == texts.keys()
+    for english, translation in pairs + zh_pairs:
+        assert translation and english.count('%@') == translation.count('%@'), english
     for name in ('host_menu.mm', 'host_game_menu.mm', 'host_setup.mm'):
         source = (TOOLS / name).read_text()
         for used in re.findall(r'(?:\bTr\(|\bItem\(\w+, |\bSubmenu\(\w+, )(' + STRING + ')', source):
@@ -56,6 +59,10 @@ def main():
         return subprocess.run([str(binary), *CASES], env=dict(env, **settings), capture_output=True, text=True,
                               check=True).stdout.splitlines()
     assert run(NEO98_LANGUAGE='es') == [*CASES.values(), *NAMES.values()], run(NEO98_LANGUAGE='es')
+    for locale in ('zh', 'zh_Hans_CN', 'zh-CN', 'zh-Hans'):
+        assert run(NEO98_LANGUAGE=locale) == [
+            '虚拟机', '安装 Neo98 1.2…', '3 份存档', '打开“A.EXE”', 'D: /Volumes/Games',
+            'C 盘', 'E 盘', 'Drive Doom（运行中）', 'Drive Doom（运行中）', '程序 A (running)', '/Games (running)']
     assert run(NEO98_LANGUAGE='en') == [*CASES, *NAMES]
     assert run(SDL_VIDEODRIVER='dummy') == [*CASES, *NAMES]
     print(f'HOST TEXT MAC PASS: {len(texts)} texts')

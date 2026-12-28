@@ -361,7 +361,10 @@ void AssistantMenu()
     isoButton = Button(view, Tr(@"Choose…"), self, @selector(chooseIso:), NSMakeRect(w - 24 - 104, y - 32, 104, 32));
     y -= 64;
     Label(view, Tr(@"Product key:"), NSMakeRect(24, y, w - 48, 18));
-    keyField = Field(view, @"", NSMakeRect(24, y - 28, 350, 24));
+    keyField = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(24, y - 28, 350, 24)];
+    keyField.usesSingleLineMode = YES;
+    keyField.cell.scrollable = YES;
+    [view addSubview:keyField];
     keyField.font = [NSFont monospacedSystemFontOfSize:14 weight:NSFontWeightRegular];
     keyField.formatter = [NEO98ProductKeyFormatter new];
     keyField.delegate = self;
@@ -436,8 +439,8 @@ void AssistantMenu()
     descriptionLabel.frame = NSMakeRect(24, height - 100, 552, 34);
     titleLabel.stringValue = Tr(!form && importing ? @"Import Windows 98" : @"Install Windows 98");
     descriptionLabel.stringValue = Tr(form
-        ? @"Install from an English, German or Spanish Windows 98 SE full-version ISO, ZIP or 7z. For the Windows of "
-          @"an old PC, choose the copy of its drive C: with “Use existing installation…”."
+        ? @"Use a full Windows 98 SE ISO, ZIP or 7z in Simplified Chinese, English, German or Spanish. "
+          @"To import a copy of drive C:, choose “Use existing installation…”."
         : importing ? @"Neo98 copies the installation. The original stays as it is."
                     : @"Windows Setup will restart several times.");
     for (NSView *view in formViews) view.hidden = !form;
@@ -664,14 +667,17 @@ void AssistantMenu()
     std::string path;
     for (const auto &directory : ToolDirectories())
         path += directory + ":";
-    task.environment = @{
+    NSMutableDictionary *environment = [@{
         @"PATH" : Text(path + "/usr/bin:/bin:/usr/sbin:/sbin"),
         @"HOME" : Text(HostSettings::Home()),
         @"PYTHONDONTWRITEBYTECODE" : @"1",
         @"PYTHONUNBUFFERED" : @"1",
         @"LC_ALL" : @"en_US.UTF-8",
         @"NEO98_TOOLKIT" : Text(Toolkit()),
-    };
+    } mutableCopy];
+    if (const char *stage = getenv("NEO98_STAGE_SETUP"))
+        environment[@"NEO98_STAGE_SETUP"] = Text(stage);
+    task.environment = environment;
     NSPipe *input = [NSPipe pipe], *output = [NSPipe pipe];
     task.standardInput = input;
     task.standardOutput = output;
@@ -739,12 +745,12 @@ void AssistantMenu()
     [logView scrollToEndOfDocument:nil];
     if (!line.compare(0, 7, "setup: "))
     {
-        // "5 min elapsed, 300 MiB written to disk" is two texts.
+        // "5 min elapsed, 300 MiB disk space used" is two texts.
         NSMutableArray<NSString *> *parts = [NSMutableArray array];
         const bool time = line.find(" min elapsed, ") != std::string::npos;
         for (NSString *part in time ? [Text(line.substr(7)) componentsSeparatedByString:@", "] : @[ Text(line.substr(7)) ])
             [parts addObject:Tr(part)];
-        statusLabel.stringValue = [parts componentsJoinedByString:@", "];
+        statusLabel.stringValue = [parts componentsJoinedByString:HostText::Translations() == HostText::SimplifiedChineseTexts() ? @"，" : @", "];
     }
     if (!cancelOn.empty() && line.find(cancelOn) != std::string::npos)
     {

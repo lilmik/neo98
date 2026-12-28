@@ -86,7 +86,7 @@ jobs:
             build/release-downloads
           key: macos15-deps-${{ hashFiles('fex/dependencies.json', 'unicorn/dependencies.json', 'sdk/dependencies.json', 'tools/build_fex*.py', 'tools/build_unicorn_host.py', 'tools/build_dosbox_pure.py', 'tools/dosbox_pure_*.h') }}
       - name: Install build dependencies
-        run: brew install llvm lld cmake ninja pkg-config sdl2 python
+        run: brew install llvm lld cmake ninja pkg-config sdl2 freetype python
       - name: Build
         run: python3 neo98.py build
       - name: Public tests

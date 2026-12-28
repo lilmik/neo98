@@ -53,6 +53,10 @@
 #include <unordered_map>
 #include <functional>
 #include "host_volume.h"
+#ifdef NEO98_WITH_CHS_FONTS
+#include "host_chinese_font.h"
+#include "host_chinese_input.h"
+#endif
 #include "registry_file.h"
 #include "clock_file.h"
 #include "host_registry.h"
@@ -515,8 +519,9 @@ static bool HostPathOf(const std::string &guest, std::string &host)
         host = root;
         std::string prefix = guest.substr(0, 2);
         for (size_t at = 3; at < guest.size();) {
-            size_t end = guest.find('\\', at);
-            if (end == std::string::npos) end = guest.size();
+            size_t end = at;
+            while (end < guest.size() && guest[end] != '\\')
+                end += Win98Ansi::Pair(guest.c_str() + end) ? 2 : 1;
             const std::string part = guest.substr(at, end - at);
             at = end + 1;
             if (part.empty()) continue;
@@ -1453,7 +1458,7 @@ static int GameMachineCommand(int argc, char **argv)
     HostGameMachine::Request request;
     request.machine = machine;
     request.name = name;
-    request.arguments = arguments;
+    request.arguments = Win98Ansi::Active() ? HostVolume::ToGuest(arguments) : arguments;
     request.source = settings;
     // The roots of the drives as the settings name them; C: is the machine's.
     std::string roots[26];
@@ -1462,10 +1467,10 @@ static int GameMachineCommand(int argc, char **argv)
         if (!settings.drives[i].empty()) roots[i] = RealPath(settings.drives[i]);
     const std::string given = create;
     if (given.size() > 3 && given[1] == ':' && given[2] == '\\') {
-        request.program = given;
+        request.program = Win98Ansi::Active() ? HostVolume::ToGuest(given) : given;
         const int letter = (given[0] & ~0x20) - 'A';
         if (letter >= 2 && letter < 26 && !roots[letter].empty())
-            request.program_file = HostGameMachine::HostFile(roots[letter], HostVolume::ToHost(given.substr(3)));
+            request.program_file = HostGameMachine::HostFile(roots[letter], HostVolume::ToHost(request.program.substr(3)));
     } else {
         request.program_file = RealPath(given);
         for (int i = 2; i < 26 && request.program.empty(); ++i) {
@@ -1710,6 +1715,17 @@ int main(int real_argc, char **real_argv)
         host_first_option = 1;
         if (const int code = HostUpdate::Command(real_argc, real_argv, HostMachineState::Engines()); code >= 0) return code;
         HostSettings::Load(settings);
+#ifdef NEO98_WITH_CHS_FONTS
+        // Finder can create a game machine before the host mounts its drives.
+        std::string source_machine = settings.machine;
+        for (int i = 1; i + 1 < real_argc; ++i)
+            if (!strcmp(real_argv[i], "--machine")) source_machine = real_argv[++i];
+        if (HostSettings::Ready(source_machine) &&
+            !HostWindowsData::PrimeAnsi(HostSettings::DriveC(source_machine).c_str())) {
+            fprintf(stderr, "Cannot read CP_936.NLS from the installed Windows drive.\n");
+            return 11;
+        }
+#endif
         if (const int code = GameMachineCommand(real_argc, real_argv); code >= 0) return code;
         if (const int code = GameMachineStateCommand(real_argc, real_argv); code >= 0) return code;
         // A prepared update goes in before anything of this version runs and
@@ -1872,8 +1888,6 @@ int main(int real_argc, char **real_argv)
     // Mount the Win98 tree before anything touches the RAM volume; see
     // tools/system_tree_host.h.
     auto tree_options = SystemTreeHost::Scan(argc, argv);
-    if (tree_options.tree && !SystemTreeHost::Mount(tree_options.root))
-        return 11;
     // C: is a directory on this Mac and keeps what the guest writes: by
     // default the Win98 folder setup created, which then needs no tree layer
     // below it. --ram-drive brings back the old volatile volume.
@@ -1886,6 +1900,17 @@ int main(int real_argc, char **real_argv)
     const char *drive_root = drive_options.ram ? nullptr
                                                : (drive_options.drive_c ? drive_options.drive_c
                                                                         : HostVolume::DefaultDriveC());
+#ifdef NEO98_WITH_CHS_FONTS
+    // C: can be a game machine's writable layer. The marker and its NLS
+    // table are in the Windows tree below it, before we read the first index.
+    const char *windows_root = tree_options.root ? tree_options.root : drive_root;
+    if (!HostWindowsData::PrimeAnsi(windows_root)) {
+        fprintf(stderr, "Cannot read CP_936.NLS from the installed Windows drive.\n");
+        return 11;
+    }
+#endif
+    if (tree_options.tree && !SystemTreeHost::Mount(tree_options.root))
+        return 11;
     // One host per drive C: (tools/host_single.h), before anything
     // of this start writes into the folder.
     if (drive_root) {
@@ -1903,12 +1928,20 @@ int main(int real_argc, char **real_argv)
     {
         Files::Session files(Files::System());
         std::string error;
-        if (!HostWindowsData::Load([&](const char *path, HostWindowsData::Bytes &bytes) {
-                return HostRegistry::ReadGuestFile(files, path, bytes);
-            }, error)) {
+        auto read = [&](const char *path, HostWindowsData::Bytes &bytes) {
+            return HostRegistry::ReadGuestFile(files, path, bytes);
+        };
+        if (!HostWindowsData::Load(read, error)) {
             fprintf(stderr, "Neo98: %s\n", error.c_str());
             return 11;
         }
+#ifdef NEO98_WITH_CHS_FONTS
+        if (!HostChineseFont::Load(read, error)) {
+            fprintf(stderr, "Neo98: %s\n", error.c_str());
+            return 11;
+        }
+        if (Win98Ansi::Active()) printf("NEO98 HOST Windows code page 936, SimSun loaded\n");
+#endif
     }
     HostWindowsData::RegisterStateData();
     if (drive_root) {
@@ -2081,6 +2114,25 @@ int main(int real_argc, char **real_argv)
     printf("NEO98 HOST printer LPT1 -> %s\n", printer_output);
     // The system font: a file with the FNT bytes, or the font file of the
     // drive by its guest path (the app, tools/host_registry.h).
+    // POSIX arguments arrive as UTF-8. A game machine already stores its
+    // program and command in guest encoding, as does a DOS-mode reboot.
+    std::string guest_exe, guest_command, guest_directory;
+    if (Win98Ansi::Active()) {
+        if (game_machine_folder.empty()) {
+            if (SystemTreeHost::GuestPath(tree_options.exe)) {
+                guest_exe = HostVolume::ToGuest(tree_options.exe);
+                tree_options.exe = guest_exe.c_str();
+            }
+            if (command) {
+                guest_command = HostVolume::ToGuest(command);
+                command = guest_command.c_str();
+            }
+        }
+        if (start_directory) {
+            guest_directory = HostVolume::ToGuest(start_directory);
+            start_directory = guest_directory.c_str();
+        }
+    }
     auto font = HostSystemFont::GuestPath(argv[2]) ? decltype(load(argv[2]))() : load(argv[2]);
     if (HostSystemFont::GuestPath(argv[2])) {
         const bool found = HostSystemFont::Load(argv[2], font);
@@ -2136,8 +2188,8 @@ int main(int real_argc, char **real_argv)
                 // The program; what follows it on the line is not passed on.
                 value = value.substr(0, value.find(' '));
                 if (value.empty()) break;
-                const size_t slash = value.rfind('\\');
-                const std::string name = slash == std::string::npos ? value : value.substr(slash + 1);
+                const auto *slash = Win98Ansi::LastSlash(value.c_str());
+                const std::string name = slash ? slash + 1 : value;
                 if (!strcasecmp(name.c_str(), "EXPLORER.EXE")) break;
                 machine_shell = value.size() > 2 && value[1] == ':' ? value : "C:\\WINDOWS\\" + value;
                 break;
@@ -2291,6 +2343,13 @@ int main(int real_argc, char **real_argv)
     SDL_Texture *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 800, 600);
     int texture_w = 800, texture_h = 600;
     if (!window || !renderer || !texture) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 10; }
+    const bool frame_times = getenv("NEO98_FRAME_TIMES") != nullptr;
+    if (frame_times) {
+        SDL_RendererInfo info{};
+        if (SDL_GetRendererInfo(renderer, &info) == 0)
+            fprintf(stderr, "NEO98 DISPLAY renderer=%s vsync=%u\n", info.name,
+                    unsigned((info.flags & SDL_RENDERER_PRESENTVSYNC) != 0));
+    }
     // While Kodi plays a video the window leaves the screen and Kodi comes
     // to the front; afterwards the window is back on top.
 #ifdef NEO98_WITH_HOST_MEDIA
@@ -2366,7 +2425,8 @@ int main(int real_argc, char **real_argv)
     // `present_interval` is how long a picture of the window stands,
     // `guest_slice` how long the guest runs before the window is served: 16
     // and 12 ms at 60 Hz.
-    std::chrono::microseconds present_interval{}, guest_slice{};
+    std::chrono::microseconds present_interval{}, present_period{}, guest_slice{};
+    bool matches_guest_rate = false;
     auto refresh_asked = std::chrono::steady_clock::now();
     auto follow_monitor = [&](bool say) {
         refresh_asked = std::chrono::steady_clock::now();
@@ -2377,7 +2437,9 @@ int main(int real_argc, char **real_argv)
         const unsigned guest = HostRefresh::Guest(refresh, monitor), before = X86::Application::RefreshHertz();
         X86::Application::SetRefreshRate(guest);
         const unsigned shown = HostRefresh::Shown(guest, monitor);
+        matches_guest_rate = shown == guest;
         present_interval = HostRefresh::Interval(shown);
+        present_period = std::chrono::microseconds((1000000 + shown / 2) / shown);
         guest_slice = present_interval * 3 / 4;
         if (menu_state.refresh != refresh || menu_state.monitor_refresh != monitor) {
             menu_state.refresh = refresh;
@@ -2478,8 +2540,8 @@ int main(int real_argc, char **real_argv)
     if (tree_options.exe && SystemTreeHost::GuestPath(tree_options.exe)) {
         char folder[260];
         snprintf(folder, sizeof folder, "%s", tree_options.exe);
-        if (char *slash = strrchr(folder, '\\')) {
-            slash[slash == folder + 2 ? 1 : 0] = 0;
+        if (const char *slash = Win98Ansi::LastSlash(folder)) {
+            folder[slash == folder + 2 ? 3 : slash - folder] = 0;
             if (a->files.SetDirectory(folder))
                 fprintf(stderr, "cannot enter %s\n", folder);
         }
@@ -3180,6 +3242,7 @@ int main(int real_argc, char **real_argv)
     });
     bool held_extended[256] = {};
     auto last_present = std::chrono::steady_clock::now();
+    unsigned last_paced_frame = X86::Application::PacedFrameSerial();
     // Hang observation: the guest is considered stuck when it has dispatched no
     // API call for HangSeconds while input waits for it or a thread is still
     // runnable. It is shown and reported; nothing reboots by itself.
@@ -5065,6 +5128,8 @@ int main(int real_argc, char **real_argv)
                 if ((a->Status() == X86::Application::Exited || a->Status() == X86::Application::Failed) && !game_goes_on()) break;
                 a->Pump();
                 Sound::Shared().Beat();
+                // A completed, retrace-paced flip can be presented now.
+                if (matches_guest_rate && X86::Application::PacedFrameSerial() != last_paced_frame) break;
                 // Nothing to run anywhere: every thread of every process waits.
                 if (!a->SystemRunnable()) break;
             }
@@ -5196,6 +5261,7 @@ int main(int real_argc, char **real_argv)
         // that colour (each channel within 48); the steps after it count from
         // the moment it did, so a script waits for a program's screen instead
         // of a fixed time that a loaded machine overruns.
+        // commit=TEXT sends one UTF-8 commit through the SDL input method.
         // type=TEXT (UTF-8) types each character with the key and the shift
         // state VkKeyScan of the installed layout names for it;
         // key=VK presses and releases one virtual key, in hex (key=0d Enter).
@@ -5241,7 +5307,7 @@ int main(int real_argc, char **real_argv)
                         if (colon == std::string::npos || equals == std::string::npos || equals < colon) continue;
                         Step s{strtod(item.c_str(), nullptr), item.substr(colon + 1, equals - colon - 1), 0, 0, "", item};
                         const std::string value = item.substr(equals + 1);
-                        if (s.action == "wheel" || s.action == "scroll" || s.action == "shot" || s.action == "type" || s.action == "menu" || s.action == "open" || s.action == "guestopen" || s.action == "pbtext" || s.action == "pbfiles" || s.action == "pbimage" || s.action == "pbdump" || s.action == "button" || s.action == "mask" || s.action == "choose" || s.action == "dock-restore" || s.action == "close" || s.action == "touch" || s.action == "touchcancel" || s.action == "state" || s.action == "wstate") s.path = value;
+                        if (s.action == "wheel" || s.action == "scroll" || s.action == "shot" || s.action == "type" || s.action == "commit" || s.action == "menu" || s.action == "open" || s.action == "guestopen" || s.action == "pbtext" || s.action == "pbfiles" || s.action == "pbimage" || s.action == "pbdump" || s.action == "button" || s.action == "mask" || s.action == "choose" || s.action == "dock-restore" || s.action == "close" || s.action == "touch" || s.action == "touchcancel" || s.action == "state" || s.action == "wstate") s.path = value;
                         else if (s.action == "wait" || s.action == "waitchild") {
                             // wait=x,y,rrggbb waits for a pixel, wait=CLASS|TITLE for a window.
                             char colour[16] = {};
@@ -5249,7 +5315,7 @@ int main(int real_argc, char **real_argv)
                             else s.path = value;
                         }
                         else if (s.action == "idle" || s.action == "raise" || s.action == "windows" || s.action == "activation" || s.action == "hostkeys" || s.action == "native" || s.action == "redraw" || s.action == "closebox" || s.action == "tops" || s.action == "trees" || s.action == "lists" || s.action == "cmd" || s.action == "pause" || s.action == "focus" || s.action == "trace") s.x = atoi(value.c_str());
-                        else if (s.action == "key" || s.action == "keydown" || s.action == "keyup") s.x = (int)strtol(value.c_str(), nullptr, 16);
+                        else if (s.action == "key" || s.action == "ctrl" || s.action == "keydown" || s.action == "keyup") s.x = (int)strtol(value.c_str(), nullptr, 16);
                         else if (sscanf(value.c_str(), "%d,%d", &s.x, &s.y) != 2) continue;
                         if (s.action == "motion") s.path = value; // optional x,y,dx,dy: a queued SDL sample
                         else if (const size_t at_sign = value.find('@'); at_sign != std::string::npos)
@@ -5440,7 +5506,8 @@ int main(int real_argc, char **real_argv)
                     continue;
                 }
                 if (s.action == "guestopen") {
-                    a->RequestOpen(s.path.c_str());
+                    const auto path = Win98Ansi::Active() ? HostVolume::ToGuest(s.path) : s.path;
+                    a->RequestOpen(path.c_str());
                     continue;
                 }
                 // Invoke a named button through BM_CLICK for installer probes;
@@ -5867,7 +5934,17 @@ int main(int real_argc, char **real_argv)
                     pacing.Input();
                     continue;
                 }
-                if (s.action == "key" || s.action == "type") {
+                if (s.action == "commit") {
+                    SDL_Event event{};
+                    event.type = SDL_TEXTINPUT;
+                    event.text.windowID = SDL_GetWindowID(window);
+                    if (s.path.size() < sizeof event.text.text) {
+                        memcpy(event.text.text, s.path.c_str(), s.path.size() + 1);
+                        SDL_PushEvent(&event);
+                    }
+                    continue;
+                }
+                if (s.action == "key" || s.action == "ctrl" || s.action == "type") {
                     // The modifiers the layout needs go down around the key,
                     // and USER translates the key with that key state.
                     auto press = [&](unsigned vk, unsigned character, unsigned modifiers) {
@@ -5887,6 +5964,7 @@ int main(int real_argc, char **real_argv)
                         if (modifiers & 1) a->RawKey(0xa0, 0, false, 0x2a, false);
                     };
                     if (s.action == "key") press((unsigned)s.x, s.x == 0x0d ? '\r' : 0, 0);
+                    if (s.action == "ctrl") press((unsigned)s.x, 0, 2);
                     for (size_t i = 0; i < s.path.size(); ++i) {
                         // The script is UTF-8; the guest page is Windows-1252,
                         // which agrees with Latin-1 above A0h and has the euro at 80h.
@@ -6265,6 +6343,14 @@ int main(int real_argc, char **real_argv)
                     SDL_free(ev.drop.file);
                 }
                 break;
+#ifdef NEO98_WITH_CHS_FONTS
+            case SDL_TEXTINPUT:
+                if (!machine_paused && HostChineseInput::CommitChineseText(ev.text.text)) {
+                    last_input_time = std::chrono::steady_clock::now();
+                    pacing.Input();
+                }
+                break;
+#endif
             case SDL_KEYDOWN:
             case SDL_KEYUP: {
                 const unsigned usage = (unsigned)ev.key.keysym.scancode;
@@ -6391,9 +6477,18 @@ int main(int real_argc, char **real_argv)
         hang_now = stalled;
         hang_ms_now = stalled ? stalled_ms : 0;
         if (now - refresh_asked >= std::chrono::seconds(1)) follow_monitor(false);
-        if (now - last_present >= present_interval ||
+        const unsigned paced_frame = X86::Application::PacedFrameSerial();
+        const bool paced = matches_guest_rate && paced_frame != last_paced_frame;
+        if (paced || now - last_present >= present_interval ||
             a->Status()==X86::Application::Exited || a->Status()==X86::Application::Failed) {
-            last_present = now;
+            // As in the Linux host, retain the deadline across short overruns
+            // instead of adding each late guest slice to the next frame time.
+            const auto elapsed = now - last_present;
+            if (elapsed < present_interval || elapsed >= present_period * 3 / 2)
+                last_present = now;
+            else
+                last_present += present_period;
+            last_paced_frame = paced_frame;
             int frame_w = 800, frame_h = 600;
             bool text_view = false;
             // In a program mode the window has the size of that mode, and so
@@ -6874,6 +6969,11 @@ int main(int real_argc, char **real_argv)
                     }
                 }
                 SDL_RenderPresent(renderer);
+                if (frame_times)
+                    fprintf(stderr, "NEO98 DISPLAY us=%lld hal=%u paced=%u\n",
+                            static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - host_start).count()),
+                            a->HalPresents(), X86::Application::PacedFrameSerial());
                 pacing.Frame();
             }
         }

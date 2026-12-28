@@ -61,6 +61,19 @@ def require_commands():
     if missing:
         install = "sudo apt install qemu-system-x86 mtools cabextract tesseract-ocr" if sys.platform.startswith("linux") else BREW_LINE
         raise RuntimeError("Missing " + ", ".join(missing) + ". Install: " + install)
+    if language == "CN":
+        # Fail before allocating a disk instead of waiting on the first
+        # wizard page for an OCR model that was never installed.
+        try:
+            result = subprocess.run(["tesseract", "--list-langs"], capture_output=True,
+                                    text=True, check=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("Could not check the Tesseract OCR languages") from exc
+        if not {"eng", "chi_sim"}.issubset(result.stdout.splitlines()):
+            install = ("brew install tesseract-lang" if sys.platform == "darwin"
+                       else "sudo apt install tesseract-ocr-chi-sim tesseract-ocr-eng")
+            raise RuntimeError("Simplified Chinese setup needs chi_sim and eng. "
+                               "Rebuild the setup toolkit or install the language data: " + install)
 
 
 # The disk image and the folder copied from it take about 600 MB; the rest is
@@ -207,7 +220,7 @@ def prepare_disk(path):
 
 # What depends on the language of the CD: the name of Setup, the locale and keyboard of the
 # answer file, and the words Setup's pages are recognized by on the screen.
-# The words are lower case and plain ASCII, as the English OCR model reads them.
+# The Chinese setup uses both Simplified Chinese and English OCR.
 LANGUAGES = {
     # This local SE disc uses LOCALE.INF's L0804 and MULTILNG.INF's US keyboard.
     "CN": {"setup": win98_iso.SETUP_PROGRAMS["CN"], "locale": "L0804", "keyboard": "KEYBOARD_00000409",
@@ -215,7 +228,7 @@ LANGUAGES = {
            "key_rejected": r"产品密钥无效|密钥不正确|产品密钥无法用于自动安装|产品标识号无效",
            "dialogs": (("用户信息", ("ret",), "user information confirmed"),
                        ("许可协议", ("alt-a", "ret"), "license accepted"),
-                       ("windows产品密", ("ret",), "product key confirmed"),
+                       ("产品密钥", ("ret",), "product key confirmed"),
                        ("已经保存所有信息", ("ret",), "start wizard finished"),
                        ("自动调整时钟", ("ret",), "date and time confirmed"))},
     "EN": {"setup": win98_iso.SETUP_PROGRAMS["EN"], "locale": "L0409", "keyboard": "KEYBOARD_00000409",
@@ -308,6 +321,12 @@ HKLM,"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce","NEO98Finish",,"C:\
 ''')
 
 
+def use_staged_setup():
+    """Use the private hard disk for bootable CN media on macOS by default."""
+    default = "1" if sys.platform == "darwin" else "0"
+    return language == "CN" and os.environ.get("NEO98_STAGE_SETUP", default) == "1"
+
+
 def stage_cabinets(iso, disk, scratch):
     """Put the checked CD's setup files on the private setup partition.
 
@@ -341,7 +360,7 @@ def verify_precopy(iso, disk):
     present here, using exactly the corresponding file on the checked CD.
     """
     import win98_folder
-    prefix = "WINDOWS/SYSTEM/PRECOPY/"
+    prefixes = ("WINDOWS/SYSTEM/PRECOPY/", "NEO98/WIN98/")
     sources = win98_iso.setup_files(iso)
     volume = f"{disk}@@{PARTITION_OFFSET}"
     def mismatches():
@@ -350,10 +369,10 @@ def verify_precopy(iso, disk):
             with Path(iso).open("rb") as image:
                 for entry in win98_folder.walk(fat, oem="cp936"):
                     path = entry["path"].upper()
-                    if not path.startswith(prefix) or entry["attributes"] & win98_folder.DIRECTORY:
+                    if not path.startswith(prefixes) or entry["attributes"] & win98_folder.DIRECTORY:
                         continue
-                    name = path[len(prefix):]
-                    if name not in sources or not re.fullmatch(r"[A-Z0-9_]{1,8}\.CAB", name):
+                    directory, _, name = path.rpartition("/")
+                    if directory + "/" not in prefixes or name not in sources or not re.fullmatch(r"[A-Z0-9_]{1,8}\.CAB", name):
                         continue
                     lba, size, flags = sources[name]
                     if flags & 2 or not 0 < size <= win98_iso.MAX_FILE:
@@ -592,6 +611,10 @@ class SetupPreview:
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
         self.next_ocr = 0
+        self.next_frame = 0
+        self.last_frame = None
+        self.ocr_frame = None
+        self.recheck_ocr = 0
         self.discard_ocr = False
         self.private_wizard = False
 
@@ -602,12 +625,21 @@ class SetupPreview:
         return self.monitor.unlink(**kwargs)
 
     def frame(self):
-        if not capture_screen(self.monitor, self.screen) or self.preview is None or self.private_wizard:
+        # A headless run, or a private page, only needs screenshots at OCR
+        # time. Even a 640x480 PPM costs 900 KiB on every monitor request.
+        if self.preview is None or self.private_wizard or time.monotonic() < min(self.next_frame, self.next_ocr):
+            return
+        if not capture_screen(self.monitor, self.screen):
             return
         try:
             # QEMU writes binary PPM. PNG is readable by both AppKit and GTK.
             import zlib
             data = self.screen.read_bytes()
+            digest = hashlib.sha256(data).digest()
+            if digest == self.last_frame and self.preview.is_file():
+                # Resume normal half-second polling as soon as the frame changes.
+                self.next_frame = time.monotonic() + 2
+                return
             match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
             if not match:
                 return
@@ -627,6 +659,7 @@ class SetupPreview:
                 os.chmod(self.pending, 0o600)
                 stream.write(png)
             self.pending.replace(self.preview)
+            self.last_frame = digest
         except OSError:
             # Losing the preview must not interrupt the guest installation.
             pass
@@ -640,18 +673,36 @@ class SetupPreview:
             if self.discard_ocr:
                 self.discard_ocr = False
                 return ""
+            if not result:
+                # Retry an empty or timed-out read on the normal schedule.
+                self.ocr_frame = None
             return result
-        if time.monotonic() >= self.next_ocr and self.screen.is_file():
+        now = time.monotonic()
+        if now >= self.next_ocr:
+            if self.preview is None or self.private_wizard:
+                if not capture_screen(self.monitor, self.screen):
+                    return ""
+            if not self.screen.is_file():
+                return ""
+            self.next_ocr = now + 10
+            # Skip one redundant OCR job on an unchanged screen. Still run
+            # every 20 s for the dialog retry logic. Never cache wizard text.
+            digest = hashlib.sha256(self.screen.read_bytes()).digest()
+            if digest == self.ocr_frame and now < self.recheck_ocr and not self.private_wizard:
+                return ""
+            self.ocr_frame = digest
+            self.recheck_ocr = now + 20
             self.ocr.touch(mode=0o600)
             shutil.copyfile(self.screen, self.ocr)
             self.future = self.executor.submit(screen_text, None, self.ocr, self.ocr_processes)
-            self.next_ocr = time.monotonic() + 10
         return ""
 
     def reset(self):
         # Never use an OCR result from the previous guest boot.
         self.discard_ocr = self.future is not None
         self.next_ocr = 0
+        self.next_frame = 0
+        self.last_frame = self.ocr_frame = None
         ocr = self.ocr if self.future is None or self.future.done() else None
         for path in (self.screen, ocr, self.preview, self.pending):
             if path is not None:
@@ -695,6 +746,8 @@ def handle_setup_dialog(monitor, screen, handled):
     visible = screen_text(monitor, screen)
     if language == "CN":
         visible = re.sub(r"\s+", "", visible.lower()).replace("保存所有情息", "保存所有信息")
+        # On the Simplified Chinese SE wizard both OCR passes can miss
+        # "Windows" and read the small final character of 密钥 as 铀 or 钼.
         visible = re.sub(r"密[钼铀乌]", "密钥", visible)
     if re.search(LANGUAGES[language]["key_rejected"], " ".join(visible.split())):
         raise KeyRejected("Windows Setup did not accept the product key. "
@@ -706,7 +759,7 @@ def handle_setup_dialog(monitor, screen, handled):
         if language == "CN" and isinstance(monitor, SetupPreview):
             # The next screen after the license can contain the supplied
             # key. The private OCR copy remains available to the installer.
-            if title in ("用户信息", "许可协议"):
+            if title in ("用户信息", "许可协议", "产品密钥"):
                 monitor.private_wizard = True
             if title == "已经保存所有信息":
                 monitor.private_wizard = False
@@ -739,6 +792,11 @@ def _run_setup(iso, disk, floppy, work, timeout, resume, live, bootstrap=False):
     for boot in range(8):
         live.reset()
         handled_dialogs = {}
+        # Hide the first-start wizard before the very first OCR pass. The
+        # key can already be on screen when resuming an interrupted install.
+        if language == "CN" and ((boot == 0 and resume) or
+                                 (not resume and boot == (2 if bootstrap else 1))):
+            live.private_wizard = True
         if language == "CN" and boot == 1 and not resume and not bootstrap:
             verify_precopy(iso, disk)
         if time.monotonic() - started >= timeout:
@@ -1186,7 +1244,7 @@ def _setup_iso(iso=None, timeout=7200, reset=False, folder=None, work_root=None,
                                              partition_offset=PARTITION_OFFSET,
                                              program=LANGUAGES[language]["setup"])
             else:
-                staged = language == "CN" and os.environ.get("NEO98_STAGE_SETUP", "0") == "1"
+                staged = use_staged_setup()
                 if staged:
                     print("setup: staging the verified WIN98 files on the virtual hard disk", flush=True)
                     stage_cabinets(iso, disk, scratch)

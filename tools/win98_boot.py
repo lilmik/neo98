@@ -64,7 +64,7 @@ def extract_boot_files(iso):
     files = win98_iso.setup_files(Path(iso))
     if 'BASE5.CAB' not in files:
         raise RuntimeError('Windows 98 setup boot cabinet BASE5.CAB is missing')
-    # Select non-spanning records in BASE5 rather than duplicate CAB sets.
+    # Use the boot records of BASE5, including its own continuation set.
     with Path(iso).open('rb') as image:
         lba, size, flags = files['BASE5.CAB']
         if flags & 2 or not 0 < size <= 16 * 1024 * 1024:
@@ -77,6 +77,11 @@ def extract_boot_files(iso):
         result = {}
         for name in BOOT_FILES:
             matches = [(size, folder) for item, size, folder in info['files'] if item == name]
+            if name == 'WINBOOT.SYS' and len(matches) == 1 and matches[0][1] == 0xfffe:
+                # On the CN disc this spans BASE5 and BASE6. PRECOPY3
+                # contains another copy in the independent setup set.
+                result[name] = win98_iso._content_files(iso, files, [name], cabinet_set=info['set'])[name]
+                continue
             if len(matches) != 1 or matches[0][1] >= 0xfffd:
                 raise RuntimeError(f'Missing or ambiguous setup boot file {name}')
             result[name] = win98_iso._extract(cabinet, name, matches[0][0])

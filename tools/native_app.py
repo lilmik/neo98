@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import shlex
 import shutil
 from pathlib import Path
 import re
@@ -788,6 +789,12 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
                                    env, out / cache_name)
     cflags = subprocess.check_output(['sdl2-config', '--cflags'], text=True).split()
     libs = subprocess.check_output(['sdl2-config', '--libs'], text=True).split()
+    if hives_only and sys.platform == 'darwin':
+        # Read SimSun from the installed Windows drive at run time. The
+        # shared window-title code must see the same code page as the host.
+        cflags.append('-DNEO98_WITH_CHS_FONTS')
+        cflags += shlex.split(subprocess.check_output(['pkg-config', '--cflags', 'freetype2'], text=True))
+        libs += shlex.split(subprocess.check_output(['pkg-config', '--libs', 'freetype2'], text=True))
     library = unicorn_library()
     metal, frameworks = host_metal_objects(fast, out / cache_name)
     menu, menu_frameworks = host_menu_objects([*fast, *cflags], out / cache_name, host_media)
@@ -814,6 +821,7 @@ def build_host(source='neo98_host.cpp', name='neo98-host', replaced=None, saniti
                 if layout.exists():
                     retain_layout(layout)
                     os.replace(layout, Path(str(binary) + '.layout'))
+                    Path(str(binary) + '.layout-problems').unlink(missing_ok=True)
                 problems = Path(str(temporary) + '.layout-problems')
                 if problems.exists():
                     os.replace(problems, Path(str(binary) + '.layout-problems'))

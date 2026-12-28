@@ -212,7 +212,8 @@
     "0ec78b289a2131a8d1656cddcacbe2576ecb6e5251cf8d5a2aa41d2882dd15ed": "DWARF debug information entry identifier; not German prose.",
     "62df3c22b27bd55dc782a5721308ac50552074beeafd12e047e7c99bb76c8a2f": "DWARF debug information entry identifier; not German prose.",
     "efa599f14281cfb2532eabbf65329fb3ae19def747b0e2e1f887b7f38c6553fa": "DWARF debug information entry identifier; not German prose.",
-    "3e20a42df8fe0de4124a6d0df31ae31f4d73a0800d95a694ce83fa81ba77a0b8": "DWARF debug information entry identifier; not German prose."
+    "3e20a42df8fe0de4124a6d0df31ae31f4d73a0800d95a694ce83fa81ba77a0b8": "DWARF debug information entry identifier; not German prose.",
+    "1b6c0194920205800afc3e30bfca776a7a88843ca65d97f14664566130ea1e56": "DWARF debug information entry identifier; not German prose."
   },
   "tools/test_host_cd_joliet.py": {
     "62a6f27b3f3694669a737f26853981cbcc695fbf60fd1575e7dc2a6c9b21de0a": "Intentional localized guest text, filename, or character-conversion fixture; preserve expectations and byte lengths."
@@ -232,7 +233,7 @@
     "c20f6568c369129882a328e99cd5cdf0a8bdadba447e549fea6fcc5477ef7a68": "Existing local test variable names; all displayed labels are English."
   },
   "tools/test_linux_desktop.py": {
-    "4e66b01079bf862ee133fc7fcee65aee7310e22fc1159b2d5401db146fd7d409": "Intentional localized guest text, filename, or character-conversion fixture; preserve expectations and byte lengths."
+    "8b7a527589c0f89397920cba5c06e200506af225c26e72fdff45144a963b753f": "Intentional localized guest text, filename, or character-conversion fixture; preserve expectations and byte lengths."
   },
   "tools/host_states_linux.h": {
     "ad5bc7bf80a66ed27d1b7643c21943900e59633fb94dc399415dbe9078cc6b14": "Persisted DOS view key required for saved-state compatibility; not a displayed label.",

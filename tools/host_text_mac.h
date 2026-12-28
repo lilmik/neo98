@@ -8,22 +8,10 @@
 #include <cstring>
 #include <string>
 
+#include "host_text_zh_cn.h"
+
 namespace HostText
 {
-// NEO98_LANGUAGE (en, es) before the first language of the Mac. A run
-// without a screen has nobody to read a translation: the tests read the menu.
-inline bool Spanish()
-{
-    static const bool spanish = [] {
-        if (const char *named = getenv("NEO98_LANGUAGE"); named && *named)
-            return !strncmp(named, "es", 2);
-        if (const char *driver = getenv("SDL_VIDEODRIVER"); driver && !strcmp(driver, "dummy"))
-            return false;
-        return bool([NSLocale.preferredLanguages.firstObject hasPrefix:@"es"]);
-    }();
-    return spanish;
-}
-
 // %@ stands for one name or number; Tr finds the text around it. A text with
 // more of them is a format: Tr goes around the format, not around the result.
 inline NSDictionary<NSString *, NSString *> *SpanishTexts()
@@ -365,8 +353,8 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Instalar Windows 98",
         @"Import Windows 98" :
             @"Importar Windows 98",
-        @"Install from an English, German or Spanish Windows 98 SE full-version ISO, ZIP or 7z. For the Windows of an old PC, choose the copy of its drive C: with “Use existing installation…”." :
-            @"Usa un ISO, ZIP o 7z de Windows 98 SE completo en español, inglés o alemán. Si es de un PC antiguo, elige la copia de su unidad C: en «Usar instalación existente…».",
+        @"Use a full Windows 98 SE ISO, ZIP or 7z in Simplified Chinese, English, German or Spanish. To import a copy of drive C:, choose “Use existing installation…”." :
+            @"Usa un ISO, ZIP o 7z de Windows 98 SE completo en chino simplificado, español, inglés o alemán. Si es de un PC antiguo, elige la copia de su unidad C: en «Usar instalación existente…».",
         @"Neo98 copies the installation. The original stays as it is." :
             @"Neo98 copia la instalación. El original no cambia.",
         @"Windows Setup will restart several times." :
@@ -451,6 +439,8 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"Cancelando…",
         @"checking the ISO" :
             @"comprobando el ISO",
+        @"staging the verified WIN98 files on the virtual hard disk" :
+            @"copiando los archivos WIN98 verificados al disco virtual",
         @"preparing the installation disk" :
             @"preparando el disco de instalación",
         @"starting headless Windows 98 installation" :
@@ -479,8 +469,8 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
             @"fecha y hora confirmadas",
         @"%@ min elapsed" :
             @"%@ min transcurridos",
-        @"%@ MiB written to disk" :
-            @"%@ MiB escritos en el disco",
+        @"%@ MiB disk space used" :
+            @"%@ MiB de espacio en disco usado",
         @"copying the installation into %@" :
             @"copiando la instalación en %@",
         @"importing the registry and generating assets" :
@@ -497,8 +487,30 @@ inline NSDictionary<NSString *, NSString *> *SpanishTexts()
     return texts;
 }
 
+// An explicit choice takes precedence over the Mac language. Headless
+// tests compare English log lines and can opt into any translation.
+inline NSDictionary<NSString *, NSString *> *Translations()
+{
+    static NSDictionary<NSString *, NSString *> *const texts = []() -> NSDictionary<NSString *, NSString *> * {
+        NSString *language;
+        if (const char *named = getenv("NEO98_LANGUAGE"); named && *named)
+            language = [NSString stringWithUTF8String:named];
+        else if (const char *driver = getenv("SDL_VIDEODRIVER"); driver && !strcmp(driver, "dummy"))
+            return nil;
+        else
+            language = NSLocale.preferredLanguages.firstObject;
+        language = [language.lowercaseString stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+        if ([language isEqualToString:@"zh"] || [language hasPrefix:@"zh-hans"] ||
+            [language hasPrefix:@"zh-cn"] || [language hasPrefix:@"zh-sg"])
+            return SimplifiedChineseTexts();
+        if ([language hasPrefix:@"es"]) return SpanishTexts();
+        return nil;
+    }();
+    return texts;
+}
+
 // Only a text that is in the table as it stands: for what may be a path.
-inline NSString *Fixed(NSString *text) { return Spanish() ? SpanishTexts()[text] ?: text : text; }
+inline NSString *Fixed(NSString *text) { return text.length ? (Translations()[text] ?: text) : text; }
 
 // A text with a name in it. The name stays as it is, whatever it reads like.
 inline NSString *Tr(NSString *format, const std::string &name)
@@ -510,9 +522,9 @@ inline NSString *Tr(NSString *format, const std::string &name)
 // around a name, the one with the most text of its own is meant.
 inline NSString *Tr(NSString *text)
 {
-    if (!text.length || !Spanish())
+    NSDictionary<NSString *, NSString *> *texts = Translations();
+    if (!text.length || !texts)
         return text;
-    NSDictionary<NSString *, NSString *> *texts = SpanishTexts();
     if (NSString *found = texts[text])
         return found;
     NSString *best = nil, *name = nil;

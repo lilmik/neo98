@@ -47,7 +47,7 @@ jobs:
       - name: Install build dependencies
         # glib, pixman and tesseract: the setup toolkit the app carries
         # (tools/setup_toolkit.py), so users need no Homebrew.
-        run: brew install llvm lld cmake ninja pkg-config sdl2 python glib pixman tesseract
+        run: brew install llvm lld cmake ninja pkg-config sdl2 freetype python glib pixman tesseract
       - name: Import optional signing identity
         if: env.MACOS_CERT_P12 != '' && env.MACOS_CERT_PASSWORD != '' && env.NOTARY_KEY_P8 != '' && env.NOTARY_KEY_ID != '' && env.NOTARY_ISSUER_ID != ''
         shell: bash

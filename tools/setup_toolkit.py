@@ -13,7 +13,7 @@ into drive C: (tools/setup_win98.py):
     bin/cabextract
     bin/tesseract          from the build machine (Homebrew or the distribution)
     share/qemu/            the BIOS images Setup boots with
-    share/tessdata/        the English model of tesseract
+    share/tessdata/        the English and Simplified Chinese OCR models
     python/                a relocatable CPython for the assistant
     lib/ (Linux) or Frameworks/ (macOS)  every library the tools need
                            beyond the system, found through relative paths
@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -54,7 +55,7 @@ MACOS = sys.platform == 'darwin'
 
 
 def jobs():
-    return str(os.cpu_count() or 2)
+    return os.environ.get('NEO98_NATIVE_JOBS') or str(os.cpu_count() or 2)
 
 
 def run(*command, cwd=None, env=None):
@@ -120,22 +121,56 @@ def python_pin():
     return 'python-macos-arm64' if MACOS else 'python-linux-x64'
 
 
+def macos_qemu_environment(build):
+    """Link Homebrew dependencies into QEMU but keep macOS frameworks dynamic.
+
+    QEMU needs the hardened runtime and allow-jit for TCG. Locally signed
+    dylibs have no Team ID for library validation. QEMU's --static would
+    also require a static libSystem, so give only this build private .pc
+    files with the archive paths from the installed packages.
+    """
+    pc = build / 'macos-pkgconfig'
+    pc.mkdir(exist_ok=True)
+    for package in ('glib-2.0', 'pixman-1'):
+        def query(*args):
+            return subprocess.check_output(['pkg-config', *args, package], text=True).strip()
+
+        flags = shlex.split(query('--static', '--libs'))
+        directories = [Path(flag[2:]) for flag in flags if flag.startswith('-L')]
+        libraries = []
+        for flag in flags:
+            if flag.startswith('-L'):
+                continue
+            if flag.startswith('-l'):
+                archives = [path / ('lib' + flag[2:] + '.a') for path in directories]
+                flag = next((str(path) for path in archives if path.is_file()), flag)
+            libraries.append(flag)
+        source = Path(query('--variable=pcfiledir')) / (package + '.pc')
+        lines = [line for line in source.read_text().splitlines()
+                 if not line.startswith(('Libs:', 'Libs.private:', 'Requires:', 'Requires.private:'))]
+        lines.append('Libs: ' + shlex.join(libraries))
+        (pc / source.name).write_text('\n'.join(lines) + '\n')
+    paths = [str(pc), os.environ.get('PKG_CONFIG_PATH', '')]
+    return dict(os.environ, PKG_CONFIG_PATH=os.pathsep.join(filter(None, paths)))
+
+
 def build_qemu():
     source = unpack('qemu')
-    build = source / 'build-neo98'
+    build = source / ('build-neo98-macos' if MACOS else 'build-neo98')
     program = build / 'qemu-system-i386'
     if not program.is_file():
         build.mkdir(exist_ok=True)
         # QEMU's bundled meson needs a Python that can create a venv; the
         # pinned relocatable one can, on every build machine.
         python = unpack(python_pin()) / 'bin/python3'
+        env = macos_qemu_environment(build) if MACOS else None
         run(source / 'configure', '--target-list=i386-softmmu', '--without-default-features',
             '--enable-tcg', '--enable-pixman', '--disable-docs', '--disable-werror',
             '--disable-user', '--disable-tools', f'--python={python}',
             # No build machine path in the binary (tools/check_release_bundle.py).
             f'--extra-cflags=-ffile-prefix-map={source}=qemu',
-            *([f'--extra-ldflags={" ".join(HEADERPAD)}'] if HEADERPAD else []), cwd=build)
-        run('ninja', '-C', build, 'qemu-system-i386')
+            *([f'--extra-ldflags={" ".join(HEADERPAD)}'] if HEADERPAD else []), cwd=build, env=env)
+        run('ninja', '-C', build, '-j', jobs(), 'qemu-system-i386', env=env)
     return program, source
 
 
@@ -246,9 +281,11 @@ def build(out=OUT):
         raise RuntimeError('tesseract is missing on the build machine')
     shutil.copy2(Path(tesseract).resolve(), staging / 'bin/tesseract')
     shutil.copy2(tesseract_data(), staging / 'share/tessdata/eng.traineddata')
+    shutil.copy2(fetch('chi_sim'), staging / 'share/tessdata/chi_sim.traineddata')
     (staging / 'licenses/tesseract.txt').write_text(
-        'tesseract and leptonica: Apache-2.0 (https://github.com/tesseract-ocr/tesseract, '
-        'https://github.com/DanBloomberg/leptonica); the libraries in lib/ or Frameworks/ '
+        'Tesseract and tessdata_fast: Apache-2.0 (https://github.com/tesseract-ocr/tesseract, '
+        'https://github.com/tesseract-ocr/tessdata_fast). Leptonica: BSD-2-Clause '
+        '(https://github.com/DanBloomberg/leptonica). The libraries in lib/ or Frameworks/ '
         'keep the licences of their projects.\n')
     for program in (staging / 'bin').iterdir():
         if not program.is_symlink():
@@ -267,7 +304,7 @@ def build(out=OUT):
         stream.extractall(staging, filter='tar')
     trim_python(staging / 'python')
     manifest = {name: {k: v for k, v in pin.items() if k in ('version', 'url', 'sha256', 'license')}
-                for name, pin in PINS.items() if name in ('qemu', 'mtools', 'cabextract', python_pin())}
+                for name, pin in PINS.items() if name in ('qemu', 'mtools', 'cabextract', 'chi_sim', python_pin())}
     manifest['tesseract'] = {'version': subprocess.run([str(staging / 'bin/tesseract'), '--version'],
                                                        capture_output=True, text=True, env=clean_env(staging)
                                                        ).stdout.splitlines()[0]}
@@ -322,7 +359,11 @@ def check(toolkit):
     for command in commands:
         result = subprocess.run(list(map(str, command)), capture_output=True, text=True, env=env)
         text = (result.stdout + result.stderr).strip().splitlines()
-        if result.returncode != 0 or (command[1] == '--list-langs' and 'eng' not in result.stdout):
+        if command[1] == '--list-langs':
+            missing = {'eng', 'chi_sim'} - set(result.stdout.splitlines())
+            if missing:
+                raise RuntimeError('Toolkit OCR models missing: ' + ', '.join(sorted(missing)))
+        if result.returncode != 0:
             raise RuntimeError(f'{Path(command[0]).name} does not run from the toolkit: {" ".join(text[-3:])}')
         print(f'  ok  {Path(command[0]).name}: {text[0] if text else ""}')
     if not MACOS:

@@ -405,7 +405,8 @@ def info_plist(version, revision, minimum):
         'CFBundleName': 'Neo98', 'CFBundleDisplayName': 'Neo98', 'CFBundleIdentifier': IDENTIFIER,
         'CFBundleExecutable': 'Neo98', 'CFBundlePackageType': 'APPL', 'CFBundleInfoDictionaryVersion': '6.0',
         'CFBundleShortVersionString': version, 'CFBundleVersion': revision, 'CFBundleIconFile': 'Neo98',
-        'CFBundleDevelopmentRegion': 'en', 'LSMinimumSystemVersion': minimum,
+        'CFBundleDevelopmentRegion': 'en', 'CFBundleLocalizations': ['en', 'es', 'zh-Hans'],
+        'LSMinimumSystemVersion': minimum,
         'LSApplicationCategoryType': 'public.app-category.utilities', 'NSHighResolutionCapable': True,
         'NSCameraUsageDescription': 'Neo98 shares the camera with Windows 98 when requested.',
         'NSMicrophoneUsageDescription': 'Neo98 shares the microphone with Windows 98 when a program records audio.',
@@ -487,7 +488,7 @@ def seal(app):
             raise RuntimeError(f'codesign {command[0]}: {result.stderr.strip()}')
 
 
-def build_app(build=True, target=APP):
+def build_app(build=True, target=APP, *, toolkit=None):
     from native_app import build_host, with_host_media
     from build_dosbox_pure import core_dylib
     binary = build_host() if build else BUILD / 'native-app/neo98-host'
@@ -533,7 +534,11 @@ def build_app(build=True, target=APP):
         shutil.copytree(ROOT / 'tools' / name, resources / 'setup/tools' / name)
     # The setup toolkit (tools/setup_toolkit.py): what installing Windows from
     # the user's ISO needs, so the app needs no Homebrew and no Xcode tools.
-    toolkit = ROOT / 'build/setup-toolkit'
+    # Allow a toolkit built with setup_toolkit.py --out to be packaged
+    # without replacing a copy used by an installation in progress.
+    if toolkit is not None and not (Path(toolkit) / 'manifest.json').is_file():
+        raise RuntimeError(f'No setup toolkit manifest in {toolkit}')
+    toolkit = Path(toolkit) if toolkit is not None else ROOT / 'build/setup-toolkit'
     if (toolkit / 'manifest.json').is_file():
         shutil.copytree(toolkit, resources / 'toolkit', symlinks=True)
     else:

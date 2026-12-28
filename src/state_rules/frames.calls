@@ -71,7 +71,7 @@ resumable  X86::Application::Win16UserCall sites=6  # USER.111, 114 and 122 say 
 resumable  X86::Application::CreateWindow sites=3  # records normal creation and the built-in EDIT notification path; unrecorded fallbacks keep TailNone
 resumable  X86::Application::DispatchPaint sites=4  # HostDispatchPaint resumes WM_PAINT before restoring dispatch flags and serving remaining frame/erase work
 resumable  X86::Application::ContinueCreateWindow sites=1  # restores the interrupted notification, then advances the recorded creation phase
-resumable  X86::Application::ContinueCreateWindow::lambda::call sites=9  # every call records its next phase, including EDIT EN_UPDATE/EN_CHANGE (11/7); failed() callers share phase 4
+resumable  X86::Application::ContinueCreateWindow::lambda::call sites=8  # phases 1/2/3/4/6/7/8 and EDIT 11/7 each record the continuation. Both failed() paths share phase 4 on arm64.
 resumable  X86::Application::CreateDialogTemplate sites=3  # records WM_INITDIALOG and the remaining focus/show work after deleting the parsed template
 resumable  X86::Application::Win16CreateWindow sites=3  # records the edit limit after common window creation
 

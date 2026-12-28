@@ -216,7 +216,7 @@ inline void dword(Bytes &out, unsigned v) { word(out, v); word(out, v >> 16); }
 // Retain the code page separately from the temporary KERNEL32 buffer.
 inline Bytes ansiBytes;
 #ifdef NEO98_WITH_CHS_FONTS
-// Linux receives UTF-8 paths before the guest filesystem, which must read
+// The host receives UTF-8 paths before the guest filesystem, which must read
 // the root directory before Load() can identify the language of KERNEL32.
 // Use the marker and NLS data from that installation for both operations.
 inline bool PrimeAnsi(const char *root)

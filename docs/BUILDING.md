@@ -9,7 +9,7 @@ You need a Mac with Apple Silicon, the Xcode Command Line Tools
 (`xcode-select --install`) and a few packages from [Homebrew](https://brew.sh):
 
 ```sh
-brew install llvm lld cmake ninja pkg-config sdl2
+brew install llvm lld cmake ninja pkg-config sdl2 freetype
 ```
 
 Then, from the repository folder:
@@ -26,6 +26,49 @@ takes a while. Later builds only recompile what changed.
 Release builds leave Media Center out. Set `NEO98_WITH_HOST_MEDIA=1` to add
 it to your own builds. Media Center plays music and videos through Kodi if
 Kodi is installed on the Mac.
+
+### Simplified Chinese on Apple Silicon
+
+Use the `macos-arm64-zh-cn` branch of `lilmik/neo98`. To include the complete
+offline installer in the app, build the toolkit **before** packaging. The
+build downloads pinned dependencies and needs a network connection.
+
+```sh
+brew install python glib pixman tesseract
+python3 tools/setup_toolkit.py
+python3 tools/setup_toolkit.py --check
+python3 neo98.py app
+open build/Neo98.app
+```
+
+Select your own full Simplified Chinese Windows 98 SE CD and enter its key
+in the assistant. The application contains neither Windows nor the key.
+The toolkit includes both the English and Simplified Chinese OCR models.
+For a command-line installation with Homebrew tools alone, also install
+`tesseract-lang`. Keep the ISO and any serial notes outside Git.
+
+On macOS the bootable Chinese CD is staged in the private setup image.
+The original disc remains mounted read-only. Between boots, the installer
+compares the temporary driver cabinets with the verified CD and rechecks
+any files it had to restore. Set `NEO98_STAGE_SETUP=0` when starting the
+installer to compare with direct CD reads. The MiB count reports allocated
+disk space. Decompression, hardware detection and first-start dialogs can
+take time even while that count stays fixed. QEMU exits after setup.
+
+For local checks, install `mingw-w64` in addition to the build tools above.
+The following commands run on private copies of an installed drive. The
+tests share the fork's x86 guest programs in `arm64-linux/`.
+
+```sh
+python3 tools/verify_macos_chinese.py --drive "$HOME/Neo98/C"
+python3 tools/verify_macos_chinese.py --only graphics --show --drive "$HOME/Neo98/C"
+```
+
+The I/O test reads and writes a 16 MiB file with 512, 4096 and 65536 byte
+requests. OS caches can serve those operations. The graphics test counts
+SDL present calls after a warm-up and also reports guest flip counters.
+Use `--show` to exercise the real display instead of the SDL dummy driver.
+For games that tie their speed to retrace, start at the default 60 Hz.
 
 ## Installing Windows without the app
 
@@ -61,9 +104,10 @@ English, Spanish or Latin American from your desktop session, or from the
 system's keyboard settings, and `NEO98_KEYMAP=DE`, `US`, `ES` or `LA` chooses
 one yourself. [KEYBOARD-MAP.md](KEYBOARD-MAP.md) explains the details.
 
-The menu bar and the setup assistant on the Mac are in Spanish when Spanish is the first language of
-the Mac, else in English. `NEO98_LANGUAGE=en` or `es` chooses one yourself.
-The texts are in `tools/host_text_mac.h`.
+The Mac menu bar and setup assistant follow the Mac language (Simplified Chinese,
+Spanish or English). Set NEO98_LANGUAGE to zh-Hans, es or en to override it.
+The language of Windows itself comes from the installed disc.
+The texts are in `tools/host_text_mac.h` and `tools/host_text_zh_cn.h`.
 
 Programs that write to drive C: really change it. When you experiment, point
 `--drive-c` at a copy.

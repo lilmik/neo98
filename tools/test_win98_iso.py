@@ -188,8 +188,23 @@ class IsoValidationTests(unittest.TestCase):
         self.assertEqual(self.validate()['media_type'], 'full')
 
     def test_minimal_setup_user_is_not_installed_user(self):
-        self.make(extra=[('MINI.CAB', cabinet([('USER.EXE', b'minimal setup user')]))])
-        self.assertEqual(self.validate()['media_type'], 'full')
+        for name in ('MINI.CAB', 'MINI1.CAB'):
+            with self.subTest(name=name):
+                self.make(extra=[(name, cabinet([('USER.EXE', b'minimal setup user')]))])
+                self.assertEqual(self.validate()['media_type'], 'full')
+
+    def test_chinese_boot_cabinet_must_have_a_complete_chain_in_its_own_set(self):
+        def part(number, group, folder, following=None):
+            return dict(number=number, set=group, files=[('WINBOOT.SYS', 123, folder)],
+                        next=following)
+        index = {'BASE5.CAB': part(4, 7, 0xfffe, 'BASE6.CAB'), 'BASE6.CAB': part(5, 7, 0xfffd),
+                 'PRECOPY3.CAB': part(2, 8, 1)}
+        with self.assertRaisesRegex(w.CompatibilityError, 'Duplicate'):
+            w._sources(index, 'WINBOOT.SYS')
+        self.assertEqual(w._sources(index, 'WINBOOT.SYS', cabinet_set=7), ('BASE5.CAB', 123))
+        del index['BASE6.CAB']
+        with self.assertRaisesRegex(w.CompatibilityError, 'continuation'):
+            w._sources(index, 'WINBOOT.SYS', cabinet_set=7)
 
     def test_duplicate_iso_name(self):
         self.make(extra=[('setup.exe', b'other')])

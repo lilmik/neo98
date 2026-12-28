@@ -366,12 +366,13 @@ def _extract(cabinet, filename, expected_size):
         process.stderr.close()
 
 
-def _sources(index, filename):
-    # MINI.CAB holds the separate minimal setup environment, including a
-    # different USER.EXE. It is not a source for installed system files.
+def _sources(index, filename, *, cabinet_set=None):
+    # The separate minimal setup environment contains a different USER.EXE
+    # and SimSun. Its cabinet set continues in MINI1.CAB on the CN disc.
     matches = [(name, size, folder) for name, info in index.items()
+               if cabinet_set is None or info['set'] == cabinet_set
                for item, size, folder in info['files']
-               if item == filename and name != 'MINI.CAB']
+               if item == filename and name not in ('MINI.CAB', 'MINI1.CAB')]
     if not matches:
         return None
     if len({index[name]['set'] for name, _, _ in matches}) != 1:
@@ -397,10 +398,10 @@ def _check_cabinet_space(directory, size):
               f'{(required + mib - 1) // mib} MiB required, {free // mib} MiB available.')
 
 
-def _content_files(iso, files, wanted):
+def _content_files(iso, files, wanted, *, cabinet_set=None):
     with Path(iso).open('rb') as image:
         index = _cabinet_index(image, files)
-        sources = {name: _sources(index, name) for name in wanted}
+        sources = {name: _sources(index, name, cabinet_set=cabinet_set) for name in wanted}
         needed = set()
         pending = [source[0] for source in sources.values() if source]
         while pending:
@@ -408,7 +409,12 @@ def _content_files(iso, files, wanted):
             if name in needed:
                 continue
             needed.add(name)
-            pending.extend(index[name][d] for d in ('previous', 'next') if index[name][d])
+            # Some BASE cabinets link back into the independent PRECOPY
+            # set. Do not let cabextract concatenate its second boot file.
+            for direction in ('previous', 'next'):
+                other = index[name][direction]
+                if other and (cabinet_set is None or index[other]['set'] == cabinet_set):
+                    pending.append(other)
         required = sum(files[name][1] for name in needed)
         # Bundled setup scripts live inside the signed application. The
         # copies go where setup keeps its temporary files.

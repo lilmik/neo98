@@ -91,7 +91,7 @@ class BootTests(unittest.TestCase):
         iso = Path(os.environ['NEO98_BOOT_TEST_ISO']).resolve()
         with tempfile.TemporaryDirectory(prefix='neo98-boot-smoke-') as directory:
             work = Path(directory)
-            boot._space(work)
+            setup.check_space(work, work)
             disk, floppy = work / 'disk.img', work / 'boot.img'
             setup.prepare_disk(disk)
             setup.stage_finish(disk, work)
@@ -106,7 +106,7 @@ class BootTests(unittest.TestCase):
                 try:
                     deadline = time.monotonic() + 180
                     while time.monotonic() < deadline:
-                        boot._space(work)
+                        setup.check_space(work, work)
                         text = serial.read_text(errors='replace') if serial.exists() else ''
                         self.assertNotIn('_FAIL', text)
                         self.assertNotIn('NEO98_SETUP_RETURNED', text)
