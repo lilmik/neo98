@@ -39,9 +39,8 @@ void start(void)
             UINT id = GetMenuItemID(menu, i);
             text[0] = 0; GetMenuStringA(menu, i, text, sizeof text, MF_BYPOSITION);
             wsprintfA(line, "MENU %d id=%x %s\r\n", i, id, text); put(line);
-            if (text[0] && (text[0]=='P'||text[1]=='P'||lstrcmpiA(text, "&Properties") == 0) && id != (UINT)-1) {
-                if (text[0]=='&'?text[1]=='P':text[0]=='P') { PostMessageA(tty, WM_SYSCOMMAND, id, 0); put("posted properties\r\n"); }
-            }
+            /* WINOLDAP's Properties command has the same id in translated menus. */
+            if (id == 0xe005) { PostMessageA(tty, WM_SYSCOMMAND, id, 0); put("posted properties\r\n"); }
         }
         /* Without Properties in the system menu: the Properties button of
            the toolbar (the sixth control of the strip, at 185,14). */

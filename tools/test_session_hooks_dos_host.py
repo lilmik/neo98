@@ -60,7 +60,8 @@ def main():
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{pristine}/.', str(drive)], check=True)
+    copy = ['cp', '-c', '-R'] if sys.platform == 'darwin' else ['cp', '-a', '--reflink=auto']
+    subprocess.run([*copy, f'{pristine}/.', str(drive)], check=True)
     if win98_c.journal(pristine).is_file():
         shutil.copy2(win98_c.journal(pristine), out / 'c.registry')
     (drive / 'MEAS').mkdir(exist_ok=True)
@@ -77,7 +78,11 @@ def main():
                         '--quiet', '--system-tree', str(drive), '--drive-c', str(drive),
                         '--registry', str(out / 'c.registry'), '--crash-report-dir', str(out / 'reports')],
                        cwd=out, env=env, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, timeout=400)
-    hooks = (drive / 'MEAS/HOOK.TXT').read_text(errors='replace').splitlines() if (drive / 'MEAS/HOOK.TXT').is_file() else []
+    codec = win98_c.ansi_codec(pristine)
+    prompt, properties = (('MS-DOS 方式', 'MS-DOS 方式 属性') if codec == 'cp936'
+                          else ('MS-DOS Prompt', 'MS-DOS Prompt Properties'))
+    log = drive / 'MEAS/HOOK.TXT'
+    hooks = log.read_text(encoding=codec, errors='replace').splitlines() if log.is_file() else []
     (out / 'HOOK.TXT').write_text('\n'.join(hooks))
     shutil.rmtree(drive, ignore_errors=True)
 
@@ -107,19 +112,19 @@ def main():
             bool(attached) and all(map(sees_kernel32, attached)),
         'WH_CBT: the window is created there': here(window),
         'WH_CBT: the window is activated and gets the focus there':
-            here(events('CBT-ACTIVATE', 'tty', 'MS-DOS Prompt')) and here(events('CBT-FOCUS', 'tty', 'MS-DOS Prompt')),
-        'WH_CALLWNDPROC: WM_SETFOCUS of the window': here(events('CALLWND', 'tty', 'MS-DOS Prompt', '7')),
-        'WH_GETMESSAGE: the input of the window': here(events('GETMSG', 'tty', 'MS-DOS Prompt')),
+            here(events('CBT-ACTIVATE', 'tty', prompt)) and here(events('CBT-FOCUS', 'tty', prompt)),
+        'WH_CALLWNDPROC: WM_SETFOCUS of the window': here(events('CALLWND', 'tty', prompt, '7')),
+        'WH_GETMESSAGE: the input of the window': here(events('GETMSG', 'tty', prompt)),
         'WH_CBT: the property sheet and its fields are created in the same process':
             here(events('CBT-CREATE', '#32770')) and here(events('CBT-CREATE', 'Edit')),
         'WH_CALLWNDPROC: WM_INITDIALOG of the sheet': here(events('CALLWND', '#32770', None, '110')),
         'WH_CBT: the sheet is activated, a field of it gets the focus':
-            here(events('CBT-ACTIVATE', '#32770', 'MS-DOS Prompt Properties')) and here(events('CBT-FOCUS', 'Edit')),
+            here(events('CBT-ACTIVATE', '#32770', properties)) and here(events('CBT-FOCUS', 'Edit')),
         'WH_CALLWNDPROC: WM_SETFOCUS of the field': here(events('CALLWND', 'Edit', None, '7')),
         'WH_GETMESSAGE: the keys typed into the field':
             here(events('GETMSG', 'Edit', None, '100')) and here(events('GETMSG', 'Edit', None, '102')),
         "a procedure the hook put before the window's own gets its messages and hands them on":
-            here(events('SUBCLASS', 'tty', 'MS-DOS Prompt', '102')) and here(events('CBT-ACTIVATE', '#32770')),
+            here(events('SUBCLASS', 'tty', prompt, '102')) and here(events('CBT-ACTIVATE', '#32770')),
     }
     for name, passed in checks.items():
         print('ok  ' if passed else 'FAIL', name, flush=True)

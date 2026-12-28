@@ -50,7 +50,9 @@ def main():
     out.mkdir(parents=True)
     binary = ROOT / 'build/native-app/neo98-host' if '--no-build' in sys.argv else build_host()
     drive = out / 'c'
-    subprocess.run(['cp', '-a', '--reflink=auto', f'{win98_c.use_pristine()}/.', str(drive)], check=True)
+    pristine = win98_c.use_pristine()
+    copy = ['cp', '-c', '-R'] if sys.platform == 'darwin' else ['cp', '-a', '--reflink=auto']
+    subprocess.run([*copy, f'{pristine}/.', str(drive)], check=True)
     later = out / 'later'
     later.mkdir()
     (later / 'MARKER.TXT').write_text(MARKER + '\r\n')
@@ -79,7 +81,8 @@ def main():
              *typed(9, 'if exist D:\\MARKER.TXT echo after> C:\\AFTER.TXT'),
              *typed(10.5, 'type D:\\MARKER.TXT > C:\\COPY.TXT'),
              '13:menu=quit']
-    log_path, host = run('prompt', 'C:\\WINDOWS\\Start Menu\\Programs\\MS-DOS Prompt.pif', steps)
+    prompt = 'MS-DOS 方式.pif' if win98_c.ansi_codec(pristine) == 'cp936' else 'MS-DOS Prompt.pif'
+    log_path, host = run('prompt', 'C:\\WINDOWS\\Start Menu\\Programs\\' + prompt, steps)
     (drive / 'BATCH.BAT').write_bytes(b'@echo off\r\nver > C:\\BVER.TXT\r\nset > C:\\BSET.TXT\r\n'
                                       b'%COMSPEC% /C ver > C:\\CVER.TXT\r\n')
     batch_log, batch_host = run('batch', 'C:\\BATCH.BAT', ['0:wait=tty', '10:menu=quit'])
