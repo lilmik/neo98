@@ -15,6 +15,8 @@
 3. 首次安装使用 QEMU 模拟 x86 PC。安装器先把安装文件复制到临时虚拟硬盘，首次重启时对照原盘校验 CAB。“虚拟盘占用”表示已分配的空间，检测设备时可能长时间不变。QEMU 提供统计时，“本次启动已写入”会累计显示虚拟硬盘的写入量，每次重启后重新计数。
 4. 安装后由 [FEXCore](https://github.com/FEX-Emu/FEX)、Unicorn、DOSBox Pure 和 Metal 运行程序。简体中文字体来自你安装的 Windows。可用 macOS 输入法提交中文。默认刷新率为 60 Hz，支持高刷的显示器可在“显示”→“刷新率”中选择“跟随显示器”。部分旧游戏会随刷新率加速，遇到这种情况可以切回 60 Hz。
 
+新版 Metal 后端可以直接读取已完成的共享画面，并在首次清除缓冲时预热常用绘图管线。参阅 [游戏兼容性与跑分](docs/MACOS-GAMES-ZH-CN.md) 和 [1080p、1440p 同机对照与复测方法](docs/METAL-PERFORMANCE.md)。日常游玩建议先保留 60 Hz。
+
 ## Linux ARM64 · Windows 98 SE 简体中文
 
 这个 fork 在 [上游 Neo98](https://github.com/horvath456/neo98/tree/9d49fe5) 的基础上增加了 Linux ARM64 支持，已在 Deepin 25 上运行简体中文版 Windows 98 SE。32 位 x86 程序使用 FEXCore，16 位代码按需切换到 Unicorn，DOS 程序使用 DOSBox Pure。图形加速使用 Vulkan。
