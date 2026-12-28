@@ -24,6 +24,7 @@ import win98_folder
 
 ROOT = Path(__file__).resolve().parents[1]
 QUAKE = "-nomouse -nojoy -nosound -nocdaudio -nolan -condebug"
+HD_MODES = ("1920x1080", "2560x1440")
 CASES = {
     # Directory in --games, executable, arguments, desktop, default duration.
     "demo3d": ("NEODEMO", "DEMO3D.EXE", "1024x768 32 detail=2", "1024x768", 16),
@@ -85,19 +86,56 @@ def mark_score(data):
     return scores.pop()
 
 
-def inputs(case, seconds, out):
+def mark_settings(resolution):
+    """Select a custom project in 3DMark2000 1.1 on the Chinese desktop."""
+    width, height = map(int, resolution.split("x"))
+
+    def center(x, y):
+        return f"{width // 2 + x},{height // 2 + y}"
+
+    # The settings dialog is centred. The main window stays at the origin.
+    # Position the combo boxes with Home/End to avoid saved selections.
+    return ["1:wait=#32770|3DMark2000", "2:click=" + center(-30, -12),
+            "3.6:click=516,216", "4.2:wait=#32770|Display and CPU Settings",
+            "4.7:click=" + center(30, 45), "5.0:key=24", "5.3:key=28", "5.6:key=0d",
+            "6:click=" + center(30, -64), "6.3:key=23", "6.6:key=26", "6.9:key=0d",
+            "7.4:click=" + center(-118, 47), "7.7:key=24", "8:key=0d", "8.6:tops=2",
+            "9:click=" + center(18, 185), "10.4:tops=2", "11.5:click=421,407",
+            "17:tops=1", "24:tops=1"]
+
+
+def check_mode(case, data, resolution):
+    """Reject a different render mode even if the desktop or dialog matched."""
+    width, height = resolution.encode().split(b"x")
+    title = b"3DMark - Display Window" if case == "mark2000" else b"NEO98 Direct3D Demo"
+    windows = re.findall(rb"NEO98 HOST top [^\n]*visible=1 frame=0,0,(\d+),(\d+) [^\n]*title="
+                         + re.escape(title) + rb"\r?$", data, re.MULTILINE)
+    if set(windows) != {(width, height)}:
+        raise ValueError(f"Cannot verify {case} at {resolution}. Check guest Direct3D 7 mode support")
+    if case == "mark2000":
+        required = {width + b" * " + height + b", 32 bit color, 32 bit textures",
+                    b"Double Frame Buffer", b"16-bit", b"D3D Hardware T&&L optimizations"}
+        dialogs = data.split(b"NEO98 HOST tops foreground=")
+        if b"MessageBox caption=3DMark Error" in data or not any(
+                required.issubset({title.strip() for title in re.findall(
+                    rb"NEO98 HOST child [^\n]*visible=1 [^\n]*class=Static title=([^\n]*)", section)})
+                for section in dialogs):
+            raise ValueError(f"Cannot verify the 3DMark2000 custom project at {resolution}")
+
+
+def inputs(case, seconds, out, resolution=None):
     def shot(at, name):
         return f"{at}:shot={out / (name + '.ppm')}"
 
     if case == "mark2000":
-        # Use Run Default Benchmark directly. A demo or a custom project would
-        # not be comparable. Capture in the host, never with the guest's F12.
+        # Keep default and explicit custom scores separate.
         # A wait in the host interpreter lasts up to 240 seconds. Give the
         # first tests time to run before waiting for the score window.
         check = max(16, seconds - 240)
-        steps = ["1:wait=#32770|3DMark2000", shot(2, "welcome"), "3:click=480,421",
-                 "12:tops=1", f"{check}:wait=#32770|3DMark2000 Overall Score",
-                 f"{check + 1}:tops=2", shot(check + 2, "result")]
+        steps = (mark_settings(resolution) if resolution else
+                 ["1:wait=#32770|3DMark2000", shot(2, "welcome"), "3:click=480,421", "12:tops=1"])
+        check = max(check, 25) if resolution else check
+        steps += [f"{check}:wait=#32770|3DMark2000 Overall Score", f"{check + 1}:tops=2", shot(check + 2, "result")]
         seconds = check + 8
     elif case == "billardgl":
         steps = ["0:wait=GLUT", "3:click=405,310", "5:move=398,270", "5.5:click=398,270",
@@ -111,7 +149,7 @@ def inputs(case, seconds, out):
         steps += [shot(27, "end")]
     elif case == "demo3d":
         # The host synchronously writes a PPM. Keep that stall outside the sample.
-        steps = [shot(seconds + .05, "end")]
+        steps = (["4:tops=1"] if resolution else []) + [shot(seconds + .05, "end")]
         seconds += .25
     else:
         steps = [shot(seconds - 1, "end")]
@@ -172,6 +210,8 @@ def western_control(clone):
 def collect(command, work, env, out, timeout):
     samples = []
     started = time.monotonic()
+    score_wait = "3DMark2000 Overall Score" in env.get("NEO98_HOST_INPUT", "")
+    checked = 0
     with (out / "host.log").open("wb") as log:
         with subprocess.Popen(command, env=env, cwd=work, stdout=log, stderr=subprocess.STDOUT) as proc:
             try:
@@ -183,6 +223,14 @@ def collect(command, work, env, out, timeout):
                         elapsed = time.monotonic() - started
                         if elapsed > timeout:
                             raise
+                        # A rejected D3D7 display mode leaves a modal error
+                        # open instead of the score window. Fail promptly.
+                        if score_wait:
+                            with (out / "host.log").open("rb") as progress:
+                                progress.seek(max(0, checked - 64))
+                                if b"MessageBox caption=3DMark Error" in progress.read():
+                                    raise RuntimeError(f"3DMark2000 could not start. Check Direct3D 7 support and {out / 'host.log'}")
+                                checked = progress.tell()
                         rss = subprocess.run(["ps", "-p", str(proc.pid), "-o", "rss="],
                                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                         if rss.stdout.strip().isdigit():
@@ -205,6 +253,9 @@ def collect(command, work, env, out, timeout):
 
 def summarize(case, data, samples, target, seconds, out):
     stats = {}
+    metal = re.findall(rb"^METAL (passes=\d+[^\r\n]*)", data, re.MULTILINE)
+    if metal:
+        stats["metal"] = {key.decode(): int(value) for key, value in re.findall(rb"(\w+)=(\d+)", metal[-1])}
     cpu = re.findall(rb"NEO98 HOST stats t=([\d.]+) .*?cpu=([\d.]+)", data)
     if len(cpu) > 1:
         elapsed = float(cpu[-1][0]) - float(cpu[0][0])
@@ -249,6 +300,10 @@ def summarize(case, data, samples, target, seconds, out):
 
 def run(args, case, host, out):
     _, _, options, size, duration = CASES[case]
+    if args.resolution:
+        size = args.resolution
+        if case == "demo3d":
+            options = f"{size} 32 detail=2"
     seconds = args.seconds or duration
     out.mkdir(parents=True)
     with verify.private_drive(args.drive) as drive:
@@ -261,10 +316,12 @@ def run(args, case, host, out):
         env.update(HOME=str(work), NEO98_WIN98_ROOT=str(drive), NEO98_LANGUAGE="zh-Hans", NEO98_CPU="fex",
                    NEO98_SETTINGS_DIR=str(work / "settings"), NEO98_LOG_DIR=str(work / "logs"),
                    NEO98_LOG_TO_FILE="0", NEO98_HOST_PASTEBOARD="unique", SDL_AUDIODRIVER="dummy",
-                   NEO98_HOST_INPUT=inputs(case, seconds, out), NEO98_HOST_DEADLINE=str(seconds + 35),
+                   NEO98_HOST_INPUT=inputs(case, seconds, out, args.resolution), NEO98_HOST_DEADLINE=str(seconds + 35),
                    NEO98_FRAME_TIMES="1", NEO98_HOST_STATS="1", NEO98_TRACE_CPU="1")
         if args.content:
             env["NEO98_FRAME_CONTENT"] = "1"
+        if args.resolution:
+            env["NEO98_METAL_STATS"] = "1"
         if args.uncapped:
             env["NEO98_UNCAPPED"] = "1"
         command = [host, "-", r"C:\WINDOWS\FONTS\VGAFIX.FON", "--exe", guest,
@@ -274,7 +331,13 @@ def run(args, case, host, out):
         if options:
             command.extend(["--command", (binary.name if case == "demo3d" else guest) + " " + options])
         data, samples = collect(command, work, env, out, seconds + 45)
+        if args.resolution:
+            check_mode(case, data, size)
         stats = summarize(case, data, samples, binary.parent, seconds, out)
+        if args.resolution:
+            stats["verified_resolution"] = size
+            if case == "mark2000":
+                stats["project"] = "custom, 32-bit color and textures, double buffering, Z16, hardware T&L"
         stats.update(case=case, budget_s=seconds, uncapped=args.uncapped, desktop=size, command=options,
                      code_page=1252 if args.western_control else 936,
                      exe_sha256=verify.win98_c.sha256(binary), host_sha256=verify.win98_c.sha256(host))
@@ -300,10 +363,14 @@ def main():
     parser.add_argument("--rounds", type=int, default=1)
     parser.add_argument("--seconds", type=int, help="DEMO3D duration or time budget for the 3DMark score window")
     parser.add_argument("--uncapped", action="store_true", help="Set upstream NEO98_UNCAPPED=1")
+    parser.add_argument("--resolution", choices=HD_MODES,
+                        help="DEMO3D or 3DMark2000 custom project. Requires a guest supporting the requested mode")
     parser.add_argument("--western-control", action="store_true",
                         help="Use ACP 1252 and OEMCP 437 on both clones for comparison to unmodified 0.2.39")
     parser.add_argument("--content", action="store_true", help="Compare pixels as well as counting submissions")
     args = parser.parse_args()
+    if args.resolution and set(args.cases) - {"demo3d", "mark2000"}:
+        parser.error("--resolution requires demo3d or mark2000")
     if args.rounds < 1 or len(set(args.cases)) != len(args.cases):
         parser.error("Use one or more rounds with distinct case names")
     if args.seconds is not None and (args.seconds < 16 or len(args.cases) != 1 or

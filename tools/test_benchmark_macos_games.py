@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Check benchmark measurement and scripting without launching Windows."""
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import benchmark_macos_games as bench
 
@@ -53,6 +55,55 @@ class MetricsTest(unittest.TestCase):
             first = min(float(s.split(":")[0]) for s in steps if ":shot=" in s)
             self.assertGreaterEqual(first, duration if case == "demo3d" else duration - 1)
             self.assertTrue(steps[-1].endswith(":menu=quit"))
+
+    def test_custom_project_requires_matching_settings_and_render_window(self):
+        for mode in bench.HD_MODES:
+            w, h = map(int, mode.split("x"))
+            script = bench.inputs("mark2000", 480, Path("samples"), mode)
+            self.assertIn(f"2:click={w//2 - 30},{h//2 - 12}", script)
+            self.assertIn("24:tops=1;240:wait=", script)
+            labels = [f"{w} * {h}, 32 bit color, 32 bit textures", "Double Frame Buffer",
+                      "16-bit", "D3D Hardware T&&L optimizations"]
+            settings = ("NEO98 HOST tops foreground=1\n" + "".join(
+                f"NEO98 HOST child id=10 visible=1 frame=1,2,3,4 class=Static title={label}\n"
+                for label in labels)).encode()
+            window = (f"NEO98 HOST top id=2 visible=1 frame=0,0,{w},{h} "
+                      "class=Afx title=3DMark - Display Window\n").encode()
+            bench.check_mode("mark2000", settings + window, mode)
+            for bad in (settings, window, settings.replace(b"Double", b"Triple") + window,
+                        settings + window.replace(str(w).encode(), b"1024"),
+                        settings + window + b"MessageBox caption=3DMark Error"):
+                with self.assertRaises(ValueError):
+                    bench.check_mode("mark2000", bad, mode)
+            demo = window.replace(b"3DMark - Display Window", b"NEO98 Direct3D Demo")
+            bench.check_mode("demo3d", demo, mode)
+            with self.assertRaises(ValueError):
+                bench.check_mode("demo3d", window, mode)
+
+    def test_device_error_aborts_the_score_wait(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(bench.subprocess, "Popen") as spawn:
+            out = Path(folder)
+            process = spawn.return_value.__enter__.return_value
+            process.poll.return_value = None
+
+            def wait(timeout=None):
+                if not process.terminate.called:
+                    with (out / "host.log").open("ab") as log:
+                        log.write(b"MessageBox caption=3DMark Error text=CreateDevice failed\n")
+                    raise subprocess.TimeoutExpired("host", timeout)
+                return 0
+
+            process.wait.side_effect = wait
+            steps = bench.inputs("mark2000", 480, out, "2560x1440")
+            with self.assertRaisesRegex(RuntimeError, "Direct3D 7"):
+                bench.collect(["host"], out, {"NEO98_HOST_INPUT": steps}, out, 525)
+            process.terminate.assert_called_once()
+
+    def test_metal_statistics_take_the_last_sample(self):
+        log = (b"METAL passes=3 batches=5 borrowed=0 downloaded=0\n"
+               b"METAL passes=8 batches=17 borrowed=6 downloaded=1\n")
+        stats = bench.summarize("billardgl", log, [], None, 31, None)
+        self.assertEqual(stats["metal"], {"passes": 8, "batches": 17, "borrowed": 6, "downloaded": 1})
 
     def test_copied_games_start_with_a_fresh_console(self):
         with tempfile.TemporaryDirectory() as base:
