@@ -4854,7 +4854,7 @@ Application::State Application::Pump(unsigned slices, bool yield_on_frame)
     Files::ServiceCachePages();
     if (!parent_process && state != Failed && state != Exited) StartCloseProgramRequest();
     if (!parent_process && state != Failed && state != Exited) StartAccessConfirm(); // src/x86_accessibility.inc
-    PumpChildren(slices ? slices : 1);
+    PumpChildren(slices ? slices : 1, yield_on_frame);
     struct Binding{unsigned p=User::CurrentProcess(),t=User::CurrentThread();~Binding(){User::BindTask(p,t);}} binding;
     User::BindTask(process_id,ThreadId());
     if (state == Failed || state == Exited)
@@ -4863,6 +4863,8 @@ Application::State Application::Pump(unsigned slices, bool yield_on_frame)
         CommPump(); // nor a serial port of the host
         return state;
     }
+    if (yield_on_frame && paced_frame_serial != frame_at_entry)
+        return state;
     UpdateLaunchFeedback();
     TypematicPulse();
     if (!parent_process) PointerPulse();

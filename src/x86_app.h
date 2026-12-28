@@ -193,7 +193,7 @@ class Application final : private Pe32::AddressSpace
     // A host following the guest refresh can display a completed frame
     // before another guest turn in the same batch replaces it.
     State Pump(unsigned slices = 32, bool yield_on_frame = false);
-    static void PumpChildren(unsigned slices = 8);
+    static void PumpChildren(unsigned slices = 8, bool yield_on_frame = false);
     static unsigned LiveChildren();
     // Called for every child process right after its image started; a host
     // runner uses it to install its watches there too.
