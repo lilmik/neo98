@@ -168,11 +168,13 @@ int main(int argc, char **) { Guest g; return Invoke(g,argc)+Tail(g,argc); }
     def test_failed_debug_reader_does_not_cache_partial_output(self):
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder) / 'cache'
+            obj = Path(folder) / 'object.o'
+            obj.write_bytes(b'fixture')  # calls_of hashes the input before starting the debug reader.
             process = SimpleNamespace(stdout=io.StringIO(''), wait=lambda: 9)
             with patch.object(state_frames, 'CACHE', cache), \
                     patch.object(state_frames.subprocess, 'Popen', return_value=process):
                 with self.assertRaisesRegex(SystemExit, 'debug-info reader failed.*exit 9'):
-                    state_frames.calls_of(Path(folder) / 'object.o')
+                    state_frames.calls_of(obj)
             self.assertEqual(list(cache.iterdir()), [])
 
     def test_debug_names_demangle_on_every_platform(self):
