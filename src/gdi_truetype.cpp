@@ -478,7 +478,7 @@ bool Evict()
     return false;
 }
 
-#ifdef NEO98_MOBILE
+#if (defined(NEO98_MOBILE) || defined(__APPLE__)) && !defined(NEO98_TEST_UNCACHED_FONT)
 // The FNT header needs the 256 ANSI advances. Entry 25, mode 4 takes
 // the same Unicode table as entry 30. Setting the high bit instead asks
 // it to measure the entire font (over 22,000 glyphs for SimSun).
@@ -725,7 +725,7 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
     const unsigned short *ansi = nullptr;
     unsigned short *advances = nullptr;
     const bool selected = !describe && face->glyphs && Select(*font, nullptr);
-#ifdef NEO98_MOBILE
+#if (defined(NEO98_MOBILE) || defined(__APPLE__)) && !defined(NEO98_TEST_UNCACHED_FONT)
     if (selected && have_indices) ansi = MeasureAnsi(*font);
 #endif
     if (selected && !ansi)

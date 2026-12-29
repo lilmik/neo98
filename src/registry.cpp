@@ -109,7 +109,7 @@ InitializedSystem &SystemState()
 Store &System() { return *SystemState().store; }
 U SystemInitializationError() { return SystemState().error; }
 
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
 // Replaying a populated system's journal opens the same paths many times.
 // Keep the original sibling list for RegEnumKey and remember its tail so
 // inserting thousands of keys under Classes does not rescan it either.
@@ -204,7 +204,7 @@ U Store::Attach(U parent, const char *name)
     n.used = true;
     n.parent = parent;
     n.name = name;
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     if (child_index)
     {
         if (child_index->Attach(nodes, index)) return index;
@@ -440,7 +440,7 @@ U Store::Import()
 #endif
 Store::Store()
 {
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     child_index = new (std::nothrow) ChildIndex;
 #endif
     // The installed hives decide the first size; guest writes add blocks.
@@ -471,7 +471,7 @@ Store::Store()
 }
 Store::~Store()
 {
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     delete child_index;
 #endif
     for (U i = 0; i < next_value; ++i)
@@ -532,7 +532,7 @@ U Store::Anchor(const char *path) const
 }
 U Store::Child(U parent, const char *name) const
 {
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     if (child_index) return child_index->Find(nodes, parent, name);
 #endif
     for (U i = nodes[parent].child; i != Missing; i = nodes[i].sibling)
@@ -775,7 +775,7 @@ void Store::Unlink(U node)
     }
     if (*link == node)
         *link = nodes[node].sibling;
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     if (child_index) child_index->Unlink(nodes, parent, node, previous);
 #endif
     nodes[node].sibling = Missing;

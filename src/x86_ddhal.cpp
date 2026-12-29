@@ -26,7 +26,7 @@
 // screen space.
 // The numbers and their sources are in src/win98_ddhal.h.
 #include "win98_ddhal.h"
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
 #include "ddraw_keyed_row.h"
 #endif
 #include "direct3d_state.h"
@@ -181,7 +181,7 @@ struct Application::HalSurface
 {
     unsigned handle = 0, lcl = 0, local = 0, generation = 1, palette = 0;
     bool legacy_handle = false;
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     // Unlock carries no access flags. Only a single, paired read-only lock
     // may preserve the converted texture. Overlapping locks are conservative.
     bool single_read_lock = false;
@@ -2331,7 +2331,7 @@ unsigned Application::HalLock(unsigned data)
     }
     // DDLOCK_READONLY promises no writes. GetDC also takes this path.
     const unsigned lock_flags = ok ? Read32(data + D::LockFlags) : 0;
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     // Reject conflicting WRITEONLY, NOOVERWRITE and DISCARDCONTENTS.
     const bool read_only = (lock_flags & (0x10 | 0x20 | 0x1000 | 0x2000)) == 0x10;
 #else
@@ -2339,7 +2339,7 @@ unsigned Application::HalLock(unsigned data)
 #endif
     if (auto *s = HalSurfaceByLcl(lcl))
     {
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
         if (s->active_locks != ~0u) ++s->active_locks;
         s->single_read_lock = read_only && s->active_locks == 1 &&
             !screen && view.bits && !view.depth && !s->shadow &&
@@ -2388,7 +2388,7 @@ unsigned Application::HalUnlock(unsigned data)
     const unsigned lcl = Read32(data + D::Surface);
     if (auto *s = HalSurfaceByLcl(lcl))
     {
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
         const bool preserve = s->single_read_lock && s->active_locks == 1;
         s->single_read_lock = false;
         if (s->active_locks) --s->active_locks;
@@ -3053,7 +3053,7 @@ unsigned Application::HalBlt(unsigned data)
                             memcpy(d, s, size_t(cr.Width()) * size_t(src.bytes));
                             continue;
                         }
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
                         // The row is clipped and an in-place move already reads
                         // a snapshot. Keep packed 24-bit and stretches below.
                         switch (src.bytes)

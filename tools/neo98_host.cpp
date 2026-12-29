@@ -922,6 +922,7 @@ static const char *printer_output = "build/print-output";
 // the rest of main reads; options given by hand come last and win.
 static bool app_mode = false;
 static HostSettings::Settings settings;
+static bool package_drive_d = false;
 // --- The game machine (tools/host_game_machine.h) ---
 // Not empty: this host runs the game machine of that folder. Its settings
 // are the settings.ini in the folder, its program is the game and not the
@@ -1297,6 +1298,18 @@ static std::vector<std::string> AppCommandLine(int argc, char **argv, std::strin
     // tree and drive are one folder, and HostVolume::Mount drops the tree.
     const bool game = !game_machine_folder.empty();
     const std::string tree = HostSettings::DriveC(game ? settings.game_source : machine);
+    // A system package can own its D: alongside C:. Never expose an
+    // arbitrary sibling of a loose C: drive, or persist this as a global disk.
+    if (!game && !letters[3] && settings.drives[3].empty() && HostSettings::Parent(tree) + "/C" == tree) {
+        const std::string root = HostSettings::Parent(tree);
+        struct stat marker{}, disk{};
+        if (!lstat((root + "/.neo98-package-d").c_str(), &marker) && S_ISREG(marker.st_mode) &&
+            !lstat((root + "/D").c_str(), &disk) && S_ISDIR(disk.st_mode)) {
+            rest.push_back(settings.drives_readonly ? "--drive-readonly" : "--drive");
+            rest.push_back("D=" + root + "/D");
+            package_drive_d = true;
+        }
+    }
     const std::string drive_c = game ? HostGameMachine::Layer(game_machine_folder) : tree;
     std::vector<std::string> line{argv[0], "-", "C:\\WINDOWS\\FONTS\\VGAFIX.FON",
                                   "--exe", "C:\\WINDOWS\\EXPLORER.EXE", "--quiet",
@@ -3317,7 +3330,7 @@ int main(int real_argc, char **real_argv)
         setenv("NEO98_GAME_OPEN_DONE", "1", 1);
     }
     // D: mounted for an opened file shows in the menu and is not a setting.
-    bool drive_d_session = false;
+    bool drive_d_session = package_drive_d;
     // Cmd+X, Cmd+C and Cmd+V reach the guest as Ctrl+X, Ctrl+C and Ctrl+V.
     // The Command key is the guest's Windows key and went down there when
     // the person pressed it; from the chord until Command is released the

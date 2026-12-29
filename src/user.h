@@ -900,16 +900,9 @@ bool ScreenModeActive();   // An application mode is active; USER still paints v
 void SetExclusiveMode(bool enter);
 bool ExclusiveMode();
 unsigned ExclusiveProcess();   // Exclusive-mode process, or zero.
-// The mobile host presents a single exclusive surface. A regular desktop
-// (including the desktop host's separate native windows) has no such filter.
-inline unsigned IsolatedDisplayProcess()
-{
-#ifdef NEO98_MOBILE
-    return ExclusiveProcess();
-#else
-    return 0;
-#endif
-}
+// An exclusive game owns the single guest display. Separate native
+// windows in the Mac seamless view keep their own input and drawing.
+unsigned IsolatedDisplayProcess();
 // The Win98 Close Program thread runs while application threads are frozen.
 void SetSystemInputThread(unsigned thread);
 unsigned SystemInputThread();

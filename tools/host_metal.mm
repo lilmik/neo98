@@ -26,10 +26,8 @@
 #include "../src/gpu_backend.h"
 #include "../src/d3d_shader_msl.h"
 #include "host_metal_glide.h"
-#ifdef NEO98_MOBILE
 #include "host_metal_shared.h"
 #include "host_metal_dxt.h"
-#endif
 #ifdef NEO98_DEVICE_TESTING
 #include "MobileProfile.h"
 #endif
@@ -1117,13 +1115,11 @@ class MetalBackend final : public Gpu::Backend
         name_text = std::string("Metal ") + device.name.UTF8String;
         // DXT1 to DXT5 are BC1 to BC3; Apple GPUs sample them since macOS 11.
         if (@available(iOS 16.4, macOS 11.0, *)) compressed = device.supportsBCTextureCompression;
-#ifdef NEO98_MOBILE
 #if TARGET_OS_OSX
         // Exercise the iPad path in the macOS mobile-core tests.
         if (getenv("NEO98_METAL_DECODE_DXT")) compressed = false;
 #endif
         if (!compressed) decode_dxt = dxt_decoder.Open(device);
-#endif
         return vertex_function && fragment_function && vertex_flat && fragment_flat && vertex_tnl && vertex_tnl_flat &&
                vertex_clip && vertex_clip_flat &&
                fragment_w && fragment_flat_w && fragment_unmasked && fragment_flat_unmasked &&
@@ -1131,11 +1127,7 @@ class MetalBackend final : public Gpu::Backend
     }
     const char *Name() const override { return name_text.c_str(); }
     bool CompressedTextures() const override {
-#ifdef NEO98_MOBILE
         return compressed || decode_dxt;
-#else
-        return compressed;
-#endif
     }
     bool SignedByteTextures() const override { return true; }
     // NEO98_D3D_NO_TNL=1 hides the transform-and-lighting device, so a
@@ -1281,9 +1273,7 @@ class MetalBackend final : public Gpu::Backend
         [encoder setCullMode:MTLCullModeNone];
         [encoder setTriangleFillMode:MTLTriangleFillModeFill];
         [encoder setDepthBias:0 slopeScale:0 clamp:0];
-#ifdef NEO98_MOBILE
         draw_bytes_valid = false;
-#endif
         [encoder setVertexBytes:&u length:sizeof u atIndex:1];
         [encoder setFragmentBytes:&u length:sizeof u atIndex:0];
         MTLViewport whole = {0, 0, double(current_target.width), double(current_target.height), 0, 1};
@@ -1621,7 +1611,6 @@ class MetalBackend final : public Gpu::Backend
         // steps; Metal's bias adds to the depth, so it is negative here.
         const unsigned zbias = state.render[RS::ZBias] & 15;
         [encoder setDepthBias:zbias ? -8.0f * float(zbias) : 0.0f slopeScale:0.0f clamp:0.0f];
-#ifdef NEO98_MOBILE
 #ifdef NEO98_DEVICE_TESTING
         MobileProfile::uniformRequested += sizeof vu + sizeof fu;
 #endif
@@ -1642,10 +1631,6 @@ class MetalBackend final : public Gpu::Backend
             [encoder setFragmentBytes:&fu length:sizeof fu atIndex:0];
         }
         draw_bytes_valid = true;
-#else
-        [encoder setVertexBytes:&vu length:sizeof vu atIndex:1];
-        [encoder setFragmentBytes:&fu length:sizeof fu atIndex:0];
-#endif
         // The vertices, copied into a buffer of this batch.
         const size_t bytes = size_t(draw.vertex_count) * draw.stride;
         if (!bytes) return;
@@ -1786,10 +1771,8 @@ class MetalBackend final : public Gpu::Backend
         }
         [encoder endEncoding];
         encoder = nil;
-#ifdef NEO98_MOBILE
         bindings = {};
         draw_bytes_valid = false;
-#endif
         RetireArenas(command_buffer);
         // The picture stays on the GPU; Sync brings it into the bytes when
         // the CPU looks. The queue runs the buffers in order, so waiting for
@@ -2041,7 +2024,6 @@ class MetalBackend final : public Gpu::Backend
             else ++it;
         for (auto it = depths.begin(); it != depths.end();)
             if (overlaps(it->second.surface)) it = depths.erase(it); else ++it;
-#ifdef NEO98_MOBILE
         // A released allocation may also back a mip or a secondary cube
         // face. Removing its texture can remove several adjacent entries.
         for (;;)
@@ -2050,13 +2032,6 @@ class MetalBackend final : public Gpu::Backend
             if (it == texture_users.end() || it->first - base >= bytes) break;
             ForgetTexture(it->second);
         }
-#else
-        for (auto it = textures.begin(); it != textures.end();)
-        {
-            const auto address = reinterpret_cast<uintptr_t>(it->second.bits);
-            if (address >= base && address - base < bytes) it = textures.erase(it); else ++it;
-        }
-#endif
     }
 
     void Forget(unsigned owner, unsigned handle) override
@@ -2234,9 +2209,7 @@ class MetalBackend final : public Gpu::Backend
         fu.tests[3] = g.depth_mode;
         fu.depth[0] = g.depth_bias;
         for (unsigned i = 0; i < 64; ++i) fu.fog_table[i] = float(g.fog_table[i]);
-#ifdef NEO98_MOBILE
         draw_bytes_valid = false;
-#endif
         [encoder setVertexBytes:&vu length:sizeof vu atIndex:1];
         [encoder setFragmentBytes:&fu length:sizeof fu atIndex:0];
         NSUInteger offset = 0;
@@ -2248,7 +2221,6 @@ class MetalBackend final : public Gpu::Backend
     }
 
   private:
-#ifdef NEO98_MOBILE
     // Track the actual Metal objects bound to this encoder. Clear quads
     // and Glide write some of the same slots. Flush releases all the
     // cached objects before another pass can reuse any guest handle.
@@ -2280,38 +2252,28 @@ class MetalBackend final : public Gpu::Backend
         slot = value;
         return true;
     }
-#endif
     void BindPipeline(id<MTLRenderPipelineState> pipeline)
     {
-#ifdef NEO98_MOBILE
         if (!BindingChanged(bindings.pipeline, pipeline)) return;
-#endif
         [encoder setRenderPipelineState:pipeline];
     }
     void BindDepth(id<MTLDepthStencilState> depth)
     {
-#ifdef NEO98_MOBILE
         if (!BindingChanged(bindings.depth, depth)) return;
-#endif
         [encoder setDepthStencilState:depth];
     }
     void BindTexture(unsigned index, id<MTLTexture> texture)
     {
-#ifdef NEO98_MOBILE
         if (!BindingChanged(bindings.textures[index], texture)) return;
-#endif
         [encoder setFragmentTexture:texture atIndex:index];
     }
     void BindSampler(unsigned index, id<MTLSamplerState> sampler)
     {
-#ifdef NEO98_MOBILE
         if (!BindingChanged(bindings.samplers[index], sampler)) return;
-#endif
         [encoder setFragmentSamplerState:sampler atIndex:index];
     }
     void BindVertices(id<MTLBuffer> buffer, NSUInteger offset)
     {
-#ifdef NEO98_MOBILE
         if (buffer && bindings.vertices == buffer)
         {
 #ifdef NEO98_DEVICE_TESTING
@@ -2321,7 +2283,6 @@ class MetalBackend final : public Gpu::Backend
             return;
         }
         bindings.vertices = buffer;
-#endif
         [encoder setVertexBuffer:buffer offset:offset atIndex:0];
     }
 
@@ -2361,7 +2322,6 @@ class MetalBackend final : public Gpu::Backend
         unsigned levels = 0, fourcc = 0;
     };
 
-#ifdef NEO98_MOBILE
     // A CPU write usually touches none of the converted textures. Index
     // each backing address by the same owner/handle key as the upload.
     // The set coalesces repeated mip pointers in a single guest texture.
@@ -2372,21 +2332,17 @@ class MetalBackend final : public Gpu::Backend
         for (const auto *bits : entry.sources)
             texture_users.erase({reinterpret_cast<uintptr_t>(bits), key});
     }
-#endif
 
     void ForgetTexture(unsigned long long key)
     {
         const auto found = textures.find(key);
         if (found == textures.end()) return;
-#ifdef NEO98_MOBILE
         UntrackTexture(key, found->second);
-#endif
         textures.erase(found);
     }
 
     void InvalidateTextures(const unsigned char *bits)
     {
-#ifdef NEO98_MOBILE
         const auto address = reinterpret_cast<uintptr_t>(bits);
 #ifdef NEO98_DEVICE_TESTING
         ++MobileProfile::sourceChecks;
@@ -2399,11 +2355,6 @@ class MetalBackend final : public Gpu::Backend
 #endif
             textures.find(it->second)->second.texture = nil;
         }
-#else
-        for (auto &entry : textures)
-            if (std::find(entry.second.sources.begin(), entry.second.sources.end(), bits) != entry.second.sources.end())
-                entry.second.texture = nil;
-#endif
     }
 
     // Both APIs stop at 1x1x1. Surface::level_count excludes level zero;
@@ -2515,7 +2466,6 @@ class MetalBackend final : public Gpu::Backend
     // cards of the time did.
     id<MTLTexture> CompressedTexture(const Surface &s, CachedTexture &entry)
     {
-#ifdef NEO98_MOBILE
         if (decode_dxt) {
             entry.texture = dxt_decoder.Upload(queue, s, MipLevels(s));
             entry.width = s.width;
@@ -2526,7 +2476,6 @@ class MetalBackend final : public Gpu::Backend
             entry.hash = s.faces ? 1 : 0;
             return entry.texture;
         }
-#endif
         if (!compressed) return nil;
         const unsigned c = s.fourcc & 0xff000000u;
         MTLPixelFormat format;
@@ -2695,9 +2644,7 @@ class MetalBackend final : public Gpu::Backend
         entry.bits = s.bits;
         if (s.faces || s.level_count || entry.sources.size() != 1 || entry.sources.front() != s.bits)
         {
-#ifdef NEO98_MOBILE
             UntrackTexture(key, entry);
-#endif
             entry.sources.clear();
             auto remember = [&](const Surface &face) {
                 entry.sources.push_back(face.bits);
@@ -2705,10 +2652,8 @@ class MetalBackend final : public Gpu::Backend
             };
             if (s.faces) for (unsigned i = 0; i < 6; ++i) remember(s.faces[i]);
             else remember(s);
-#ifdef NEO98_MOBILE
             for (const auto *bits : entry.sources)
                 texture_users.emplace(reinterpret_cast<uintptr_t>(bits), key);
-#endif
         }
         if (s.fourcc) return CompressedTexture(s, entry);
         if (s.faces) return CubeTexture(s, entry);
@@ -3295,10 +3240,8 @@ class MetalBackend final : public Gpu::Backend
     std::map<unsigned, id<MTLSamplerState>> samplers;
     std::string name_text;
     bool compressed = false;
-#ifdef NEO98_MOBILE
     HostMetal::DxtDecoder dxt_decoder;
     bool decode_dxt = false;
-#endif
     id<MTLFunction> glide_vertex, glide_fragment;
     id<MTLTexture> glide_blank;
     bool glide_failed = false;

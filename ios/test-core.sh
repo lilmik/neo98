@@ -63,7 +63,7 @@ xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -Isrc -Itools tools/
 # An installed system is optional. Mount a disposable copy, including its
 # registry journal, so the test cannot leave changes in the supplied drive.
 if [ -n "${NEO98_TEST_DRIVE:-}" ]; then
-    build_display_test test_font_widths -UNEO98_MOBILE src/gdi_truetype.cpp
+    build_display_test test_font_widths -DNEO98_TEST_UNCACHED_FONT src/gdi_truetype.cpp
     mv "$out/test_font_widths" "$out/test_font_original"
     build_display_test test_font_widths
     build_display_test test_display_session

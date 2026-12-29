@@ -152,7 +152,6 @@ static void TestFragmentCoverage(Gpu::Backend &gpu)
     for (auto *s : {&target, &tex}) gpu.Release(s->surface.bits, s->pixels.size() * 4);
 }
 
-#ifdef NEO98_MOBILE
 static void TestTextureSources(Gpu::Backend &gpu)
 {
     // Two guest processes use the same handle number and share one mip.
@@ -204,6 +203,7 @@ static void TestTextureSources(Gpu::Backend &gpu)
     gpu.Sync(next.surface, true);
 }
 
+#ifdef NEO98_MOBILE
 static void TestShaderLifetime(Gpu::Backend &gpu)
 {
     // Simulate two independent shader namespaces. Reuse the same numeric key
@@ -376,8 +376,8 @@ int main(int argc, char **argv)
     if (merged) {
         ColorRoundTrip(gpu);
         TestFragmentCoverage(gpu);
-#ifdef NEO98_MOBILE
         TestTextureSources(gpu);
+#ifdef NEO98_MOBILE
         TestShaderLifetime(gpu);
 #endif
     }

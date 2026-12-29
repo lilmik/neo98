@@ -372,6 +372,16 @@ void SetExclusiveMode(bool enter)
 }
 bool ExclusiveMode() { return exclusive_mode; }
 unsigned ExclusiveProcess() { return exclusive_mode ? exclusive_process : 0; }
+unsigned IsolatedDisplayProcess()
+{
+#ifdef NEO98_MOBILE
+    return ExclusiveProcess();
+#elif defined(__APPLE__)
+    return frame_follows_mode ? 0 : ExclusiveProcess();
+#else
+    return 0;
+#endif
+}
 // A DirectDraw primary-surface lock gives the caller access to display pixels
 // until Unlock. Windows 98 holds Win16Mutex for this interval. Here the
 // session lock blocks other threads only when they access display pixels

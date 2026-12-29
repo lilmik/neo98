@@ -136,6 +136,32 @@ class SystemPackage(unittest.TestCase):
         self.assertFalse(self.archive.exists())
         self.assertFalse(list(self.root.glob('.neo98-export-*')))
 
+    def test_game_drive_round_trip(self):
+        self.export()
+        win98_import.import_machine(self.archive, self.target)
+        base = self.target.parent
+        (base / 'D').mkdir()
+        (base / 'D' / 'save.dat').write_bytes(b'game')
+        self.assertIsNone(package.package_drive_d(self.target))
+        (base / package.PACKAGE_D).touch()
+        with self.assertRaises(RuntimeError):
+            package.export_machine(self.target, base / 'D/game.zip')
+        game = self.root / 'game.zip'
+        package.export_machine(self.target, game)
+        fresh = self.root / 'fresh'
+        win98_import.import_machine(game, fresh / 'C')
+        self.assertEqual(package.package_drive_d(fresh / 'C'), fresh / 'D')
+        self.assertEqual((fresh / 'D/save.dat').read_bytes(), b'game')
+        existing = self.root / 'existing'
+        (existing / 'D').mkdir(parents=True)
+        with self.assertRaises(RuntimeError):
+            win98_import.import_machine(game, existing / 'C')
+        self.assertFalse((existing / 'C').exists())
+        self.assertEqual(list((existing / 'D').iterdir()), [])
+        (existing / 'D').rmdir()
+        win98_import.import_machine(game, existing / 'C')
+        self.assertEqual((existing / 'D/save.dat').read_bytes(), b'game')
+
     def test_no_hard_links(self):
         with patch.object(os, 'link', side_effect=OSError(errno.ENOTSUP, 'unsupported')):
             self.export()

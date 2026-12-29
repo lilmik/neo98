@@ -166,6 +166,10 @@ def import_machine(source, target):
             if isinstance(record, dict) and 'registry_journal' in record:
                 record['registry_journal'] = str(win98_c.journal(target))
                 marker.write_text(json.dumps(record, indent=2) + '\n')
+        disk = temporary / 'D'
+        marker_d = temporary / win98_package.PACKAGE_D
+        if disk.is_dir() and target.name != 'C':
+            raise RuntimeError('Choose a machine folder with C and D for this package.')
         if new_system:
             if os.path.lexists(target.parent):
                 raise RuntimeError(f'Destination already exists: {target.parent}')
@@ -174,10 +178,23 @@ def import_machine(source, target):
             if os.path.lexists(target) or os.path.lexists(win98_c.journal(target)):
                 raise RuntimeError(f'Destination already exists: {target}')
             have_journal = journal.is_file()
+            moved_disk = False
+            moved_marker = False
             try:
+                if disk.is_dir():
+                    if os.path.lexists(target.parent / 'D') or os.path.lexists(target.parent / marker_d.name):
+                        raise RuntimeError('Destination already has a drive D:.')
+                    os.rename(disk, target.parent / 'D')
+                    moved_disk = True
+                    os.rename(marker_d, target.parent / marker_d.name)
+                    moved_marker = True
                 if have_journal: os.rename(journal, win98_c.journal(target))
                 os.rename(staging, target)
             except BaseException:
+                if moved_marker and staging.exists():
+                    os.rename(target.parent / marker_d.name, marker_d)
+                if moved_disk and staging.exists():
+                    os.rename(target.parent / 'D', disk)
                 if have_journal and staging.exists() and not journal.exists() and win98_c.journal(target).is_file():
                     os.rename(win98_c.journal(target), journal)
                 raise

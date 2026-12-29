@@ -306,7 +306,7 @@ void Application::StartCloseProgramRequest()
 void Application::CloseProgramDialog()
 {
     close_program_thread_id = ThreadId();
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     DinputReleaseForDialog();
     User::SetSystemInputThread(close_program_thread_id);
 #endif
@@ -345,7 +345,7 @@ void Application::CloseProgramDialog()
 }
 unsigned Application::FinishCloseProgramDialog(unsigned answer, unsigned previous)
 {
-#ifdef NEO98_MOBILE
+#if defined(NEO98_MOBILE) || defined(__APPLE__)
     User::SetSystemInputThread(0);
 #endif
     close_program_window = 0;

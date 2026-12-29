@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Offline Neo98 system packages. A ZIP contains one C/, its optional
-C.registry journal and a versioned manifest. Checksums detect accidental
+"""Offline Neo98 system packages. A ZIP contains one C/, optional D/ and
+C.registry, and a versioned manifest. Checksums detect accidental
 damage, not the authenticity of programs. Only import trusted systems.
 """
 import errno
@@ -24,6 +24,19 @@ FORMAT = 'neo98-system'
 VERSION = 1
 MAX_MANIFEST = 64 << 20
 CHUNK = 1 << 20
+PACKAGE_D = '.neo98-package-d'
+
+
+def package_drive_d(drive):
+    # Only a disk restored with this system belongs in its backup. Never
+    # infer ownership from a neighbouring directory or a global host mount.
+    marker = drive.parent / PACKAGE_D
+    if drive.name != 'C' or marker.is_symlink() or not marker.is_file():
+        return None
+    disk = drive.parent / 'D'
+    if disk.is_symlink() or not disk.is_dir():
+        raise RuntimeError('Missing or invalid packaged drive D:.')
+    return disk
 
 # HoldsWindows in tools/host_setup.mm looks for the same files.
 REQUIRED = ('WINDOWS/EXPLORER.EXE', 'WINDOWS/SYSTEM.DAT', 'WINDOWS/USER.DAT', 'WINDOWS/FONTS/VGAFIX.FON')
@@ -88,6 +101,9 @@ def contents(drive):
             raise RuntimeError(f'Cannot export a link or special file: {name}')
 
     yield from visit(drive, 'C')
+    disk = package_drive_d(drive)
+    if disk:
+        yield from visit(disk, 'D')
     journal = win98_c.journal(drive)
     if os.path.lexists(journal):
         if not stat.S_ISREG(journal.lstat().st_mode):
@@ -140,6 +156,9 @@ def export_machine(drive, output):
         raise RuntimeError('Choose an installed Neo98 drive C:.')
     if output.resolve().is_relative_to(drive):
         raise RuntimeError('Save the package outside drive C:.')
+    disk = package_drive_d(drive)
+    if disk and output.resolve().is_relative_to(disk):
+        raise RuntimeError('Save the package outside drive D:.')
     if os.path.lexists(output):
         raise RuntimeError('The package already exists. Choose another name.')
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -187,9 +206,11 @@ def unpack_package(archive, destination):
     entries = data['entries']
     if set(entries) != set(archive.namelist()) - {MANIFEST} or 'C/' not in entries:
         raise RuntimeError('The system package is incomplete.')
+    if any(name.startswith('D/') for name in entries):
+        (destination / PACKAGE_D).touch(mode=0o600, exist_ok=False)
     directories = []
     for count, (name, entry) in enumerate(entries.items(), 1):
-        if (not (name.startswith('C/') or name == 'C.registry') or not isinstance(entry, dict)
+        if (not (name.startswith(('C/', 'D/')) or name == 'C.registry') or not isinstance(entry, dict)
                 or not isinstance(entry.get('mtime_ns'), int)):
             raise RuntimeError('Invalid system package entry.')
         path = destination / name
