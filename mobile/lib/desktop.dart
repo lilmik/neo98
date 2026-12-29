@@ -361,7 +361,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                         child: Text(Program.groups[group] ?? '打开程序',
                             style: Theme.of(context).textTheme.titleLarge)),
                     for (final app in apps)
-                      item(app.id, app.name, _icon(app.id)),
+                      item(app.id, app.name, _icon(app.id, app.group)),
                     if (group.isEmpty)
                       for (final entry in Program.groups.entries)
                         if (model.programs.any((p) => p.group == entry.key))
@@ -379,7 +379,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     }
   }
 
-  IconData _icon(String id) => switch (id) {
+  IconData _icon(String id, [String group = '']) => switch (id) {
         'dos' => Icons.terminal,
         'calc' => Icons.calculate_outlined,
         'paint' => Icons.palette_outlined,
@@ -389,14 +389,14 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         'demo3d' => Icons.view_in_ar,
         'check' || 'gameFiles' => Icons.terminal,
         'office' => Icons.business_center_outlined,
-        'games' || 'elemarts' || 'ekd' || 'pal98' || 'shin' || 'shintw' =>
-          Icons.sports_esports_outlined,
+        'games' => Icons.sports_esports_outlined,
         'web' || 'ie' || 'retrozilla' => Icons.public,
         'excel' => Icons.table_chart_outlined,
         'powerpoint' => Icons.slideshow,
         'outlook' => Icons.mail_outline,
         'access' => Icons.storage,
         'mines' => Icons.flag_outlined,
+        _ when group == 'games' => Icons.sports_esports_outlined,
         _ => Icons.description_outlined,
       };
 

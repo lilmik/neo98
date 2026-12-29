@@ -2243,6 +2243,7 @@ private:
     void DosVmRepaint();
     void FreeDosVm();
     bool DosVmProcess() const;
+    bool DosVmGraphicsActive() const;
     // The picture the DOS window shows, in the machine's pixels, and one for
     // it to show until the machine draws again.
     bool DosVmPicture(const unsigned *&pixels, unsigned &width, unsigned &height) const;

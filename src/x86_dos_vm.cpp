@@ -366,6 +366,13 @@ constexpr ScreenExtent ScreenWidth{true}, ScreenHeight{false};
 
 bool Application::DosVmProcess() const { return dos_vm != nullptr; }
 
+bool Application::DosVmGraphicsActive() const
+{
+    // Text geometry is reported even for a full-screen command prompt.
+    return dos_vm && dos_vm->session && !dos_vm->finished && dos_vm->raw &&
+           dos_vm->window == User::GetForegroundWindow() && !dos_vm->text_columns && !dos_vm->text_rows;
+}
+
 // The Windows folder in its DOS spelling, "C:\WINDOWS": windir of the
 // session (docs/ENVIRONMENT.md).
 void Application::DosVmWindowsFolder(char (&out)[260])

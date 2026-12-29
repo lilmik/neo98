@@ -368,6 +368,24 @@ void main() {
     expect(port.args('program'), ['ekd']);
   });
 
+  testWidgets('the original SWD starts via its sound driver batch file',
+      (t) async {
+    final port = FakePort();
+    port.state['programs'] = ['swd', 'swd2', 'swda'];
+    await show(t, fake: port, desktop: true);
+    await t.tap(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('游戏'));
+    await t.pumpAndSettle();
+    expect(find.text('轩辕剑贰'), findsOneWidget);
+    expect(find.text('轩辕剑外传·枫之舞'), findsOneWidget);
+    expect(find.text('魔法少年'), findsNothing);
+    await t.tap(find.text('轩辕剑'));
+    await t.pumpAndSettle();
+    expect(port.args('program'), ['swd']);
+    expect(Program.all.firstWhere((p) => p.id == 'swd').file, 'D:/SWD/Play.bat');
+  });
+
   testWidgets('status-bar tap cannot close a new iPad sheet', (t) async {
     t.view.padding = const FakeViewPadding(top: 32);
     addTearDown(t.view.resetPadding);

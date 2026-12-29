@@ -22,6 +22,23 @@ def game_link(folder, program, size, drive='D'):
     return shortcut(f'{drive}:\\{folder}\\{program}', f'{drive}:\\{folder}', program, depth=None, item_list=ids)
 
 
+def matching_pif(program, path):
+    """Keep a DOS program's launch settings when creating a desktop entry."""
+    pif = program.with_name(program.stem.upper() + '.PIF')
+    if pif.is_symlink() or not pif.is_file() or pif.stat().st_size > 0x1000:
+        return None
+    data = pif.read_bytes()
+    # Standard PIF header fields, as read by src/win98_pifmgr.h. Only use
+    # absolute paths so a copy in a different directory still works.
+    if not data.startswith(b'MICROSOFT PIFEX\0', 0x171):
+        return None
+    target = path.encode('ascii').lower()
+    if (data[0x24:0x63].split(b'\0', 1)[0].lower() == target and
+            data[0x65:0xa5].split(b'\0', 1)[0].lower() == target.rsplit(b'\\', 1)[0]):
+        return data
+    return None
+
+
 def move_link(source, games, title, target):
     """Keep the Explorer-generated ID list and any custom launch settings."""
     dest = games / (title + source.suffix)
@@ -60,11 +77,17 @@ def add_links(machine):
     for title, drive, folder, program in [
             ('仙剑奇侠传98', 'C', 'PAL98', 'PAL.EXE'),
             ('三国志英杰传', 'D', 'EKD', 'REKO3.COM'),
+            ('轩辕剑', 'D', 'SWD', 'Play.bat'),
+            ('轩辕剑贰', 'D', 'SWD2', 'SWD2.EXE'),
+            ('轩辕剑外传·枫之舞', 'D', 'SWDA', 'SWDA.EXE'),
             ('魔法少年', 'D', 'Elemarts', 'FT.exe'),
             ('蜡笔小新（粤语）', 'D', 'CHANGOO', 'SHIN.exe'),
             ('蜡笔小新（台配国语）', 'D', 'SHINTW', 'SHIN.exe')]:
         target = machine / drive / folder / program
         if (machine / drive).is_symlink() or not target.is_file():
+            continue
+        if folder == 'SWD' and not all((target.parent / name).is_file()
+                                       for name in ('ASMDRV.EXE', 'RPG.EXE')):
             continue
         if folder == 'Elemarts' and not all((target.parent / name).is_file()
                                             for name in ('Arts.dat', 'game00.dat', 'game01.dat')):
@@ -78,8 +101,13 @@ def add_links(machine):
             if not move_link(source, games, title, path):
                 continue
         else:
-            link = game_link(folder, program, target.stat().st_size, drive)
-            with (games / (title + '.lnk')).open('xb') as out:
+            # Explorer can consume the first double click just converting a
+            # DOS link to a PIF. Start with the working PIF when available.
+            link = matching_pif(target, path) if folder in ('EKD', 'SWD', 'SWD2', 'SWDA') else None
+            suffix = '.pif' if link else '.lnk'
+            if not link:
+                link = game_link(folder, program, target.stat().st_size, drive)
+            with (games / (title + suffix)).open('xb') as out:
                 out.write(link)
         print(f'{title} → {path}')
 

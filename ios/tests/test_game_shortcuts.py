@@ -11,6 +11,40 @@ from game_shortcuts import add_links, game_link  # noqa: E402
 
 
 class GameShortcuts(unittest.TestCase):
+    def test_dos_entries_use_matching_pifs_and_keep_user_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            machine = Path(tmp)
+            desktop = machine / 'C/WINDOWS/Desktop'
+            desktop.mkdir(parents=True)
+            games = desktop / '游戏'
+            for name in ('SWD/Play.bat', 'SWD/RPG.EXE', 'SWD2/SWD2.EXE', 'SWDA/SWDA.EXE'):
+                program = machine / 'D' / name
+                program.parent.mkdir(parents=True, exist_ok=True)
+                program.touch()
+
+            def pif(command, directory):
+                header = bytearray(0x171)
+                header[0x24:0x24 + len(command)] = command
+                header[0x65:0x65 + len(directory)] = directory
+                return bytes(header) + b'MICROSOFT PIFEX\0' + bytes(6)
+
+            play = pif(br'D:\SWD\PLAY.BAT', br'D:\SWD')
+            (machine / 'D/SWD/PLAY.PIF').write_bytes(play)
+            (machine / 'D/SWD2/SWD2.PIF').write_bytes(pif(br'D:\SWD2\SWD2.EXE', br'D:\WRONG'))
+            (machine / 'D/SWDA/SWDA.PIF').write_bytes(pif(br'D:\SWDA\OTHER.EXE', br'D:\SWDA'))
+            add_links(machine)
+            self.assertEqual(len(list(games.iterdir())), 2)
+            self.assertIn(br'D:\SWD2\SWD2.EXE', (games / '轩辕剑贰.lnk').read_bytes())
+            self.assertIn(br'D:\SWDA\SWDA.EXE', (games / '轩辕剑外传·枫之舞.lnk').read_bytes())
+            (machine / 'D/SWD/ASMDRV.EXE').touch()
+            add_links(machine)
+            first = games / '轩辕剑.pif'
+            self.assertEqual(first.read_bytes(), play)
+            first.write_bytes(b'custom settings')
+            add_links(machine)
+            self.assertEqual(first.read_bytes(), b'custom settings')
+            self.assertEqual(len(list(games.iterdir())), 3)
+
     def test_cross_drive_and_existing_links(self):
         with tempfile.TemporaryDirectory() as tmp:
             machine = Path(tmp)

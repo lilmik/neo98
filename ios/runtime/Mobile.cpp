@@ -84,8 +84,8 @@ UsbKeys::Key physicalKey(unsigned vk) {
     }
     return {};
 }
-// Polling DirectInput between two pumps must see the down state. Keep the
-// ordinary text and shortcut paths unchanged, including inside DOS.
+// Polling games must see the down state between pumps. Text input and
+// shortcuts still use immediate taps, including at the DOS prompt.
 using GameClock = std::chrono::steady_clock;
 HardwareKeyboard hardware;
 VolumeKeys volumeKeys;
@@ -443,12 +443,15 @@ void neo98_key(unsigned key, unsigned modifiers) {
         guestSession->RequestTaskSwitch((modifiers & 1) != 0);
         return;
     }
-    // Fullscreen DirectDraw programs often poll DirectInput. A down/up
-    // pair in the same pump is invisible to an unbuffered keyboard.
+    // A DOS game polling scan codes can miss a down/up pair delivered in
+    // the same frame, just like a DirectDraw game polling DirectInput.
     if (!modifiers && (key == 13 || key == 27 || key == 32 || (key >= 37 && key <= 40)) &&
-        User::ExclusiveMode() && !User::SystemInputThread() && !dosWindow()) {
-        neo98_game_key(key);
-        return;
+        !User::SystemInputThread()) {
+        auto *target = static_cast<App *>(User::InputContext({}));
+        if (dosWindow() ? target && target->DosVmGraphicsActive() : User::ExclusiveMode()) {
+            neo98_game_key(key);
+            return;
+        }
     }
     tapKey(key, key == 13 ? '\r' : 0, modifiers);
 }
