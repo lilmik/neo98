@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
-// Local, opt-in debug view only. One arm64 Mac process and its iPad
-// simulator share a single frame and a bounded SPSC queue. No listener,
-// screen recording, system event tap, or access to the mounted C drive.
-#include <errno.h>
+// A private local queue for the Debug simulator. Carries only secondary
+// button phases and normalized iPad coordinates. No keys or image buffers.
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -14,29 +12,26 @@
 #include <unistd.h>
 
 enum {
-    N98Move = 1, N98Wheel, N98Key, N98Win, N98Release,
-    N98MaxSide = 4096, N98Capacity = 512,
-    N98Protocol = 0x4e390002
+    N98Down = 1, N98Drag, N98Up, N98Release,
+    N98Capacity = 128, N98Unit = 1000000, N98Protocol = 0x4e390003
 };
 typedef struct {
-    int32_t kind, x, y, buttons;
+    int32_t kind, x, y;
 } N98Input;
 typedef struct {
     uint32_t version, read, written, overflow;
-    uint64_t windowTime, guestTime;
-    uint32_t enabled, busy, serial, width, height;
-    // Followed by N98Capacity input entries and packed BGRA pixels.
+    uint64_t hostTime, guestTime;
+    uint32_t enabled, width, height;
+    N98Input events[N98Capacity];
 } N98Link;
-// The Darwin shared memory size is rounded up to a full arm64 page.
-#define N98_LINK_SIZE (16384u + N98MaxSide * N98MaxSide * 4u)
+// Darwin rounds a shared memory region up to an arm64 page.
+#define N98_LINK_SIZE 16384u
 #if defined(__cplusplus)
-static_assert(sizeof(N98Link) + sizeof(N98Input) * N98Capacity <= 16384u);
+static_assert(sizeof(N98Link) <= N98_LINK_SIZE);
 #endif
 #define n98_load(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #define n98_store(p, v) __atomic_store_n((p), (v), __ATOMIC_RELEASE)
 
-static inline N98Input *n98_events(N98Link *p) { return (N98Input *)(p + 1); }
-static inline void *n98_pixels(N98Link *p) { return n98_events(p) + N98Capacity; }
 static inline int n98_valid_name(const char *name) {
     return name && strlen(name) == 29 && !strncmp(name, "/n98-", 5) &&
            strspn(name + 5, "0123456789abcdef") == 24;
@@ -60,7 +55,7 @@ static inline N98Link *n98_map(const char *name, int create) {
     N98Link *p = (N98Link *)raw;
     if (create) {
         memset(p, 0, sizeof(*p));
-        n98_store(&p->windowTime, n98_now());
+        n98_store(&p->hostTime, n98_now());
         n98_store(&p->version, N98Protocol);
     } else {
         if (n98_load(&p->version) != N98Protocol || shm_unlink(name) != 0) {
@@ -74,7 +69,7 @@ static inline N98Link *n98_map(const char *name, int create) {
 }
 static inline void n98_close(N98Link *p, const char *name) {
     if (name) {
-        n98_store(&p->windowTime, 0);
+        n98_store(&p->hostTime, 0);
         if (!n98_load(&p->guestTime) && n98_valid_name(name)) shm_unlink(name);
     } else {
         n98_store(&p->enabled, 0);
@@ -82,8 +77,12 @@ static inline void n98_close(N98Link *p, const char *name) {
     }
     munmap(p, N98_LINK_SIZE);
 }
+static inline void n98_size(N98Link *p, uint32_t width, uint32_t height) {
+    n98_store(&p->width, width);
+    n98_store(&p->height, height);
+}
 static inline int n98_tick(N98Link *p, int enabled) {
-    uint64_t other = n98_load(&p->windowTime), now = n98_now();
+    uint64_t other = n98_load(&p->hostTime), now = n98_now();
     n98_store(&p->guestTime, now);
     n98_store(&p->enabled, enabled != 0);
     return other && (now < other || now - other < 3000000000ull);
@@ -91,11 +90,11 @@ static inline int n98_tick(N98Link *p, int enabled) {
 static inline int n98_push(N98Link *p, N98Input input) {
     uint32_t write = n98_load(&p->written);
     if (write - n98_load(&p->read) >= N98Capacity || n98_load(&p->overflow)) {
-        // Never leave a button or modifier latched if delivery stalls.
+        // Never leave the right button latched if delivery stalls.
         n98_store(&p->overflow, 1);
         return 0;
     }
-    n98_events(p)[write % N98Capacity] = input;
+    p->events[write % N98Capacity] = input;
     n98_store(&p->written, write + 1);
     return 1;
 }
@@ -104,27 +103,13 @@ static inline int n98_pop(N98Link *p, N98Input *input) {
         n98_store(&p->read, n98_load(&p->written));
         n98_store(&p->overflow, 0);
         input->kind = N98Release;
+        input->x = input->y = 0;
         return 1;
     }
     uint32_t read = n98_load(&p->read);
     if (read == n98_load(&p->written)) return 0;
-    *input = n98_events(p)[read % N98Capacity];
+    *input = p->events[read % N98Capacity];
+    memset(&p->events[read % N98Capacity], 0, sizeof(*input));
     n98_store(&p->read, read + 1);
-    return 1;
-}
-static inline int n98_lock(N98Link *p) {
-    return !__atomic_exchange_n(&p->busy, 1, __ATOMIC_ACQUIRE);
-}
-static inline void n98_unlock(N98Link *p) { n98_store(&p->busy, 0); }
-static inline int n98_frame(N98Link *p, const void *src, size_t stride, size_t width, size_t height) {
-    if (!src || !width || !height || width > N98MaxSide || height > N98MaxSide ||
-        stride < width * 4 || !n98_lock(p)) return 0;
-    p->width = (uint32_t)width;
-    p->height = (uint32_t)height;
-    uint8_t *dest = (uint8_t *)n98_pixels(p);
-    for (size_t i = 0; i < height; ++i)
-        memcpy(dest + i * width * 4, (const uint8_t *)src + i * stride, width * 4);
-    n98_store(&p->serial, p->serial + 1);
-    n98_unlock(p);
     return 1;
 }

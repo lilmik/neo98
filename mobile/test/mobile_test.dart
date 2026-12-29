@@ -92,6 +92,12 @@ Future<FakePort> show(WidgetTester tester,
   return port;
 }
 
+Future<void> relay(WidgetTester t, FakePort port, int phase, Offset point) {
+  final view = t.view.physicalSize / t.view.devicePixelRatio;
+  return port.callback!(
+      'simulatorRight', [phase, point.dx / view.width, point.dy / view.height]);
+}
+
 void main() {
   test('half-width input supports DOS paths, redirection and formulas', () {
     expect(halfWidthInput('ｄｉｒ　Ｃ：、目录、文件。txt》Ｃ：、a。txt'),
@@ -957,10 +963,104 @@ void main() {
     fake.state['test'] = ['--test-touchscreen'];
     final port = await show(t, desktop: true, fake: fake);
     expect(find.textContaining('长按右键'), findsOneWidget);
-    await t.longPressAt(t.getCenter(find.byType(Texture)));
+    final center = t.getCenter(find.byType(Texture));
+    await relay(t, port, 1, center);
+    await relay(t, port, 3, center);
+    expect(port.args('pointer'), isEmpty);
+    await t.longPressAt(center);
     await t.pump(const Duration(milliseconds: 100));
     expect(port.args('pointer').map((e) => (e as List).last), [0, 2, 0]);
     expect(port.args('capture'), isEmpty);
+  });
+
+  testWidgets(
+      'simulator right click and drag use the live picture and release once',
+      (t) async {
+    final fake = FakePort()..state['touchAsMouse'] = true;
+    final port =
+        await show(t, desktop: true, size: const Size(820, 1180), fake: fake);
+    final screen = t.getRect(find.byType(Texture));
+    final start =
+        screen.topLeft + Offset(screen.width * .251, screen.height * .251);
+    final end =
+        screen.topLeft + Offset(screen.width * .751, screen.height * .751);
+    for (final phase in [1, 3, 3, 1]) {
+      await relay(t, port, phase, start);
+    }
+    await relay(t, port, 2, end);
+    await relay(t, port, 3, end);
+    await t.pump(const Duration(seconds: 1));
+    expect(port.args('pointer'), [
+      [200, 150, 2],
+      [200, 150, 0],
+      [200, 150, 2],
+      [600, 450, 2],
+      [600, 450, 0]
+    ]);
+    expect(port.args('capture'), isEmpty);
+    expect(port.args('trackpad'), isEmpty);
+  });
+
+  testWidgets(
+      'simulator right clicks cannot reach Windows through UI or black bars',
+      (t) async {
+    final fake = FakePort()..state['touchAsMouse'] = true;
+    final port =
+        await show(t, desktop: true, size: const Size(820, 1180), fake: fake);
+    await port.callback!('frame', {'width': 640, 'height': 400});
+    await t.pump();
+    final screen = t.getRect(find.byType(Texture));
+    final spots = [
+      screen.bottomCenter + const Offset(0, 10),
+      t.getCenter(find.byTooltip('暂停')),
+      t.getCenter(find.text('右键'))
+    ];
+    for (final spot in spots) {
+      await relay(t, port, 1, spot);
+      await relay(t, port, 3, screen.center);
+    }
+    await t.tap(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    await relay(t, port, 1, screen.center);
+    await relay(t, port, 3, screen.center);
+    expect(port.args('pointer'), isEmpty);
+    expect(port.args('trackpad'), isEmpty);
+  });
+
+  testWidgets(
+      'simulator right button releases on cancel, pause or resize and leaves left drag alone',
+      (t) async {
+    final fake = FakePort()..state['touchAsMouse'] = true;
+    final port = await show(t, desktop: true, fake: fake);
+    final center = t.getCenter(find.byType(Texture));
+    final left = await t.startGesture(center);
+    await t.pump(const Duration(milliseconds: 20));
+    await relay(t, port, 1, center);
+    await relay(t, port, 3, center);
+    await left.up();
+    expect(port.args('pointer').map((e) => (e as List).last), [0, 1, 0]);
+    await relay(t, port, 1, center);
+    await relay(t, port, 4, Offset.zero);
+    await relay(t, port, 1, center);
+    await t.tap(find.byTooltip('暂停'));
+    await t.pumpAndSettle();
+    await relay(t, port, 1, center);
+    await relay(t, port, 3, center);
+    await t.tap(find.byTooltip('继续'));
+    await t.pumpAndSettle();
+    await relay(t, port, 1, center);
+    t.view.physicalSize = const Size(820, 1180);
+    await t.pumpAndSettle();
+    await relay(t, port, 3, center);
+    expect(port.args('pointer').map((e) => (e as List).last),
+        [0, 1, 0, 2, 0, 2, 0, 2]);
+    expect(port.args('trackpad'), [
+      [0, 0, 0]
+    ]);
+    final portrait = t.getCenter(find.byType(Texture));
+    await relay(t, port, 1, portrait);
+    await relay(t, port, 3, portrait);
+    expect(port.args('pointer').last, [400, 300, 0]);
   });
 
   testWidgets(

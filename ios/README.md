@@ -16,7 +16,7 @@
 - **实体 iPad 手指触屏**时，轻点为左键，长按为右键，单指拖动可画线或移动窗口。双指缩放和移动视图。旋转设备会保留正在运行的程序。
 - **外接鼠标**在 Windows 画面内直接使用左右键。按住左键可拖动，保持按下不会变成右键。单击 Windows 画面不会启动键鼠捕获。
 - **iPad 模拟器**只允许 Neo98 捕获外接键盘。通过 UU 远程操作 Mac 时，建议保持 Device Hub 的 **Simulate Trackpad or Mouse** 关闭。开启该选项后曾出现 Mac 指针无法移动的情况。Neo98 的指针锁定开关无法解除 Device Hub 自身的捕获。
-- 只连接模拟触屏时，本机测试中 Device Hub 会将左击转成触摸，右击没有到达 iPad 应用。对带按键信息的输入，Neo98 从按下到拖动保留原始键值，松开时释放。使用实体鼠标测试时可以直接在下文的 Mac 调试窗口中点击。竖屏触控板下方的**右键**作用于 Windows 当前指针位置。
+- 只连接模拟触屏时，本机测试中 Device Hub 会将左击转成触摸，右击没有到达 iPad 应用。对带按键信息的输入，Neo98 从按下到拖动保留原始键值，松开时释放。需要实体右键时可启用下文的菜单栏转发，仍在原来的模拟器画面操作。竖屏触控板下方的**右键**作用于 Windows 当前指针位置。
 - 竖屏时 Windows 画面紧贴状态栏下方，工具栏移到画面下。左侧 PC 键盘可直接输入英文、数字和符号。点 Shift、Ctrl 或 Alt 后再点目标键，Caps 切换字母大小写。右侧触控板相对移动当前指针，轻点可单击，按住下方的左键或右键再用另一指滑动即可拖动。需要中文输入法时点工具栏键盘图标，再点一次返回 PC 键盘。
 - 右上区从上到下为**静音、减小音量、增大音量**，**Ins、Home、PgUp** 和 **Del、End、PgDn**。音量键控制 Win98 主音量，保留 iPad 系统音量和 Win98 的左右声道平衡。点一次调 5 个百分点，按住连续调节。在静音时也可以调整音量，再点静音恢复播放。触控板短暂显示当前读数。
 - 工具栏的键盘按钮提供 Ctrl、Alt、Esc、方向键和功能键。先点修饰键再按目标键。待输入法确认文字后再传给 Windows。DOS、Excel 和标准文件对话框会建议使用半角标点，手动点“半角”可以切换。
@@ -33,21 +33,24 @@
 
 ### 通过远程桌面测试模拟器的实体右键
 
-Mac 上的 [Neo98Mouse 调试窗口](sim-window/main.mm) 显示同一个 iPad 模拟器会话中的 Windows 画面。在 **Neo98Mouse · Windows 98** 里直接左击、右击或拖动。原来的 Device Hub 窗口保留虚拟键盘和工具栏。
+[Neo98Mouse](sim-window/main.mm) 只在 Mac 菜单栏显示 **Neo98**。在 Device Hub 的 iPad 内直接右击 Win98 画面，左击和拖动沿用模拟触屏。点菜单栏的 **Neo98 → 退出右键转发** 可单独关闭转发。退出不会关闭 Windows。
 
-这个窗口没有独占捕获，不安装全局监听，不更改 Device Hub 或远程软件的设置。关闭窗口或切走时会释放按键。关闭窗口不会关机，也不会另建 C 盘。调试窗口只复制已完成的 Win98 画面到本机共享内存，多了一次画面拷贝，测图形性能时请关闭。此路径仅在模拟器 Debug 构建显式启用，真机上不提供。
+- [Xcode 的默认触屏模式](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes)把普通点击作为手指触摸传递。本次测试中未收到右键。使用转发时请保持 Device Hub 的 **Simulate Trackpad or Mouse** 关闭。
+- 模拟器 Debug 版显式启用连接后，菜单栏程序只在 Device Hub 位于前台且 Neo98 桌面可用时订阅 [AppKit 的只读鼠标事件](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents%28matching%3Ahandler%3A%29)。事件掩码只包含右键按下、拖动和松开。它核对 Device Hub 进程、窗口和 iPad 区域，Flutter 再检查当前控件和 Windows 画面范围。切出时取消转发。不会锁定指针、修改输入、监听键盘、截屏或复制桌面。
+- 当前只校准了第十代 iPad 的竖屏布局。Device Hub 窗口为 819 × 1032 点，iPad 为 820 × 1180 点。窗口可以移动，请保持原来的缩放比例、边框和工具栏。旋转、改变窗口尺寸或打开另一个设备窗口后会暂停转发。这里的尺寸与 Windows 内部的分辨率无关。其他布局需要先核对 [显示区域](sim-window/Canvas.h)。
+- 连接只使用 16 KiB 本机共享内存。匹配的模拟器接入后，立即取消共享名称。没有网络端口，普通启动和真机不使用这条路径。
 
-先按下文构建并安装模拟器 Debug 版。在已安装 SDL2、能运行 `sdl2-config` 的 Mac 上，从仓库根目录执行以下命令。它会重启目标模拟器的 Neo98，使用其已安装的系统。请先保存正在编辑的内容。
+先按下文构建并安装模拟器 Debug 版。只保留目标 iPad 的 Device Hub 窗口。从仓库根目录运行下列命令，目标模拟器的 Neo98 会重启并使用已安装的系统。
 
 ```sh
 ios/sim-window/build.sh
-VIEW=build/ios/Neo98Mouse.app
-SIMCTL_CHILD_NEO98_SIM_WINDOW="$(cat "$VIEW/Contents/Resources/Session.txt")" \
+RELAY=build/ios/Neo98Mouse.app
+SIMCTL_CHILD_NEO98_SIM_RIGHT="$(cat "$RELAY/Contents/Resources/Session.txt")" \
   xcrun simctl launch --terminate-running-process "$UDID" org.neo98.Neo98Mobile --test-start --test-50
-open "$VIEW"
+open "$RELAY"
 ```
 
-同一会话中可以重新打开 `Neo98Mouse.app`，无需重新编译。每次重新构建调试窗口会生成新的连接名，需要用新名称启动模拟器中的 Neo98。普通启动不会创建连接。
+同一会话中可以重新打开 `Neo98Mouse.app`。每次重新构建菜单栏程序会生成新的连接名，需要用新名称启动模拟器中的 Neo98。
 
 ### 选择分辨率
 

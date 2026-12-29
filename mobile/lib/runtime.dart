@@ -147,6 +147,7 @@ class RuntimeModel extends ChangeNotifier {
   RuntimeModel(this.port);
   final RuntimePort port;
   VoidCallback? onOpenStartMenu;
+  void Function(int, Offset)? onSimulatorRight;
   List<Machine> machines = [];
   List<Program> programs = [];
   Size panel = const Size(800, 600), frame = Size.zero;
@@ -200,6 +201,11 @@ class RuntimeModel extends ChangeNotifier {
 
   Future<void> _event(String method, Object? value) async {
     switch (method) {
+      case 'simulatorRight':
+        if (value case [int phase, num x, num y] when touchAsMouse) {
+          onSimulatorRight?.call(phase, Offset(x.toDouble(), y.toDouble()));
+        }
+        return;
       case 'openStartMenu':
         onOpenStartMenu?.call();
         return;

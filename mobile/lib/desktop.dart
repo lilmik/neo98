@@ -48,6 +48,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   final _editor = TextEditingController.fromValue(_empty);
   String _committed = _empty.text;
   final _focus = FocusNode();
+  final _surface = GlobalKey<_GuestSurfaceState>();
   final _held = <int>{};
   PhysicalKeyboardKey? _soloWin;
   bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
@@ -63,6 +64,8 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _editor.addListener(_commit);
     model.onOpenStartMenu = _openStartMenu;
+    model.onSimulatorRight = (phase, position) =>
+        _surface.currentState?._simulatorRight(phase, position);
     FocusManager.instance.addEarlyKeyEventHandler(_routeKey);
     if (model.benchmark) {
       _full = true;
@@ -74,6 +77,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     model.onOpenStartMenu = null;
+    model.onSimulatorRight = null;
     _releaseHardware();
     if (_full) {
       _full = false;
@@ -86,6 +90,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   }
 
   void _releaseHardware() {
+    _surface.currentState?._cancelRight();
     _soloWin = null;
     if (_held.isNotEmpty) model.releaseInput();
     _held.clear();
@@ -665,7 +670,9 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                             child: IgnorePointer(
                                 ignoring: blocked,
                                 child: GuestSurface(
-                                    model: model, alignTop: controls)))),
+                                    key: _surface,
+                                    model: model,
+                                    alignTop: controls)))),
                   if (_keyboard)
                     Positioned(
                         left: 0,
@@ -839,6 +846,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
   bool _drag = false, _multi = false, _right = false;
   int _contactButton = kPrimaryMouseButton;
   int? _mouse;
+  bool _relayedRight = false;
   Timer? _hold, _release;
   Offset? _pressed;
 
@@ -876,7 +884,52 @@ class _GuestSurfaceState extends State<GuestSurface> {
     _release = Timer(const Duration(milliseconds: 75), _up);
   }
 
+  void _cancelRight() {
+    if (!_relayedRight) return;
+    _relayedRight = false;
+    _up();
+  }
+
+  // Device Hub omits secondary clicks in touch mode. The relay supplies
+  // normalized view coordinates. Use the actual Flutter hit target so a
+  // sheet, control or letterbox can never forward a click to the guest.
+  void _simulatorRight(int phase, Offset normalized) {
+    if (_mouse != null || _touches.isNotEmpty) return;
+    if (phase == 1) {
+      if (_relayedRight || _pressed != null) return;
+    } else if (!_relayedRight) {
+      return; // No press on this surface owns this drag or release.
+    }
+    final model = widget.model;
+    if (phase < 1 ||
+        phase > 3 ||
+        !normalized.isFinite ||
+        !model.ready ||
+        model.paused ||
+        model.pointerLocked ||
+        model.stopped.isNotEmpty ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      _cancelRight();
+      return;
+    }
+    final view = View.of(context);
+    final size = view.physicalSize / view.devicePixelRatio;
+    final global = normalized.scale(size.width, size.height);
+    final box = context.findRenderObject() as RenderBox;
+    final local = box.globalToLocal(global);
+    final hit = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hit, global, view.viewId);
+    if (!rect.contains(local) ||
+        !hit.path.any((entry) => entry.target == box)) {
+      _cancelRight();
+      return;
+    }
+    _relayedRight = phase != 3;
+    _send(local, _relayedRight ? kSecondaryMouseButton : 0);
+  }
+
   void _down(PointerDownEvent e) {
+    _cancelRight();
     if (e.kind == PointerDeviceKind.mouse) {
       if (widget.model.pointerLocked ||
           !rect.contains(e.localPosition) ||
@@ -993,6 +1046,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
           _release?.cancel();
           _touches.clear();
           _mouse = null;
+          _relayedRight = false;
           if (_pressed != null) widget.model.trackpad(0, 0, 0);
           _pressed = null;
           _area = constraints.biggest;

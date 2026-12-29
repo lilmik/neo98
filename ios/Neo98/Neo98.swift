@@ -73,11 +73,10 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private var active: Machine?
     private var worker: WindowsWorker?
     #if DEBUG && targetEnvironment(simulator)
-    private let simulatorWindow = SimulatorWindow()
+    private lazy var simulatorWindow = SimulatorWindow(channel: channel)
     private func syncSimulatorWindow() {
-        simulatorWindow?.worker = worker
+        simulatorWindow?.window = window
         simulatorWindow?.active = foreground && !paused && ready && worker != nil
-        simulatorWindow?.dirty = true
     }
     #endif
     private var bootID = UUID()
@@ -412,9 +411,6 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         #endif
         case .frame(let size, let description, let hint):
             engine.textureRegistry.textureFrameAvailable(textureID)
-            #if DEBUG && targetEnvironment(simulator)
-            simulatorWindow?.dirty = true
-            #endif
             #if NEO98_DEVICE_TESTING
             if let start = demoStart, ready, size == CGSize(width: 1024, height: 768), demoFrames.count < 8192 {
                 demoFrames.append(ProcessInfo.processInfo.systemUptime - start)
