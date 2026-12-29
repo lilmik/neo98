@@ -111,6 +111,51 @@ void main() {
     expect(find.text('记事本'), findsOneWidget);
   });
 
+  testWidgets('a batched edit uses the latched modifier only on its first key',
+      (t) async {
+    final port = await show(t, desktop: true);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    Future<void> edit(String value) async {
+      t.testTextInput.updateEditingValue(TextEditingValue(
+          text: '\u200b$value',
+          selection: TextSelection.collapsed(offset: value.length + 1)));
+      await t.pump();
+    }
+
+    await edit('中文');
+    await t.tap(find.text('Alt'));
+    await t.pump();
+    final alt = find.bySemanticsLabel('Alt');
+    expect(alt, findsOneWidget);
+    expect(
+        t.getSemantics(alt),
+        containsSemantics(
+            label: 'Alt',
+            isButton: true,
+            isSelected: true,
+            hasTapAction: true));
+    await edit('中文fa');
+    expect(t.getSemantics(alt), containsSemantics(isSelected: false));
+    await edit('中文fa');
+    await t.tap(find.text('Ctrl'));
+    await t.pump();
+    await edit('中文falhttp');
+    await edit('中文falhttp://');
+    final input = port.calls
+        .where((c) => c.method == 'text' || c.method == 'key')
+        .map((c) => c.arguments)
+        .toList();
+    expect(input, [
+      '中文',
+      [70, 4],
+      'a',
+      [76, 2],
+      'http',
+      '://'
+    ]);
+  });
+
   testWidgets('text editors preserve punctuation until half-width is selected',
       (t) async {
     final port = await show(t, desktop: true);

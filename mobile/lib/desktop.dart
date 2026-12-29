@@ -145,14 +145,14 @@ class _DesktopState extends State<Desktop> {
       _key(8);
     }
     if (state.text.isEmpty && previous == _empty.text) _key(8);
-    final text = _input(state.text.substring(shared).replaceAll('\u200b', ''));
-    if ((_ctrl || _alt) &&
-        text.length == 1 &&
-        RegExp('[A-Za-z0-9]').hasMatch(text)) {
-      _key(text.toUpperCase().codeUnitAt(0));
-    } else if (text.isNotEmpty) {
-      model.type(text);
+    var text = _input(state.text.substring(shared).replaceAll('\u200b', ''));
+    // iOS may commit the shortcut and the next menu accelerator together.
+    // A latched modifier applies to one key, regardless of edit boundaries.
+    if ((_ctrl || _alt) && RegExp('^[A-Za-z0-9]').hasMatch(text)) {
+      _key(text[0].toUpperCase().codeUnitAt(0));
+      text = text.substring(1);
     }
+    if (text.isNotEmpty) model.type(text);
     if (state.text.isEmpty || state.text.length > 4096) {
       _committed = _empty.text;
       _editor.value = _empty;
@@ -382,18 +382,29 @@ class _DesktopState extends State<Desktop> {
       ]));
 
   Widget _keys() {
-    Widget key(String name, VoidCallback press, [bool on = false]) => Padding(
+    Widget key(String name, VoidCallback press, [bool? on]) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: TextButton(
-              style: TextButton.styleFrom(
-                  foregroundColor: on ? _bar : Colors.white,
-                  backgroundColor: on ? _accent : const Color(0xff30454c),
-                  minimumSize: const Size(42, 38),
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8))),
-              onPressed: press,
-              child: Text(name)),
+          child: Semantics(
+            // Expose each key as a single named button with its latch state.
+            // With a nested semantics node VoiceOver reads the label and
+            // the selected trait on separate accessibility elements.
+            excludeSemantics: true,
+            label: name,
+            button: true,
+            selected: on,
+            onTap: press,
+            child: TextButton(
+                style: TextButton.styleFrom(
+                    foregroundColor: on == true ? _bar : Colors.white,
+                    backgroundColor:
+                        on == true ? _accent : const Color(0xff30454c),
+                    minimumSize: const Size(42, 38),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8))),
+                onPressed: press,
+                child: Text(name)),
+          ),
         );
     return Material(
         color: _bar,
