@@ -49,6 +49,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   String _committed = _empty.text;
   final _focus = FocusNode();
   final _held = <int>{};
+  PhysicalKeyboardKey? _soloWin;
   bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
   bool _shortcuts = false;
   bool? _forceHalfWidth;
@@ -61,6 +62,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _editor.addListener(_commit);
+    model.onOpenStartMenu = _openStartMenu;
     FocusManager.instance.addEarlyKeyEventHandler(_routeKey);
     if (model.benchmark) {
       _full = true;
@@ -71,6 +73,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    model.onOpenStartMenu = null;
     _releaseHardware();
     if (_full) {
       _full = false;
@@ -83,6 +86,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   }
 
   void _releaseHardware() {
+    _soloWin = null;
     if (_held.isNotEmpty) model.releaseInput();
     _held.clear();
     if (model.capturing) model.capture(false);
@@ -95,6 +99,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
 
   void _capture() {
     if (_keyboard) _toggleKeyboard();
+    _soloWin = null;
     _held.clear();
     model.capture(!model.capturing);
   }
@@ -222,22 +227,49 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   KeyEventResult _routeKey(KeyEvent event) =>
       _hardware(event) ? KeyEventResult.handled : KeyEventResult.ignored;
 
+  bool get _acceptsHardware =>
+      mounted &&
+      model.ready &&
+      !model.paused &&
+      model.stopped.isEmpty &&
+      ModalRoute.of(context)?.isCurrent == true &&
+      _editor.value.composing.isCollapsed;
+
+  void _openStartMenu() {
+    _soloWin = null;
+    if (_acceptsHardware && !_keyboard) model.key(0x5b);
+  }
+
   bool _hardware(KeyEvent event) {
-    final hid = event.physicalKey.usbHidUsage;
+    final key = event.physicalKey;
+    final hid = key.usbHidUsage;
     final usage = hid & 0xffff;
+    // Leave Command chords with the host. Only a matching, isolated
+    // down/up pair becomes a Windows key tap, including in capture mode.
+    if (key != _soloWin || event.synthesized) _soloWin = null;
     if (event is KeyUpEvent && (hid >> 16) == 7 && _held.remove(usage)) {
       model.hardware(usage, false);
       return true;
     }
-    if (!mounted ||
-        !model.ready ||
-        model.paused ||
-        model.stopped.isNotEmpty ||
-        ModalRoute.of(context)?.isCurrent != true ||
-        !_editor.value.composing.isCollapsed) {
+    if (!_acceptsHardware) {
+      _soloWin = null;
       return false;
     }
     final k = HardwareKeyboard.instance;
+    if (key == PhysicalKeyboardKey.metaLeft ||
+        key == PhysicalKeyboardKey.metaRight) {
+      if (event is KeyDownEvent &&
+          !event.synthesized &&
+          !_keyboard &&
+          k.physicalKeysPressed.length == 1) {
+        _soloWin = key;
+      } else if (event is KeyUpEvent) {
+        final tap = _soloWin == key && k.physicalKeysPressed.isEmpty;
+        _soloWin = null;
+        if (tap) model.key(key == PhysicalKeyboardKey.metaLeft ? 0x5b : 0x5c);
+      }
+      return false;
+    }
     if (k.isMetaPressed) return false;
     if (model.capturing) {
       // UIKit handles the release chord in the native input path. Also
@@ -674,42 +706,46 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 // Let a short split view shrink it just enough to fit the keys.
                 final height = math.min(box.maxWidth / output.aspectRatio,
                     (box.maxHeight - 54) * .69);
-                return Column(children: [
-                  if (!_full && !portrait) _toolbar(box.maxWidth),
-                  if (controls)
-                    SizedBox(height: height, child: screen)
-                  else
-                    Expanded(child: screen),
-                  if (portrait) _toolbar(box.maxWidth),
-                  if (_shortcuts &&
-                      !_full &&
-                      !blocked &&
-                      !controls &&
-                      box.maxHeight > 190)
-                    SystemShortcuts(onSend: _shortcut),
-                  if (_keyboard)
-                    _keys()
-                  else if (controls)
-                    Expanded(
-                        child: blocked
-                            ? const SizedBox.shrink()
-                            : PortraitControls(
-                                model: model, shortcuts: _shortcuts))
-                  else if (!_full && _shortcuts && !blocked)
-                    const SizedBox.shrink()
-                  else if (!_full && model.startupProgram == 'elemarts')
-                    _gameKeys(!blocked)
-                  else if (!_full)
-                    Padding(
-                        padding: const EdgeInsets.symmetric(
-                            vertical: 9, horizontal: 12),
-                        child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                                '${Resolution.dimensions(output)}    ·    $gestures    双指缩放与平移',
-                                style: const TextStyle(
-                                    color: Color(0xffbdd1d6), fontSize: 12)))),
-                ]);
+                return Listener(
+                    onPointerDown: (_) => _soloWin = null,
+                    onPointerSignal: (_) => _soloWin = null,
+                    child: Column(children: [
+                      if (!_full && !portrait) _toolbar(box.maxWidth),
+                      if (controls)
+                        SizedBox(height: height, child: screen)
+                      else
+                        Expanded(child: screen),
+                      if (portrait) _toolbar(box.maxWidth),
+                      if (_shortcuts &&
+                          !_full &&
+                          !blocked &&
+                          !controls &&
+                          box.maxHeight > 190)
+                        SystemShortcuts(onSend: _shortcut),
+                      if (_keyboard)
+                        _keys()
+                      else if (controls)
+                        Expanded(
+                            child: blocked
+                                ? const SizedBox.shrink()
+                                : PortraitControls(
+                                    model: model, shortcuts: _shortcuts))
+                      else if (!_full && _shortcuts && !blocked)
+                        const SizedBox.shrink()
+                      else if (!_full && model.startupProgram == 'elemarts')
+                        _gameKeys(!blocked)
+                      else if (!_full)
+                        Padding(
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 9, horizontal: 12),
+                            child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                    '${Resolution.dimensions(output)}    ·    $gestures    双指缩放与平移',
+                                    style: const TextStyle(
+                                        color: Color(0xffbdd1d6),
+                                        fontSize: 12)))),
+                    ]));
               })),
         ));
   }
@@ -801,6 +837,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
   double _zoom = 1, _baseZoom = 1, _distance = 0;
   Offset _offset = Offset.zero, _anchor = Offset.zero, _start = Offset.zero;
   bool _drag = false, _multi = false, _right = false;
+  int _contactButton = kPrimaryMouseButton;
   int? _mouse;
   Timer? _hold, _release;
   Offset? _pressed;
@@ -858,6 +895,12 @@ class _GuestSurfaceState extends State<GuestSurface> {
     _hold?.cancel();
     if (_touches.length == 1) {
       _start = e.localPosition;
+      // A simulated contact may carry a button. Keep it from down to up,
+      // even if the final event no longer includes the button mask.
+      final buttons = e.buttons & 7;
+      _contactButton = widget.model.touchAsMouse && buttons != 0
+          ? buttons
+          : kPrimaryMouseButton;
       _drag = _right = _multi = false;
       if (!rect.contains(_start)) return;
       _send(_start, 0);
@@ -866,7 +909,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
         // two-finger pinch can then cancel the press before Windows sees it.
         _hold = Timer(Duration.zero, () {
           _drag = true;
-          _send(_start, 1);
+          _send(_start, _contactButton);
         });
       } else {
         _hold = Timer(const Duration(milliseconds: 500), () {
@@ -908,11 +951,9 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (!_drag && (e.localPosition - _start).distance > 5) {
       _hold?.cancel();
       _drag = true;
-      _send(_start, 1);
+      _send(_start, _contactButton);
     }
-    if (_drag) {
-      _send(e.localPosition, e.buttons & kSecondaryMouseButton != 0 ? 2 : 1);
-    }
+    if (_drag) _send(e.localPosition, _contactButton);
   }
 
   void _end(PointerEvent e) {
@@ -928,7 +969,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (_drag) {
       _send(e.localPosition, 0);
     } else if (e is PointerUpEvent && rect.contains(_start)) {
-      _click(_start, 1);
+      _click(_start, _contactButton);
     }
   }
 

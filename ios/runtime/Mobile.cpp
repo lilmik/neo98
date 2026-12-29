@@ -20,6 +20,7 @@
 #include "sound.h"
 #include "registry_file.h"
 #include "HardwareKeyboard.h"
+#include "VolumeKeys.h"
 #include "user_settings.h"
 #include <chrono>
 #include <ctime>
@@ -88,7 +89,7 @@ bool dosWindow() {
 // The DOS window consumes PC set-1 scan codes. Use the same HID table and
 // modifier events as the desktop host, including the releases after each tap.
 UsbKeys::Key physicalKey(unsigned vk) {
-    if (vk == 0x5b) return {vk, 0x5b, true};
+    if (vk == 0x5b || vk == 0x5c) return {vk, vk, true};
     for (unsigned usage = 1; usage < 128; ++usage) {
         const auto key = UsbKeys::Map(usage, 0x0409, true);
         if (key.vk == vk) return key;
@@ -99,6 +100,7 @@ UsbKeys::Key physicalKey(unsigned vk) {
 // ordinary text and shortcut paths unchanged, including inside DOS.
 using GameClock = std::chrono::steady_clock;
 HardwareKeyboard hardware;
+VolumeKeys volumeKeys;
 unsigned gameKey;
 GameClock::time_point releaseAt;
 void releaseGameKey() {
@@ -240,6 +242,7 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
 #if TARGET_OS_IOS
     InstallMobileAudio();
 #endif
+    volumeKeys = {};
     guestSession = std::make_unique<App>(tracing ? logLine : nullptr);
 #if TARGET_OS_SIMULATOR
     if (tracing) {
@@ -534,8 +537,23 @@ int neo98_text_ready() {
     return !target->input_count && !User::HardwareInputUnread(target->ProcessId()) &&
            !User::CharacterPending(focus);
 }
+int neo98_master_volume(void) {
+    return VolumeKeys::percent(Sound::Shared().MasterVolume());
+}
+int neo98_master_muted(void) {
+    return Sound::Shared().MasterMute() ? 1 : 0;
+}
 void neo98_key(unsigned key, unsigned modifiers) {
     if (!guestSession) return;
+    // The same Win98 mixer feeds DirectSound, waveOut, MIDI and DOS.
+    // Never adjust the iPad's system volume or send a text character.
+    if (!modifiers && key >= 0xad && key <= 0xaf) {
+        if (volumeKeys.press(Sound::Shared(), key)) {
+            guestSession->SaveMixerLevels();
+            guestSession->MixerControlChanged(key == 0xad ? 2 : 1);
+        }
+        return;
+    }
     // Win98 handles these above the foreground application's input queue.
     // In particular never deliver an ordinary Delete to a selected file.
     if (key == 46 && modifiers == 6) {

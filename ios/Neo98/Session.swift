@@ -17,7 +17,8 @@ enum GuestInput {
         switch self {
         // System requests must work even when the focused program stops
         // consuming its text queue.
-        case .key(46, 6), .key(9, 4), .key(9, 5): return false
+        case .key(46, 6), .key(9, 4), .key(9, 5), .key(27, 2),
+             .key(0x5b...0x5c, 0), .key(0xad...0xaf, 0): return false
         case .text, .key: return true
         default: return false
         }
@@ -50,6 +51,7 @@ enum GuestInput {
 final class WindowsWorker: @unchecked Sendable {
     enum Event {
         case frame(CGSize, String?, Bool)
+        case volume(Int32, Bool)
         case shell
         case stopped(String)
         case reboot
@@ -251,6 +253,8 @@ final class WindowsWorker: @unchecked Sendable {
         var nextFlush = ProcessInfo.processInfo.systemUptime + 15
         var lastFrame: UInt32?
         var hasShell = false
+        var lastVolume: (Int32, Bool) = (-1, false)
+        var nextVolumeCheck = 0.0
         var machinePaused = false
         var events = ArraySlice<GuestInput>()
         var blockedSince: TimeInterval?
@@ -296,6 +300,7 @@ final class WindowsWorker: @unchecked Sendable {
                 }
                 blockedSince = nil
                 interactive = true
+                if case .key(0xad...0xaf, 0) = event { nextVolumeCheck = 0 }
                 events.removeFirst().send()
             }
             if events.isEmpty { events = [] }
@@ -328,6 +333,16 @@ final class WindowsWorker: @unchecked Sendable {
                 publish(.shell)
             }
             let now = ProcessInfo.processInfo.systemUptime
+            // Reflect changes made in Win98 Volume Control as well as those
+            // from the virtual keyboard. Only changed values cross to Flutter.
+            if hasShell && now >= nextVolumeCheck {
+                nextVolumeCheck = now + 0.25
+                let volume = (neo98_master_volume(), neo98_master_muted() != 0)
+                if volume != lastVolume {
+                    lastVolume = volume
+                    publish(.volume(volume.0, volume.1))
+                }
+            }
             #if NEO98_DEVICE_TESTING
             if now >= stopDemo {
                 _ = autoreleasepool { neo98_finish() }

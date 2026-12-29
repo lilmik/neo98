@@ -31,7 +31,7 @@ flutter test --reporter expanded
 | `program` | 程序 ID | 按已验证的 ID 启动应用 |
 | `pointer` | `[x, y, buttons]` | Windows 像素坐标和鼠标键掩码，左键为 1，右键为 2，释放为 0 |
 | `trackpad` | `[dx, dy, buttons]` | 从 Windows 当前指针位置起算的相对位移。按键掩码同上，合并移动事件时累加位移，保留每次按下和释放 |
-| `key` | `[vk, flags]` | 虚拟键按下并释放，Shift、Ctrl、Alt、Win 的掩码依次为 1、2、4、8。宿主将 Ctrl+Alt+Del 和 Alt+Tab 交给 Win98 系统处理 |
+| `key` | `[vk, flags]` | 虚拟键按下并释放，Shift、Ctrl、Alt、Win 的掩码依次为 1、2、4、8。单独的左右 Win 使用 0x5B、0x5C。无修饰键的 0xAD、0xAE、0xAF 分别切换 Win98 主静音、减小音量、增大音量。宿主将 Ctrl+Alt+Del 和 Alt+Tab 交给 Win98 系统处理 |
 | `hardware` | `[usage, down]` | USB 键盘页的按键编号，1 按下，0 释放。捕获时改由原生窗口接收 |
 | `scroll` | `[vertical, horizontal]` | 垂直和水平滚轮增量 |
 | `capture`、`releaseInput` | 布尔值、无 | 前者请求或取消键鼠捕获，后者释放按下的键和鼠标按钮。指针锁定状态由宿主单独报告 |
@@ -39,7 +39,7 @@ flutter test --reporter expanded
 
 完整状态中，`machines` 是 `id, title, language, bytes` 记录列表，`panel` 是按长、短边排列的屏幕物理像素，`resolution` 是设置键。`active` 是当前挂载的系统 ID，空字符串表示尚未挂载。`programs` 只列出当前系统中存在的程序 ID。`texture` 是平台注册的整数纹理 ID，未注册时为 −1。`width` 和 `height` 是实际画面像素。`paused`、`ready`、`halfWidth` 为布尔值，`stopped` 是结束原因字符串，`window` 供测试探针使用。
 
-宿主把鼠标点击模拟为触屏事件时，完整状态可设置 `touchAsMouse: true`。Windows 画面内的单点按住会保持左键，松开或取消时释放。普通触屏宿主默认保留手指长按右键。该设置与指针锁定能力相互独立，带有鼠标按键掩码的鼠标事件始终按原按键处理。
+宿主把鼠标点击模拟为触屏事件时，完整状态可设置 `touchAsMouse: true`。单点按下时保留收到的按键掩码，缺省为左键。快点和拖动沿用同一掩码，松开或取消时释放。普通触屏宿主默认保留手指长按右键。该设置与指针锁定能力相互独立，独立的鼠标事件始终使用当前按键掩码。
 
 50% 档在 iPad 上根据方向调整桌面。横屏使用面板长、短边的一半，竖屏宽度取短边的一半并按 4∶3 取整。画面贴在状态栏下方，占满可用宽度。触摸坐标始终取自当前已发布的图像尺寸。固定档和基准测试维持启动尺寸。
 
@@ -48,6 +48,8 @@ flutter test --reporter expanded
 宿主异步发送以下事件。
 
 - `progress` 传入 0 到 1 的导入进度。
+- `volume` 与完整状态中的同名字段使用 `{level, muted}`，分别为 0 至 100 的主音量百分数和静音状态。数值来自 Win98 混音器。长按音量键的重复由 Flutter 处理，静音只触发一次。
+- `openStartMenu` 表示宿主已接收开始菜单快捷键。仅当前台桌面可接受硬件输入、没有打开输入法或模态菜单时执行。
 - `capture` 传入 `enabled` 和 `locked`，分别表示已捕获键盘和系统已锁定指针。完整状态中 `supportsPointerLock` 为 `false` 时只允许捕获键盘，Flutter 忽略过期的锁定通知并保留鼠标绝对坐标和滚轮事件。iPad 模拟器使用此模式。旧宿主未提供该字段时沿用原有行为。
 - `frame` 传入 `width`、`height`、`halfWidth` 和可选 `window`。元数据变化时才需要发送。新帧通过平台纹理的可用通知交给 Flutter。
 - `ready` 表示 Windows 外壳或指定启动程序已经可以接受输入。

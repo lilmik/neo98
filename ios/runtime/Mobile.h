@@ -34,6 +34,8 @@ void neo98_scroll(int vertical, int horizontal);
 void neo98_hardware_key(unsigned usage, int down);
 void neo98_release_input(void);
 int neo98_text_ready(void);
+int neo98_master_volume(void);
+int neo98_master_muted(void);
 // Modifiers: 1 Shift, 2 Ctrl, 4 Alt, 8 Windows.
 void neo98_key(unsigned key, unsigned modifiers);
 void neo98_game_key(unsigned key);

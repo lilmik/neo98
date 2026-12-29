@@ -394,7 +394,7 @@ void main() {
   });
 
   for (final size in [const Size(820, 1180), const Size(430, 932)]) {
-    testWidgets('portrait arrows form an aligned inverted T at $size',
+    testWidgets('portrait arrow, navigation and volume keys align at $size',
         (t) async {
       final port = await show(t, desktop: true, size: size);
       Rect cap(String label) =>
@@ -405,6 +405,27 @@ void main() {
           right = cap('39');
       expect(up.center.dx, closeTo(down.center.dx, .01));
       expect(up.bottom, lessThanOrEqualTo(down.top + .01));
+      final media = [cap('173'), cap('174'), cap('175')];
+      final top = [cap('45'), cap('36'), cap('33')];
+      final bottom = [cap('46'), cap('35'), cap('34')];
+      for (var i = 0; i < 3; i++) {
+        expect(media[i].center.dx, closeTo(top[i].center.dx, .01));
+        expect(media[i].width, closeTo(top[i].width, .01));
+        expect(media[i].bottom, closeTo(top[i].top, .01));
+        expect(media[i].top, closeTo(cap('123').top, .01));
+        expect(media[i].height, closeTo(cap('123').height * 7 / 8, .01));
+        expect(top[i].center.dx, closeTo(bottom[i].center.dx, .01));
+        expect(top[i].center.dy, closeTo(top.first.center.dy, .01));
+        expect(bottom[i].center.dy, closeTo(bottom.first.center.dy, .01));
+        expect(top[i].bottom, lessThanOrEqualTo(bottom[i].top + .01));
+        if (i > 0) expect(top[i].left, greaterThan(top[i - 1].left));
+      }
+      expect(cap('123').right, lessThan(media.first.left));
+      expect(top.first.height, closeTo(cap('8').height * .8, .01));
+      expect(bottom.first.height, closeTo(top.first.height, .01));
+      final pad = t.getRect(find.byKey(const ValueKey('trackpad')));
+      expect(pad.top, closeTo(bottom.first.bottom, .01));
+      expect(pad.bottom, closeTo(cap('32').top, .01));
       expect(left.center.dy, closeTo(down.center.dy, .01));
       expect(right.center.dy, closeTo(down.center.dy, .01));
       expect(
@@ -670,6 +691,113 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('volume keys repeat, show mixer state and preserve modifiers',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    Finder cap(int vk) => find.bySemanticsIdentifier('desktop.key.$vk');
+    final pad = find.byKey(const ValueKey('trackpad'));
+    final before = t.getRect(pad);
+    await t.tap(find.text('Ctrl'));
+    await t.longPress(cap(173));
+    expect(port.args('key'), [
+      [173, 0]
+    ]);
+    await port.callback!('volume', {'level': 95, 'muted': true});
+    await t.pump();
+    expect(find.text('静音 95%'), findsOneWidget);
+    await t.tap(cap(173));
+    await t.tap(cap(174));
+    await t.tap(cap(175));
+    await port.callback!('volume', {'level': 100, 'muted': false});
+    await t.pump();
+    expect(find.text('100%'), findsOneWidget);
+    expect(t.getRect(pad), before);
+    await t.tap(find.text('A'));
+    expect(port.args('key'), [
+      [173, 0],
+      [173, 0],
+      [174, 0],
+      [175, 0],
+      [65, 2]
+    ]);
+    final down = await t.startGesture(t.getCenter(cap(174)));
+    await t.pump(const Duration(milliseconds: 750));
+    await down.up();
+    final count = port.args('key').length;
+    expect(count, greaterThan(6));
+    await t.pump(const Duration(seconds: 2));
+    expect(port.args('key'), hasLength(count));
+    expect(find.text('100%'), findsNothing);
+    expect(t.getRect(pad), before);
+  });
+
+  testWidgets('a solo Win key taps on release and host shortcuts stay local',
+      (t) async {
+    final port = await show(t, desktop: true);
+    const win = LogicalKeyboardKey.metaLeft;
+    await t.sendKeyDownEvent(win);
+    await t.sendKeyRepeatEvent(win);
+    expect(port.args('key'), isEmpty);
+    await t.sendKeyUpEvent(win);
+    await t.sendKeyEvent(LogicalKeyboardKey.metaRight);
+    expect(port.args('key'), [
+      [91, 0],
+      [92, 0]
+    ]);
+    for (final key in [
+      LogicalKeyboardKey.tab,
+      LogicalKeyboardKey.keyQ,
+      LogicalKeyboardKey.keyC
+    ]) {
+      await t.sendKeyDownEvent(win);
+      await t.sendKeyEvent(key);
+      await t.sendKeyUpEvent(win);
+    }
+    await t.sendKeyDownEvent(win);
+    await t.tap(find.byType(Texture));
+    await t.pump(const Duration(milliseconds: 100));
+    await t.sendKeyUpEvent(win);
+    expect(port.args('key'), hasLength(2));
+    expect(port.args('hardware'), isEmpty);
+    await t.tap(find.byTooltip('捕获键鼠'));
+    await t.pumpAndSettle();
+    await t.sendKeyEvent(win);
+    expect(port.args('key').last, [91, 0]);
+    expect(port.args('key'), hasLength(3));
+    await t.sendKeyDownEvent(win);
+    await t.sendKeyEvent(LogicalKeyboardKey.tab);
+    await t.sendKeyUpEvent(win);
+    expect(port.args('key'), hasLength(3));
+    expect(port.args('hardware'), isEmpty);
+  });
+
+  testWidgets('host Start shortcut only targets an active Win98 desktop',
+      (t) async {
+    final port = await show(t, desktop: true);
+    Future<void> shortcut() => port.callback!('openStartMenu', null);
+    await shortcut();
+    expect(port.args('key'), [
+      [91, 0]
+    ]);
+    await t.tap(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    await shortcut();
+    await t.tapAt(const Offset(12, 12));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    await shortcut();
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('暂停'));
+    await t.pumpAndSettle();
+    await shortcut();
+    expect(port.args('key'), [
+      [91, 0]
+    ]);
+    expect(port.args('hardware'), isEmpty);
+  });
+
   testWidgets('a hardware keyboard sends physical chords and real releases',
       (t) async {
     final port = await show(t, desktop: true);
@@ -771,6 +899,31 @@ void main() {
     expect((port.args('pointer').last as List).last, 0);
     expect(port.args('pointer').map((e) => (e as List).last),
         [0, 1, 1, 0, 0, 1, 0]);
+    expect(port.args('capture'), isEmpty);
+  });
+
+  testWidgets(
+      'simulator keeps the incoming button on a quick click and a held drag',
+      (t) async {
+    final fake = FakePort();
+    fake.state['touchAsMouse'] = true;
+    final port = await show(t, desktop: true, fake: fake);
+    final center = t.getCenter(find.byType(Texture));
+    for (final mask in [kPrimaryMouseButton, kSecondaryMouseButton]) {
+      final start = port.args('pointer').length;
+      final tap = await t.startGesture(center, buttons: mask);
+      await tap.up();
+      await t.pump(const Duration(milliseconds: 100));
+      final drag = await t.startGesture(center, buttons: mask);
+      await t.pump(const Duration(milliseconds: 900));
+      await drag.moveBy(const Offset(40, 20));
+      await drag.up();
+      await t.pump(const Duration(milliseconds: 100));
+      final events = port.args('pointer').sublist(start).cast<List>();
+      expect(events.map((e) => e.last), [0, mask, 0, 0, mask, mask, 0]);
+      expect(events[5].first, greaterThan(400));
+      expect(events[6].take(2), events[5].take(2));
+    }
     expect(port.args('capture'), isEmpty);
   });
 

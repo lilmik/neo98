@@ -835,6 +835,90 @@ final class Neo98UITests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    func testStartMenuKeys() {
+        launchDesktop()
+        XCUIDevice.shared.orientation = .portrait
+        let win = element("desktop.key.91")
+        let esc = element("desktop.key.27")
+        wait(win, for: "portrait Win key") { $0.isHittable }
+        waitForWindow("Progman", settle: 4)
+        // Explorer may keep focus on the taskbar after Esc. Check the
+        // actual Windows 98 banner at the left edge of the open Start menu.
+        func banner(_ item: XCUIElement) -> Data {
+            let screen = item.screenshot().image
+            return UIGraphicsImageRenderer(size: CGSize(width: 16, height: 120)).pngData { _ in
+                screen.draw(in: CGRect(x: -6, y: -420, width: 800, height: 600))
+            }
+        }
+        let desktop = banner(display)
+        func checkStart(_ name: String) {
+            wait(display, for: "Start menu from " + name, timeout: 7) { item in
+                (item.value as? String)?.hasPrefix("Shell_TrayWnd|") == true && banner(item) != desktop
+            }
+            capture(name)
+            esc.tap()
+            wait(display, for: "Start menu dismissed", timeout: 5) { item in
+                banner(item) == desktop
+            }
+            // Each shortcut starts from the same foreground window.
+            point(450, 300).tap()
+            waitForWindow("Progman")
+        }
+        win.tap()
+        checkStart("VirtualWin")
+        element("desktop.shortcuts").tap()
+        element("desktop.shortcut.2.27").tap()
+        checkStart("VirtualControlEscape")
+        element("desktop.shortcuts").tap()
+        // XCUI may omit modifiers on the first synthesized key. Verify
+        // that W alone still reaches the desktop without opening Start.
+        app.typeKey("w", modifierFlags: [])
+        waitForWindow("Progman", settle: 0.5)
+        app.typeKey("w", modifierFlags: [.control, .alternate])
+        checkStart("HardwareStart")
+        element("desktop.capture").tap()
+        app.typeKey("w", modifierFlags: [.control, .alternate])
+        checkStart("CapturedStart")
+        element("desktop.capture").tap()
+    }
+
+    func testVolumeKeys() throws {
+        launchDesktop()
+        XCUIDevice.shared.orientation = .portrait
+        let mute = element("desktop.key.173"), down = element("desktop.key.174"), up = element("desktop.key.175")
+        wait(mute, for: "master volume") { $0.isHittable && ($0.value as? String)?.hasSuffix("%") == true }
+        waitForWindow("Progman", settle: 3)
+        for (key, vk) in [(mute, 45), (down, 36), (up, 33)] {
+            let navigation = element("desktop.key.\(vk)")
+            XCTAssertEqual(key.frame.midX, navigation.frame.midX, accuracy: 1)
+            XCTAssertEqual(key.frame.maxY, navigation.frame.minY, accuracy: 1)
+        }
+        let initial = try XCTUnwrap(mute.value as? String)
+        let start = try XCTUnwrap(Int(initial.filter { $0.isNumber }))
+        let muted = initial.hasPrefix("已静音")
+        let step = start >= 5 ? -5 : 5
+        func verify(_ level: Int, _ quiet: Bool) {
+            let expected = (quiet ? "已静音 " : "音量 ") + String(level) + "%"
+            wait(mute, for: expected, timeout: 5) { ($0.value as? String) == expected }
+        }
+        (step < 0 ? down : up).tap()
+        verify(start + step, muted)
+        mute.tap()
+        verify(start + step, !muted)
+        capture("Audio")
+        (step < 0 ? up : down).tap()
+        verify(start, !muted)
+        mute.tap()
+        verify(start, muted)
+        // Persist the restored value before Xcode terminates the test host.
+        element("desktop.pause").tap()
+        XCTAssertTrue(element("继续运行").waitForExistence(timeout: 5))
+        element("desktop.pause").tap()
+        wait(mute, for: "resumed mixer") { $0.isHittable }
+        verify(start, muted)
+        waitForWindow("Progman")
+    }
+
     func testSimulatedMouseButtons() {
         launchDesktop()
         XCUIDevice.shared.orientation = .portrait

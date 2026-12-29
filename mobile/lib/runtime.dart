@@ -146,6 +146,7 @@ class Program {
 class RuntimeModel extends ChangeNotifier {
   RuntimeModel(this.port);
   final RuntimePort port;
+  VoidCallback? onOpenStartMenu;
   List<Machine> machines = [];
   List<Program> programs = [];
   Size panel = const Size(800, 600), frame = Size.zero;
@@ -156,6 +157,8 @@ class RuntimeModel extends ChangeNotifier {
   bool halfWidth = false;
   bool supportsPointerLock = true;
   bool touchAsMouse = false;
+  int volume = 100;
+  bool muted = false;
   bool capturing = false, pointerLocked = false;
   bool portrait = false;
   bool loaded = false,
@@ -197,6 +200,11 @@ class RuntimeModel extends ChangeNotifier {
 
   Future<void> _event(String method, Object? value) async {
     switch (method) {
+      case 'openStartMenu':
+        onOpenStartMenu?.call();
+        return;
+      case 'volume':
+        _volume(value);
       case 'capture':
         final state = value as Map;
         capturing = state['enabled'] == true && ready && !paused;
@@ -224,6 +232,13 @@ class RuntimeModel extends ChangeNotifier {
     _refresh();
   }
 
+  void _volume(Object? value) {
+    if (value case {'level': int level, 'muted': bool mute}) {
+      volume = level.clamp(0, 100);
+      muted = mute;
+    }
+  }
+
   void _frame(Map data) {
     frame = Size(
         (data['width'] as num).toDouble(), (data['height'] as num).toDouble());
@@ -233,6 +248,7 @@ class RuntimeModel extends ChangeNotifier {
 
   void _state(Object? value) {
     final data = value as Map;
+    _volume(data['volume']);
     // Older hosts already report the actual lock in capture callbacks.
     supportsPointerLock = data['supportsPointerLock'] != false;
     if (!supportsPointerLock) pointerLocked = false;

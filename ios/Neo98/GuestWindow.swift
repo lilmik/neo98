@@ -25,6 +25,8 @@ final class GuestWindow: UIWindow {
     var captureChanged: ((Bool, Bool) -> Void)?
     private(set) var capturing = false
     private var held = Set<Int>()
+    var openStartMenu: (() -> Void)?
+    private var startKey: UIKeyboardHIDUsage?
     #if targetEnvironment(simulator)
     static let supportsPointerLock = false
     var locked: Bool { false }
@@ -49,6 +51,7 @@ final class GuestWindow: UIWindow {
     }
 
     @objc private func lostFocus() {
+        startKey = nil
         if capturing { capture(false) } else { worker?.releaseInput() }
     }
 
@@ -128,7 +131,41 @@ final class GuestWindow: UIWindow {
     }
     #endif
 
+    // allPresses includes stationary modifiers. Forward the actual modifier
+    // transitions to their owner, consuming just the trigger and its release.
+    private func startShortcut(_ presses: UIPressesEvent) -> Bool {
+        var trigger: UIPress?
+        for press in presses.allPresses where press.phase != .stationary {
+            guard trigger == nil else {
+                // Never swallow a simultaneous unrelated key or strand a
+                // release if UIKit cancels multiple keys in one event.
+                if let startKey, presses.allPresses.contains(where: {
+                    $0.key?.keyCode == startKey && ($0.phase == .ended || $0.phase == .cancelled)
+                }) { self.startKey = nil }
+                return false
+            }
+            trigger = press
+        }
+        guard let press = trigger, let key = press.key else { return false }
+        if key.keyCode == startKey {
+            if press.phase == .ended || press.phase == .cancelled { startKey = nil }
+            return true
+        }
+        guard press.phase == .began, startKey == nil else { return false }
+        let flags = key.modifierFlags.intersection([.control, .alternate, .shift, .command])
+        var start = key.keyCode == .keyboardEscape && flags == .control
+        #if targetEnvironment(simulator)
+        // Remote desktops can consume both Win and Esc before Device Hub.
+        start = start || (key.keyCode == .keyboardW && flags == [.control, .alternate])
+        #endif
+        guard start else { return false }
+        startKey = key.keyCode
+        openStartMenu?()
+        return true
+    }
+
     override func sendEvent(_ event: UIEvent) {
+        if isKeyWindow, worker != nil, let presses = event as? UIPressesEvent, startShortcut(presses) { return }
         guard capturing, isKeyWindow, let worker else { return super.sendEvent(event) }
         #if !targetEnvironment(simulator)
         if locked {

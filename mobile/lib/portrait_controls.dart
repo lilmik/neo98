@@ -106,7 +106,35 @@ class PortraitControls extends StatefulWidget {
 class _PortraitControlsState extends State<PortraitControls> {
   int _modifiers = 0;
   bool _caps = false;
+  Timer? _volumeHint;
   bool get _shift => _modifiers & 1 != 0;
+
+  @override
+  void dispose() {
+    _volumeHint?.cancel();
+    super.dispose();
+  }
+
+  Widget _media(String label, int vk, IconData icon) => Expanded(
+          child: _KeyCap(
+        id: 'key.$vk',
+        label: label,
+        icon: icon,
+        value: '${widget.model.muted ? "已静音" : "音量"} ${widget.model.volume}%',
+        active: vk == 0xad && widget.model.muted,
+        special: true,
+        repeat: vk != 0xad,
+        onPress: () {
+          // Mixer buttons neither use nor consume a latched modifier.
+          widget.model.key(vk);
+          _volumeHint?.cancel();
+          setState(() {
+            _volumeHint = Timer(const Duration(milliseconds: 1350), () {
+              setState(() => _volumeHint = null);
+            });
+          });
+        },
+      ));
 
   void _shortcut(int vk, int modifiers) {
     if (_modifiers != 0) setState(() => _modifiers = 0);
@@ -177,8 +205,6 @@ class _PortraitControlsState extends State<PortraitControls> {
             _row([
               _special('Esc', 27, 12),
               for (int f = 1; f <= 12; f++) _special('F$f', 111 + f),
-              _special('Ins', 45),
-              _special('Del', 46),
             ], flex: 8),
             _row([
               _key('`', 192, shifted: '~'),
@@ -227,9 +253,27 @@ class _PortraitControlsState extends State<PortraitControls> {
         Expanded(
           flex: 24,
           child: Column(children: [
-            _row([_special('Home', 36), _special('PgUp', 33)], flex: 8),
-            _row([_special('End', 35), _special('PgDn', 34)], flex: 8),
-            Expanded(flex: 42, child: _Trackpad(model: widget.model)),
+            // Keep both columns at 58 units. The compact rows give the
+            // trackpad the extra space, with the mouse buttons at Space level.
+            _row([
+              _media('静音', 0xad, Icons.volume_off_rounded),
+              _media('音量减', 0xae, Icons.volume_down_rounded),
+              _media('音量加', 0xaf, Icons.volume_up_rounded),
+            ], flex: 7),
+            _row([
+              _special('Ins', 45),
+              _special('Home', 36),
+              _special('PgUp', 33)
+            ], flex: 8),
+            _row([
+              _special('Del', 46),
+              _special('End', 35),
+              _special('PgDn', 34)
+            ], flex: 8),
+            Expanded(
+                flex: 35,
+                child: _Trackpad(
+                    model: widget.model, showVolume: _volumeHint != null)),
           ]),
         ),
       ]),
@@ -246,12 +290,16 @@ class _KeyCap extends StatefulWidget {
       {required this.id,
       required this.label,
       required this.onPress,
+      this.icon,
+      this.value,
       this.active = false,
       this.special = false,
       this.primary = false,
       this.repeat = false,
       this.onRelease});
   final String id, label;
+  final IconData? icon;
+  final String? value;
   final bool active, special, primary, repeat;
   final VoidCallback onPress;
   final VoidCallback? onRelease;
@@ -298,6 +346,7 @@ class _KeyCapState extends State<_KeyCap> {
       identifier: 'desktop.${widget.id}',
       button: true,
       label: widget.label,
+      value: widget.value,
       excludeSemantics: true,
       onTap: () {
         widget.onPress();
@@ -326,12 +375,16 @@ class _KeyCapState extends State<_KeyCap> {
           alignment: Alignment.center,
           child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(widget.label,
-                  style: TextStyle(
-                      color: light ? _ink : Colors.white,
-                      fontSize:
-                          widget.special && widget.label.length > 1 ? 15 : 20,
-                      fontWeight: FontWeight.w500))),
+              child: widget.icon != null
+                  ? Icon(widget.icon,
+                      size: 21, color: light ? _ink : Colors.white)
+                  : Text(widget.label,
+                      style: TextStyle(
+                          color: light ? _ink : Colors.white,
+                          fontSize: widget.special && widget.label.length > 1
+                              ? 15
+                              : 20,
+                          fontWeight: FontWeight.w500))),
         ),
       ),
     );
@@ -339,8 +392,9 @@ class _KeyCapState extends State<_KeyCap> {
 }
 
 class _Trackpad extends StatefulWidget {
-  const _Trackpad({required this.model});
+  const _Trackpad({required this.model, required this.showVolume});
   final RuntimeModel model;
+  final bool showVolume;
   @override
   State<_Trackpad> createState() => _TrackpadState();
 }
@@ -435,7 +489,7 @@ class _TrackpadState extends State<_Trackpad> {
   @override
   Widget build(BuildContext context) => Column(children: [
         Expanded(
-          flex: 32,
+          flex: 25,
           child: Semantics(
             identifier: 'desktop.trackpad',
             label: '触控板',
@@ -455,8 +509,26 @@ class _TrackpadState extends State<_Trackpad> {
                     color: const Color(0xff162f38),
                     border: Border.all(color: const Color(0xff46626a)),
                     borderRadius: BorderRadius.circular(12)),
-                child: const Icon(Icons.touch_app_outlined,
-                    size: 26, color: Color(0xff739299)),
+                child: widget.showVolume
+                    ? FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child:
+                            Column(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(
+                              widget.model.muted
+                                  ? Icons.volume_off_rounded
+                                  : Icons.volume_up_rounded,
+                              color: _accent,
+                              size: 26),
+                          Text(
+                              '${widget.model.muted ? "静音 " : ""}${widget.model.volume}%',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w600)),
+                        ]))
+                    : const Icon(Icons.touch_app_outlined,
+                        size: 26, color: Color(0xff739299)),
               ),
             ),
           ),

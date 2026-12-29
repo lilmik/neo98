@@ -72,6 +72,14 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private var textureID: Int64 = -1
     private var active: Machine?
     private var worker: WindowsWorker?
+    #if DEBUG && targetEnvironment(simulator)
+    private let simulatorWindow = SimulatorWindow()
+    private func syncSimulatorWindow() {
+        simulatorWindow?.worker = worker
+        simulatorWindow?.active = foreground && !paused && ready && worker != nil
+        simulatorWindow?.dirty = true
+    }
+    #endif
     private var bootID = UUID()
     private var job: Task<Machine, Error>?
     private var pendingPicker: FlutterResult?
@@ -82,6 +90,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private var frameSize = CGSize.zero
     private var frameDescription: String?
     private var halfWidth = false
+    private var volume: [String: Any] = [:]
     private var programs: [String: String] = [:]
     private var startupProgram = ""
 
@@ -160,6 +169,10 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             #endif
             self?.channel.invokeMethod("capture", arguments: ["enabled": enabled, "locked": locked])
         }
+        window.openStartMenu = { [weak self] in
+            guard let self, self.foreground, self.ready, !self.paused else { return }
+            self.channel.invokeMethod("openStartMenu", arguments: nil)
+        }
         window.observeDevices()
         #if NEO98_DEVICE_TESTING
         report("connected")
@@ -186,7 +199,8 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             "active": active?.id.uuidString ?? "", "programs": Array(programs.keys), "startupProgram": startupProgram,
             "texture": textureID, "width": Int(frameSize.width), "height": Int(frameSize.height),
             "ready": ready, "paused": paused, "stopped": stopped ?? "", "window": frameDescription ?? "",
-            "halfWidth": halfWidth, "supportsPointerLock": GuestWindow.supportsPointerLock
+            "halfWidth": halfWidth, "supportsPointerLock": GuestWindow.supportsPointerLock,
+            "volume": volume
         ]
         #if targetEnvironment(simulator)
         // Device Hub can present a Mac click as a direct finger contact.
@@ -265,6 +279,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 frameSize = .zero
                 frameDescription = nil
                 halfWidth = false
+                volume = [:]
                 #if NEO98_DEVICE_TESTING
                 lastDisplayPath = "pending"
                 #endif
@@ -304,6 +319,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             }
             paused = false
             worker?.setPaused(!foreground)
+            #if DEBUG && targetEnvironment(simulator)
+            syncSimulatorWindow()
+            #endif
             result(state())
         case "resize":
             if let size = call.arguments as? [Int], size.count == 2,
@@ -315,6 +333,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             paused = (call.arguments as? Bool) ?? true
             if paused { window?.capture(false) }
             worker?.setPaused(paused || !foreground)
+            #if DEBUG && targetEnvironment(simulator)
+            syncSimulatorWindow()
+            #endif
             result(nil)
         case "capture":
             window?.capture(call.arguments as? Bool == true && foreground && ready && !paused)
@@ -373,10 +394,16 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         foreground = active
         if !active { window?.capture(false) }
         worker?.setPaused(!active || paused)
+        #if DEBUG && targetEnvironment(simulator)
+        syncSimulatorWindow()
+        #endif
     }
 
     private func receive(_ event: WindowsWorker.Event) {
         switch event {
+        case .volume(let level, let muted):
+            volume = ["level": Int(level), "muted": muted]
+            channel.invokeMethod("volume", arguments: volume)
         #if NEO98_DEVICE_TESTING
         case .completedBenchmark:
             UIApplication.shared.isIdleTimerDisabled = false
@@ -385,6 +412,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         #endif
         case .frame(let size, let description, let hint):
             engine.textureRegistry.textureFrameAvailable(textureID)
+            #if DEBUG && targetEnvironment(simulator)
+            simulatorWindow?.dirty = true
+            #endif
             #if NEO98_DEVICE_TESTING
             if let start = demoStart, ready, size == CGSize(width: 1024, height: 768), demoFrames.count < 8192 {
                 demoFrames.append(ProcessInfo.processInfo.systemUptime - start)
@@ -409,6 +439,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             #endif
         case .shell:
             ready = true
+            #if DEBUG && targetEnvironment(simulator)
+            syncSimulatorWindow()
+            #endif
             #if NEO98_DEVICE_TESTING
             report("ready")
             if ProcessInfo.processInfo.arguments.contains("--test-programs") {
@@ -435,6 +468,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             textureID = -1
             worker = nil
             ready = false
+            #if DEBUG && targetEnvironment(simulator)
+            syncSimulatorWindow()
+            #endif
             paused = false
             #if NEO98_DEVICE_TESTING
             UIApplication.shared.isIdleTimerDisabled = false
