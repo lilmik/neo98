@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Compare RetroZilla on PATHS and TUNED in a booted iPad simulator with one Win98 system."""
+"""Compare RetroZilla on a booted iPad simulator against PATHS or an earlier TUNED build."""
 import argparse
 import hashlib
 import json
@@ -37,7 +37,7 @@ def identify(app, variant):
     symbols = subprocess.check_output(['nm', '-U', binary], text=True)
     names = {line.split()[-1] for line in symbols.splitlines() if line.strip()}
     if (not {'_helper_neo98_rep', '_neo98_prepare_block'} <= names
-            or ('_neo98_update_section' in names) != (variant == 'tuned')
+            or ('_neo98_update_section' in names) != (variant in ('tuned', 'prior'))
             or b'SimulatorTrial' not in data):
         raise ValueError(f'Build {variant} for the simulator with NEO98_DEVICE_TESTS=YES')
     return hashlib.sha256(data).hexdigest()
@@ -100,14 +100,14 @@ def metrics(data, run):
     return dict(desktop=size, prompt=data['prompt']), values
 
 
-def summarize(pairs):
+def summarize(pairs, reference='paths'):
     # Compute the ratio within each round before combining AB and BA runs.
     summary = {}
     for key in TIMINGS:
-        baseline, tuned = ([pair[v][key] for pair in pairs] for v in VARIANTS)
+        baseline, tuned = ([pair[v][key] for pair in pairs] for v in (reference, 'tuned'))
         savings = [100 * (1 - b / a) for a, b in zip(baseline, tuned)]
-        summary[key] = dict(paths_ms=median(baseline), tuned_ms=median(tuned),
-                            time_saved_pct=median(savings), samples_pct=savings)
+        summary[key] = {reference + '_ms': median(baseline), 'tuned_ms': median(tuned),
+                        'time_saved_pct': median(savings), 'samples_pct': savings}
     return summary
 
 
@@ -115,13 +115,16 @@ def analyze(out):
     plan = json.loads((out / 'plan.json').read_text())
     if plan.get('offline') is not True:
         raise ValueError('Only offline trials can be compared')
+    reference = 'prior' if 'prior' in plan['sha256'] else 'paths'
+    if set(plan['sha256']) != {reference, 'tuned'} or len(set(plan['sha256'].values())) != 2:
+        raise ValueError('Expected two different builds')
     runs = {r['name']: r['run'] for r in plan['trials']}
     if plan['rounds'] < 1 or len(set(runs.values())) != plan['rounds'] * 2:
         raise ValueError('Missing or duplicate trial UUIDs')
     pairs, errors, conditions = [], {}, None
     for i in range(1, plan['rounds'] + 1):
         pair, pair_state = {}, None
-        for variant in VARIANTS:
+        for variant in (reference, 'tuned'):
             name = f'r{i}-{variant}'
             path = out / f'{name}.json'
             try:
@@ -140,10 +143,11 @@ def analyze(out):
                 continue
             conditions = pair_state
             pairs.append(dict(round=i, **pair))
-    summary = summarize(pairs) if pairs else {}
+    summary = summarize(pairs, reference) if pairs else {}
     write(out / 'summary.json', dict(conditions=conditions, pairs=pairs, errors=errors, summary=summary))
+    label = 'Prior TUNED' if reference == 'prior' else 'PATHS'
     for key, row in summary.items():
-        print(f"{key:14} PATHS {row['paths_ms']:.2f} ms  TUNED {row['tuned_ms']:.2f} ms  "
+        print(f"{key:14} {label} {row[reference + '_ms']:.2f} ms  TUNED {row['tuned_ms']:.2f} ms  "
               f"saved {row['time_saved_pct']:+.2f}%")
     if errors:
         raise ValueError(f'Incomplete results: {errors}')
@@ -158,9 +162,14 @@ def benchmark(args):
     if not match:
         raise ValueError('Select a booted iPad simulator')
     temporary_folder(udid)
-    apps = dict(paths=args.paths.resolve(), tuned=args.tuned.resolve())
+    reference = 'prior' if args.prior else 'paths'
+    apps = {reference: (args.prior or args.paths).resolve(), 'tuned': args.tuned.resolve()}
     hashes = {v: identify(app, v) for v, app in apps.items()}
-    order = VARIANTS if args.first == 'paths' else VARIANTS[::-1]
+    if hashes[reference] == hashes['tuned']:
+        raise ValueError('Reference and candidate are identical')
+    if args.first and args.first not in apps:
+        raise ValueError(f'Choose --first {reference} or --first tuned')
+    order = (reference, 'tuned') if args.first != 'tuned' else ('tuned', reference)
     trials = []
     for i in range(1, args.rounds + 1):
         for variant in order:
@@ -194,12 +203,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--analyze', type=Path, help='recompute summary from saved trials only')
     parser.add_argument('--udid', help='UUID of an already booted iPad simulator')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--prior', type=Path, help='use an earlier TUNED simulator .app in place of PATHS')
     for variant in VARIANTS:
         folder = BUILD / (variant.title() + 'SimBuild') / 'Build/Products/Debug-iphonesimulator'
-        parser.add_argument('--' + variant, type=Path, default=folder / 'Neo98.app')
+        target = group if variant == 'paths' else parser
+        target.add_argument('--' + variant, type=Path, default=folder / 'Neo98.app')
     parser.add_argument('--out', type=Path, help='new directory for timings and browser captures')
     parser.add_argument('--rounds', type=int, default=2)
-    parser.add_argument('--first', choices=VARIANTS, default='paths')
+    parser.add_argument('--first', choices=(*VARIANTS, 'prior'))
     args = parser.parse_args()
     os.umask(0o077)
     try:

@@ -307,6 +307,29 @@ def incremental_ram_views(source):
     return replace_once(source, marker, marker + '\n    if (neo98_insert_ram(fv, mr, r)) return true;')
 
 
+def indexed_code_tlb(source):
+    """Restrict the main TLB walk for tb_gen_code's virtual page range."""
+    # tlb_set_page_with_attrs places each virtual page at tlb_entry(...).
+    # Keep the tag/flags check on collisions and scan every victim slot.
+    # Physical ranges can have aliases and must retain their original walk.
+    return replace_once(source, '''        for (i = 0; i < n; i++) {
+            tlb_reset_dirty_range_by_vaddr_locked(uc, &env_tlb(env)->f[mmu_idx].table[i],
+                                                  start1, length);
+        }''', '''        if (!(start1 & ~TARGET_PAGE_MASK) && length && length <= 2 * TARGET_PAGE_SIZE) {
+            tlb_reset_dirty_range_by_vaddr_locked(uc, tlb_entry(env, mmu_idx, start1),
+                                                  start1, length);
+            if (length > TARGET_PAGE_SIZE) {
+                tlb_reset_dirty_range_by_vaddr_locked(
+                    uc, tlb_entry(env, mmu_idx, start1 + TARGET_PAGE_SIZE), start1, length);
+            }
+        } else {
+            for (i = 0; i < n; i++) {
+                tlb_reset_dirty_range_by_vaddr_locked(uc, &env_tlb(env)->f[mmu_idx].table[i],
+                                                      start1, length);
+            }
+        }''')
+
+
 def prepare_unicorn(compile_one, out):
     source = build_unicorn_host.SOURCE
     dest = out/'unicorn'
@@ -327,6 +350,7 @@ def prepare_unicorn(compile_one, out):
     # A split load must check read permissions on both pages. Only the
     # instrumentation callback is suppressed for recursive sub-reads.
     path = 'qemu/accel/tcg/cputlb.c'
+    patched[path] = indexed_code_tlb(patched[path])
     # For a successful instruction fetch the paired IOTLB entry already
     # holds (RAM block offset + translated offset - guest page). tlb_fill
     # recomputes the index and victim hits swap both entries. Keep the

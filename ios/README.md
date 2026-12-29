@@ -261,6 +261,13 @@ python3 ios/benchmark_tci_simulator.py --udid "$UDID" --rounds 4 --out build/ios
 
 构建后只需 `python3 ios/benchmark_tci_simulator.py --udid "$UDID" --rounds 1` 即可快速比较，输出写入自动创建的新目录。也可用 `--out` 指定尚不存在的目录。每轮在同一分辨率下各测一次，下一轮交换顺序。测试进程通过 `NEO98_NET_OFFLINE=1` 断开客体外网，避免首页后台联网影响计时。脚本检查二进制符号、运行编号、会话恢复提示、计算校验值、最后的滚动位置与截图。用 `python3 ios/benchmark_tci_simulator.py --analyze build/ios/tci-lab/browser-run` 可直接复算。测试结束后按[构建](#构建)一节覆盖安装普通版。详见[模拟器结果](TEST-RESULTS.md#模拟器上的-retrozilla)。
 
+比较同一个 TUNED 核心优化前后的变化时，先把旧的模拟器测试版 `Neo98.app` 复制到独立目录，再构建新版。用 `--prior` 指定旧版，脚本会拒绝两个完全相同的二进制。两版都须带有同一套离线测试页和计时逻辑。详见[首开分析](TEST-RESULTS.md#retrozilla-首开分析)。
+
+```sh
+python3 ios/benchmark_tci_simulator.py --udid "$UDID" \
+  --prior /path/to/previous/Neo98.app --rounds 4
+```
+
 ### 系统级性能测试
 
 可在 Apple 芯片 Mac 上分别测量移动版核心的运行耗时和字节码生成耗时。请使用已关机、已安装附件的 C 盘，指定尚不存在的输出目录。每次测试都复制 C 盘及同级注册表，依次启动两次 Windows。第一轮包含首次挂载，第二轮在本进程重新创建会话。每轮启动记事本两次，检查两次横竖屏往返，再启动计算器、画图和写字板。

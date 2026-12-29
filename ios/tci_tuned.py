@@ -17,10 +17,47 @@ def dispatch(code):
     return true;
 }
 
+/* Only remove a whole RAM section mapped by ordinary bottom-level
+ * leaves. A larger leaf would need splitting on a later partial reuse.
+ * Check BOTH sets of indices before changing any of them. */
+static bool neo98_page_leaves(AddressSpaceDispatch *d, MemoryRegionSection *s)
+{
+    hwaddr addr = s->offset_within_address_space, bytes = int128_getlo(s->size);
+    if (!s->mr->ram || !s->mr->ram_block || s->mr->subpage || s->offset_within_region ||
+        int128_gethi(s->size) || !bytes || ((addr | bytes) & ~TARGET_PAGE_MASK) ||
+        (bytes >> TARGET_PAGE_BITS) >= P_L2_SIZE || addr + bytes < addr ||
+        !int128_eq(s->size, s->mr->size) || s->mr->addr != addr) return false;
+    for (hwaddr offset = 0; offset < bytes; offset += TARGET_PAGE_SIZE)
+        if (phys_page_find(d, addr + offset) != s) return false;
+    return true;
+}
+
+bool neo98_remove_section(MemoryRegionSection *old)
+{
+    AddressSpaceDispatch *d = flatview_to_dispatch(old->fv);
+    MemoryRegionSection *slot = phys_page_find(d, old->offset_within_address_space);
+    MemoryRegionSection *last = &d->map.sections[d->map.sections_nb - 1];
+    if (!MemoryRegionSection_eq(slot, old) || !neo98_page_leaves(d, slot) ||
+        (last != slot && (last->fv != old->fv || !neo98_page_leaves(d, last)))) return false;
+
+    d->mru_section = NULL;
+    phys_page_set(d, slot->offset_within_address_space >> TARGET_PAGE_BITS,
+                  int128_getlo(slot->size) >> TARGET_PAGE_BITS, PHYS_SECTION_UNASSIGNED);
+    /* Keep section indices dense. The normal commit listener flushes the TLB. */
+    if (last != slot) {
+        *slot = *last;
+        phys_page_set(d, slot->offset_within_address_space >> TARGET_PAGE_BITS,
+                      int128_getlo(slot->size) >> TARGET_PAGE_BITS, slot - d->map.sections);
+    }
+    --d->map.sections_nb;
+    return true;
+}
+
 ''' + marker)
 
 
 def permissions(code):
+    code = remove_ram(code)
     # Reuse the eligibility checks and binary search from neo98_insert_ram.
     # Host writes to read-only import slots flip readonly twice per slot.
     # Preserve both transactions, map generation updates and TLB flushes.
@@ -37,6 +74,58 @@ def permissions(code):
         }
     }
 ''' + marker)
+
+
+def remove_ram(code):
+    """Reuse the live view for independent, whole RAM removals only."""
+    signature = 'static void memory_region_transaction_commit(MemoryRegion *mr)\n{'
+    code = once(code, signature, '''static bool neo98_remove_ram(FlatView *fv, MemoryRegion *root, MemoryRegion *mr)
+{
+    struct uc_struct *uc = root->uc;
+    MemoryListener *listener;
+    MemoryRegion *other;
+    unsigned low = 0, high = fv->nr;
+    AddrRange range = addrrange_make(int128_make64(mr->addr), mr->size);
+    if (root != uc->system_memory || fv->root != root || uc->snapshot_level ||
+        !root->enabled || root->terminates || root->addr || !mr->enabled || mr->container ||
+        !mr->terminates || !mr->ram || !QTAILQ_EMPTY(&mr->subregions) ||
+        memory_region_get_flatview_root(root) != root) return false;
+    QTAILQ_FOREACH(listener, &uc->address_space_memory.listeners, link_as)
+        if (listener->region_add || listener->region_del || listener->region_nop) return false;
+    /* The old view cannot tell us whether removal uncovers a lower layer. */
+    QTAILQ_FOREACH(other, &root->subregions, subregions_link) {
+        AddrRange sibling = addrrange_make(int128_make64(other->addr), other->size);
+        if (addrrange_intersects(range, sibling)) return false;
+    }
+    while (low < high) {
+        unsigned mid = low + (high - low) / 2;
+        if (int128_lt(fv->ranges[mid].addr.start, range.start)) low = mid + 1;
+        else high = mid;
+    }
+    if (low == fv->nr || fv->ranges[low].mr != mr ||
+        !addrrange_equal(range, fv->ranges[low].addr)) return false;
+    extern bool neo98_remove_section(MemoryRegionSection *);
+    MemoryRegionSection old = section_from_flat_range(&fv->ranges[low], fv);
+    if (!neo98_remove_section(&old)) return false;
+    --fv->nr;
+    memmove(fv->ranges + low, fv->ranges + low + 1, (fv->nr - low) * sizeof(FlatRange));
+    return true;
+}
+
+static void neo98_commit(MemoryRegion *mr, MemoryRegion *removed)
+{''')
+    code = once(code, '        if (!fv || !flatview_update(fv, mr)) {',
+                '''        if (!fv || !(removed ? neo98_remove_ram(fv, mr, removed)
+                             : flatview_update(fv, mr))) {''')
+    marker = 'static void memory_region_destructor_none(MemoryRegion *mr)'
+    code = once(code, marker, signature + '''
+    neo98_commit(mr, NULL);
+}
+
+''' + marker)
+    marker = '    memory_region_transaction_commit(mr);\n}\n\nstatic int cmp_flatrange_addr'
+    return once(code, marker, marker.replace('memory_region_transaction_commit(mr)',
+                                             'neo98_commit(mr, subregion)'))
 
 
 # Match exact dependencies on the original (pre-threading) headers.

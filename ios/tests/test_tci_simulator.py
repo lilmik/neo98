@@ -60,9 +60,9 @@ class BrowserResults(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             tmp = Path(root)
             out = tmp / 'trials'
-            args = SimpleNamespace(udid=udid, paths=tmp / 'paths', tuned=tmp / 'tuned',
+            args = SimpleNamespace(udid=udid, paths=tmp / 'paths', prior=None, tuned=tmp / 'tuned',
                                    first='paths', rounds=2, out=out)
-            with patch.object(bench, 'sim', simulated), patch.object(bench, 'identify', return_value='fixture'), \
+            with patch.object(bench, 'sim', simulated), patch.object(bench, 'identify', side_effect=lambda app, v: app.name), \
                     patch.object(bench, 'temporary_folder', return_value=tmp), patch('builtins.print'):
                 bench.benchmark(args)
                 self.assertEqual(installs, ['paths', 'tuned', 'paths'])
@@ -75,6 +75,16 @@ class BrowserResults(unittest.TestCase):
                     result = json.loads((out / 'summary.json').read_text())
                     self.assertIn('r1-tuned', result['errors'])
                     self.assertEqual([p['round'] for p in result['pairs']], [2])
+                args.out = tmp / 'compare'
+                args.prior, args.first = args.tuned, None
+                self.assertRaisesRegex(ValueError, 'identical', bench.benchmark, args)
+                args.prior = tmp / 'prior'
+                installs.clear()
+                bench.benchmark(args)
+                self.assertEqual(installs, ['prior', 'tuned', 'prior'])
+                result = json.loads((args.out / 'summary.json').read_text())
+                self.assertEqual(result['summary']['home_ms']['prior_ms'], 100)
+                self.assertNotIn('paths_ms', result['summary']['home_ms'])
 
 
 if __name__ == '__main__':

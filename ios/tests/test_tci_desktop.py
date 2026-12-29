@@ -53,6 +53,8 @@ class DesktopResults(unittest.TestCase):
         alternate = trace.replace('Thread_1   DispatchQueue_1: com.apple.main-thread',
                                   'Thread_1: Main Thread   DispatchQueue_<multiple>')
         self.assertEqual(stack_counts(alternate), result)
+        self.assertEqual(stack_counts(trace.replace('memory_region_transaction_commit_x86_64',
+                                                    'neo98_commit')), result)
         self.assertRaises(ValueError, stack_counts, trace.replace('28 main', '27 main'))
 
 

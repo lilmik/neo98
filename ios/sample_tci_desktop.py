@@ -33,9 +33,13 @@ def stack_counts(text):
             if wait in stack:
                 excluded[wait] += weight
                 return
-        if 'memory_region_transaction_commit_x86_64' in stack:
+        # The TUNED whole-region removal path can enter neo98_commit
+        # directly. Regular commits may go through both frames.
+        commit = next((i for i, name in enumerate(stack)
+                       if name in ('memory_region_transaction_commit_x86_64', 'neo98_commit')), None)
+        if commit is not None:
             group = 'map_commit'
-            index = stack.index('memory_region_transaction_commit_x86_64')
+            index = commit
             if (index >= 3 and stack[index - 1] == 'uc_mem_write'
                     and stack[index - 2].startswith('X86::Application::Store(')
                     and stack[index - 3].startswith('Pe32::Image::BindImports(')):
