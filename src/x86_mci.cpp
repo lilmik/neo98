@@ -1422,6 +1422,23 @@ unsigned Application::MciSendString(ApiName name, const unsigned *a)
             else if (rest.count < 32) rest.word[rest.count++] = words.word[i];
         }
         if (!element) return MissingDeviceName;
+        // The string form "open device!file" is shorthand for
+        // "open file type device". Split before resolving the extension so
+        // the driver only sees the file. Leave bangs in paths and explicit
+        // "type" arguments alone.
+        char device_name[32];
+        if (!type)
+        {
+            const size_t n = strcspn(element, "!\\/:.");
+            if (n && n < sizeof device_name && element[n] == '!')
+            {
+                memcpy(device_name, element, n);
+                device_name[n] = 0;
+                type = device_name;
+                element += n + 1;
+                if (!*element) return MissingDeviceName;
+            }
+        }
         // The flags MMSYSTEM sets for the words it found : a driver
         // reads the element and the alias only when their flags say so.
         if (alias) flags |= OpenAlias;

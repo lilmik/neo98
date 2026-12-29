@@ -299,6 +299,15 @@ int mainCRTStartup(void)
     check(mciSendStringA("open sequencer alias tune", answer, sizeof answer, 0) == 0, 90);
     check(mciSendStringA("close tune", answer, sizeof answer, 0) == 0, 91);
 
+    /* The device!file shorthand must pass the file, without its device
+     * prefix, to the driver. Exercise both the alias and the loaded file. */
+    check(mciSendStringA("open sequencer!C:\\NEO98SEQ.MID alias song", answer, sizeof answer, 0) == 0, 92);
+    check(mciGetDeviceIDA("song") != 0, 93);
+    check(mciSendStringA("status song length", answer, sizeof answer, 0) == 0 && answer[0] != '0', 94);
+    check(mciSendStringA("close song", answer, sizeof answer, 0) == 0, 95);
+    check(mciSendStringA("open sequencer! alias song", answer, sizeof answer, 0) == 292, 96);
+    check(mciGetDeviceIDA("song") == 0, 97);
+
     pump(300);
     check(DestroyWindow(window), 82);
     check(DeleteFileA(sequence_path), 83);

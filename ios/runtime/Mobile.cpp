@@ -505,10 +505,17 @@ int neo98_text_ready() {
 }
 void neo98_key(unsigned key, unsigned modifiers) {
     if (!guestSession) return;
+    // Fullscreen DirectDraw programs often poll DirectInput. A down/up
+    // pair in the same pump is invisible to an unbuffered keyboard.
+    if (!modifiers && (key == 13 || key == 27 || key == 32 || (key >= 37 && key <= 40)) &&
+        User::ExclusiveMode() && !dosWindow()) {
+        neo98_game_key(key);
+        return;
+    }
     tapKey(key, key == 13 ? '\r' : 0, modifiers);
 }
 void neo98_game_key(unsigned key) {
-    if (!guestSession || (key != 13 && key != 27 && (key < 37 || key > 40))) return;
+    if (!guestSession || (key != 13 && key != 27 && key != 32 && (key < 37 || key > 40))) return;
     if (gameKey) releaseGameKey();
     const auto mapped = physicalKey(key);
     guestSession->RawKey(key, key == 13 ? '\r' : 0, true, mapped.scan, mapped.extended);
