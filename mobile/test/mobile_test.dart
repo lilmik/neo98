@@ -910,7 +910,58 @@ void main() {
     expect((port.args('pointer').last as List).last, 0);
     expect(port.args('pointer').map((e) => (e as List).last),
         [0, 1, 1, 0, 0, 1, 0]);
+    expect(port.args('simulatorCalibration'), isEmpty);
     expect(port.args('capture'), isEmpty);
+  });
+
+  testWidgets(
+      'simulator calibrates once at the panel position of a primary touch',
+      (t) async {
+    final fake = FakePort()
+      ..state['touchAsMouse'] = true
+      ..state['simulatorCalibration'] = true;
+    final port = await show(t, desktop: true, fake: fake);
+    final screen = t.getRect(find.byType(Texture));
+    expect(screen.left, greaterThan(0));
+    final a = screen.topLeft + const Offset(64.5, 40.5);
+    final b = screen.bottomRight - const Offset(90, 90);
+    await t.tapAt(a);
+    await t.pump(const Duration(milliseconds: 100));
+    final drag = await t.startGesture(b);
+    await t.pump();
+    await drag.moveBy(const Offset(25, 25));
+    await drag.up();
+    expect(port.args('simulatorCalibration'), [
+      [a.dx, a.dy],
+      [b.dx, b.dy]
+    ]);
+    expect(port.args('pointer').map((e) => (e as List).last),
+        [0, 1, 0, 0, 1, 1, 0]);
+  });
+
+  testWidgets(
+      'simulator ignores controls, secondary clicks and pinch for calibration',
+      (t) async {
+    final fake = FakePort()
+      ..state['touchAsMouse'] = true
+      ..state['simulatorCalibration'] = true;
+    final port =
+        await show(t, desktop: true, size: const Size(820, 1180), fake: fake);
+    final center = t.getCenter(find.byType(Texture));
+    await t.tap(find.byKey(const ValueKey('trackpad')));
+    await t.tap(find.text('Esc'));
+    await relay(t, port, 1, center);
+    await relay(t, port, 3, center);
+    final right = await t.startGesture(center, buttons: kSecondaryMouseButton);
+    await t.pump();
+    await right.up();
+    final first = await t.startGesture(center);
+    final second = await t.startGesture(center + const Offset(100, 0));
+    await t.pump();
+    await first.up();
+    await second.up();
+    await t.pumpAndSettle();
+    expect(port.args('simulatorCalibration'), isEmpty);
   });
 
   testWidgets(
@@ -965,6 +1016,7 @@ void main() {
     final fake = FakePort();
     fake.state['supportsPointerLock'] = false;
     fake.state['touchAsMouse'] = true;
+    fake.state['simulatorCalibration'] = true;
     fake.state['test'] = ['--test-touchscreen'];
     final port = await show(t, desktop: true, fake: fake);
     expect(find.textContaining('长按右键'), findsOneWidget);
@@ -978,6 +1030,7 @@ void main() {
     await t.longPressAt(center);
     await t.pump(const Duration(milliseconds: 100));
     expect(port.args('pointer').map((e) => (e as List).last), [0, 2, 0]);
+    expect(port.args('simulatorCalibration'), isEmpty);
     expect(port.args('capture'), isEmpty);
   });
 

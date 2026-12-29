@@ -3,7 +3,40 @@
 #include <cassert>
 #include <cstdio>
 
+// Device Hub keeps the same window frame across zooms. Replay measured
+// display rectangles instead of generating both sides from the projection.
+static void zoomTests() {
+    N98Link link{};
+    n98_store(&link.enabled, 1);
+    const uint64_t now = 9000000000;
+    for (const auto &actual : {N98Canvas{386, 198, 447, 644}, {332, 120, 555, 800},
+                               {273, 34, 674, 972}, {124, 183, 970, 675}}) {
+        const bool portrait = actual.width < actual.height;
+        const int pw = portrait ? 820 : 1180, ph = portrait ? 1180 : 820;
+        n98_size(&link, pw, ph);
+        const double x = actual.left + .85 * actual.width, y = actual.top + .1 * actual.height;
+        n98_hover(&link, x - 609, y - n98_center_y(1032), now);
+        n98_calibrate(&link, .85 * pw, .1 * ph, now + 5000000);
+        auto fitted = n98_canvas(1218, 1032, pw, ph, n98_load(&link.zoom));
+        assert(fabs(fitted.width - actual.width) < 3);
+        for (auto u : {.01, .5, .99}) for (auto v : {.01, .5, .99}) {
+            const auto mx = actual.left + u * actual.width, my = actual.top + v * actual.height;
+            assert(fitted.contains(mx, my));
+            for (auto kind : {N98Hover, N98Scroll, N98Down, N98Drag, N98Up}) {
+                auto e = fitted.input(kind, mx, my);
+                assert(fabs(double(e.x) / N98Unit - u) * pw < 3);
+                assert(fabs(double(e.y) / N98Unit - v) * ph < 3);
+            }
+        }
+    }
+    // An unknown window size can acquire a fit, without turning unrelated
+    // devices into sources of input.
+    assert(n98_canvas(1000, 900, 1180, 820, link.zoom).contains(500, 454));
+    assert(!n98_canvas(1000, 900, 980, 800, link.zoom).contains(500, 454));
+}
+
 int main() {
+    zoomTests();
     auto portrait = n98_canvas(819, 1032, 820, 1180);
     auto landscape = n98_canvas(819, 1032, 1180, 820);
     auto largePortrait = n98_canvas(1218, 1032, 820, 1180);

@@ -205,6 +205,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         // Device Hub can present a Mac click as a direct finger contact.
         // This is independent of whether the host allows pointer locking.
         info["touchAsMouse"] = true
+        #if DEBUG
+        info["simulatorCalibration"] = simulatorWindow != nil
+        #endif
         #endif
         #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
         info["test"] = ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--test-") }
@@ -358,6 +361,13 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 worker?.send(.launch("C:\\" + path.replacingOccurrences(of: "/", with: "\\")))
             }
             result(nil)
+        #if DEBUG && targetEnvironment(simulator)
+        case "simulatorCalibration":
+            if let point = call.arguments as? [Double], point.count == 2 {
+                simulatorWindow?.calibrate(x: point[0], y: point[1])
+            }
+            result(nil)
+        #endif
         case "pointer":
             if let v = call.arguments as? [Int], v.count == 3, (0...7).contains(v[2]) {
                 worker?.send(.pointer(Int32(clamping: v[0]), Int32(clamping: v[1]), UInt32(v[2])))

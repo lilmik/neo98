@@ -18,7 +18,18 @@ struct N98Canvas {
     double scale() const { return (width > height ? width : height) / 1180.0; }
 };
 
-static inline N98Canvas n98_canvas(double w, double h, uint32_t panelW, uint32_t panelH) {
+// The display is centered four points below the window midpoint in both
+// Device Hub layouts. The zoom controls can change its scale independently
+// of the window frame. Keep the old rectangles only as startup estimates.
+static inline double n98_center_y(double h) { return h / 2 + 4; }
+static inline N98Canvas n98_canvas(double w, double h, uint32_t panelW, uint32_t panelH,
+                                   uint32_t zoom = 0) {
+    if (!((panelW == 820 && panelH == 1180) || (panelW == 1180 && panelH == 820))) return {};
+    if (zoom) {
+        const auto scale = double(zoom) / N98Unit;
+        const auto width = panelW * scale, height = panelH * scale;
+        return {(w - width) / 2, n98_center_y(h) - height / 2, width, height};
+    }
     if (w == 819 && h == 1032) {
         if (panelW == 820 && panelH == 1180) return {148, 143, 523, 754};
         if (panelW == 1180 && panelH == 820) return {33, 258, 754, 524};

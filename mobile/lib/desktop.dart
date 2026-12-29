@@ -850,6 +850,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
   bool _relayedRight = false;
   Timer? _hold, _release;
   Offset? _pressed;
+  Offset? _panelTouch;
 
   Rect get _fitted {
     final fit =
@@ -877,9 +878,20 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (_pressed != null) _send(_pressed!, 0);
   }
 
-  void _click(Offset pos, int mask) {
+  void _press(int mask) {
+    // Match a single direct touch with the relay's hover in whole-panel
+    // coordinates. Wait until this contact actually becomes a press.
+    final panel = _panelTouch;
+    _panelTouch = null;
+    if (panel != null && mask == kPrimaryMouseButton) {
+      widget.model.calibrateSimulator(panel);
+    }
+    _send(_start, mask);
+  }
+
+  void _click(int mask) {
     _up();
-    _send(pos, mask);
+    _press(mask);
     // Tracking controls in Office and old menus sample the button state
     // inside their own loop. Give the guest a turn before the release.
     _release = Timer(const Duration(milliseconds: 75), _up);
@@ -959,6 +971,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
     _hold?.cancel();
     if (_touches.length == 1) {
       _start = e.localPosition;
+      _panelTouch = e.kind == PointerDeviceKind.touch ? e.position : null;
       // A simulated contact may carry a button. Keep it from down to up,
       // even if the final event no longer includes the button mask.
       final buttons = e.buttons & 7;
@@ -973,12 +986,12 @@ class _GuestSurfaceState extends State<GuestSurface> {
         // two-finger pinch can then cancel the press before Windows sees it.
         _hold = Timer(Duration.zero, () {
           _drag = true;
-          _send(_start, _contactButton);
+          _press(_contactButton);
         });
       } else {
         _hold = Timer(const Duration(milliseconds: 500), () {
           _right = true;
-          _click(_start, 2);
+          _click(kSecondaryMouseButton);
         });
       }
     } else if (_touches.length == 2) {
@@ -1015,7 +1028,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (!_drag && (e.localPosition - _start).distance > 5) {
       _hold?.cancel();
       _drag = true;
-      _send(_start, _contactButton);
+      _press(_contactButton);
     }
     if (_drag) _send(e.localPosition, _contactButton);
   }
@@ -1033,7 +1046,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (_drag) {
       _send(e.localPosition, 0);
     } else if (e is PointerUpEvent && rect.contains(_start)) {
-      _click(_start, _contactButton);
+      _click(_contactButton);
     }
   }
 

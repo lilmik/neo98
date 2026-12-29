@@ -21,6 +21,29 @@ int main() {
     n98_size(guest, 820, 1180);
     assert(n98_tick(guest, 1) && n98_load(&host->enabled));
     assert(n98_load(&host->width) == 820 && n98_load(&host->height) == 1180);
+    // Reference an idle hover before the 32-bit millisecond wrap. A direct
+    // touch in the Win98 picture sends only the scale back across the link.
+    const uint64_t t = (uint64_t(UINT32_MAX) - 8) * 1000000;
+    n98_hover(host, -150, -200, t);
+    n98_calibrate(guest, 110, 190, t + 18000000);
+    assert(n98_load(&host->zoom) == N98Unit/2 && !n98_load(&host->hover));
+    assert(!n98_load(&host->written));
+    // Discard stale, unrelated, central, out-of-panel and pre-rotation samples.
+    n98_hover(host, -300, -400, t);
+    n98_calibrate(guest, 110, 190, t + 251000000);
+    n98_hover(host, -300, 400, t);
+    n98_calibrate(guest, 110, 190, t);
+    n98_hover(host, 3, 3, t);
+    n98_calibrate(guest, 413, 593, t);
+    n98_hover(host, -413, -400, t);
+    n98_calibrate(guest, -3, 190, t);
+    n98_hover(host, -300, -400, t);
+    assert(n98_size(guest, 1180, 820));
+    n98_calibrate(guest, 290, 10, t);
+    assert(n98_load(&host->zoom) == N98Unit/2 && !n98_load(&host->hover));
+    n98_hover(host, -300, -400, t);
+    assert(n98_tick(guest, 0) && !n98_load(&host->hover));
+    assert(n98_tick(guest, 1));
     N98Input e{};
     for (int phase : {N98Down, N98Up, N98Down, N98Drag, N98Drag, N98Up}) {
         assert(n98_push(host, {phase, N98Unit / 2, N98Unit / 4}));

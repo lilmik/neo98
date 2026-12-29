@@ -162,6 +162,7 @@ class RuntimeModel extends ChangeNotifier {
   bool halfWidth = false;
   bool supportsPointerLock = true;
   bool touchAsMouse = false;
+  bool _simulatorCalibration = false;
   int volume = 100;
   bool muted = false;
   bool capturing = false, pointerLocked = false;
@@ -293,6 +294,8 @@ class RuntimeModel extends ChangeNotifier {
     // Touchscreen UI tests exercise the physical iPad gesture policy.
     touchAsMouse =
         data['touchAsMouse'] == true && !_flags.contains('--test-touchscreen');
+    _simulatorCalibration =
+        touchAsMouse && data['simulatorCalibration'] == true;
     if (_flags.contains('--test-classic')) resolution = Resolution.classic;
     if (_flags.contains('--test-default')) resolution = Resolution.standard;
     if (_flags.contains('--test-native')) resolution = Resolution.native;
@@ -403,6 +406,18 @@ class RuntimeModel extends ChangeNotifier {
       y.clamp(0, frame.height.toInt() - 1),
       mask
     ]);
+  }
+
+  void calibrateSimulator(Offset point) {
+    if (!_simulatorCalibration ||
+        !ready ||
+        paused ||
+        pointerLocked ||
+        stopped.isNotEmpty ||
+        !point.isFinite) {
+      return;
+    }
+    _send('simulatorCalibration', [point.dx, point.dy]);
   }
 
   void capture(bool enabled) {

@@ -40,6 +40,11 @@ final class SimulatorWindow {
         channel.invokeMethod("simulatorRight", arguments: [4, 0.0, 0.0] as [Any])
     }
 
+    func calibrate(x: Double, y: Double) {
+        guard let link, active, !held, window?.isKeyWindow == true else { return }
+        n98_calibrate(link, x, y, n98_now())
+    }
+
     private func poll() {
         if link == nil {
             let now = ProcessInfo.processInfo.systemUptime
@@ -51,18 +56,18 @@ final class SimulatorWindow {
         let size = window?.bounds.size ?? .zero
         let enabled = active && window?.isKeyWindow == true && size != .zero
             && GCMouse.mice().isEmpty
-        n98_size(link, UInt32(size.width), UInt32(size.height))
+        let rotated = n98_size(link, UInt32(size.width), UInt32(size.height)) != 0
         guard n98_tick(link, enabled ? 1 : 0) != 0 else {
             cancel()
             n98_close(link, nil)
             self.link = nil
             return
         }
-        if !enabled { cancel() }
+        if !enabled || rotated { cancel() }
         var e = N98Input()
         for _ in 0..<N98Capacity {
             guard n98_pop(link, &e) != 0 else { break }
-            guard enabled else { continue }
+            guard enabled, !rotated else { continue }
             switch Int(e.kind) {
             case N98Down: cancel(); held = true
             case N98Drag: guard held else { continue }
