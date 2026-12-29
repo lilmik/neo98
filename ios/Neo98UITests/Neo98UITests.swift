@@ -75,15 +75,45 @@ final class Neo98UITests: XCTestCase {
         display.coordinate(withNormalizedOffset: CGVector(dx: x / 800, dy: y / 600))
     }
 
-    private func launchDesktop() {
+    private func launchDesktop(disposable: Bool = false) {
         app.launchArguments = ["--test-inspect", "--test-classic", "--test-start"]
+        if disposable { app.launchArguments.append("--test-copy") }
         app.launch()
         waitForWindow("Progman")
     }
 
     private func keyboard() {
         element("desktop.keyboard").tap()
-        wait(element("Esc"), for: "keyboard", timeout: 5) { $0.isHittable }
+        waitForKeyboardToolbar()
+    }
+
+    private func waitForKeyboardToolbar() {
+        // The iPad keyboard animates in after the Flutter toolbar. The
+        // first frame can be empty or at the previous position. On iPadOS
+        // 18 querying isHittable during that transition can fail the test.
+        let bounds = app.frame
+        var lastFrame = CGRect.null
+        var since = 0.0
+        wait(element("Esc"), for: "stable keyboard toolbar", timeout: 15) { key in
+            let frame = key.frame
+            guard !frame.isEmpty, bounds.contains(frame) else {
+                lastFrame = .null
+                return false
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            if frame != lastFrame {
+                lastFrame = frame
+                since = now
+                return false
+            }
+            return now - since >= 0.35 && key.isHittable
+        }
+    }
+
+    private func latch(_ name: String) {
+        let modifier = element(name)
+        modifier.tap()
+        wait(modifier, for: "\(name) active", timeout: 5) { $0.isSelected }
     }
 
     func testHeldToolbarButtons() {
@@ -91,7 +121,7 @@ final class Neo98UITests: XCTestCase {
         wait(element("desktop.keyboard"), for: "keyboard button", timeout: 45) { $0.isEnabled }
         for duration in [0.8, 0.15, 0.6] {
             element("desktop.keyboard").press(forDuration: duration)
-            wait(element("Esc"), for: "keyboard after holding button", timeout: 5) { $0.isHittable }
+            waitForKeyboardToolbar()
             element("desktop.keyboard").tap()
             XCTAssertTrue(element("Esc").waitForNonExistence(timeout: 5))
         }
@@ -192,6 +222,20 @@ final class Neo98UITests: XCTestCase {
     }
 
     private func waitForRetroZillaHome() {
+        // Older test drives may have been terminated while a browser was
+        // still open. Do not reload old URLs in the temporary test system.
+        wait(display, for: "browser startup", timeout: 100) { item in
+            guard let value = item.value as? String else { return false }
+            return value.contains("RetroZilla Home") ||
+                (value.hasPrefix("#32770|") && value.hasSuffix("|Session Manager"))
+        }
+        if (display.value as? String)?.hasSuffix("|Session Manager") == true {
+            XCTAssertTrue(app.launchArguments.contains("--test-copy"))
+            capture("RetroZillaSessionPrompt")
+            keyboard()
+            element("Esc").tap()
+            element("desktop.keyboard").tap()
+        }
         // The title and toolbar appear well before the about:home document
         // is drawn. Check the orange/red logo in the displayed guest frame.
         wait(display, for: "painted RetroZilla home page", timeout: 140) { item in
@@ -219,8 +263,13 @@ final class Neo98UITests: XCTestCase {
 
     private func navigate(_ url: String, ie: Bool = false) {
         keyboard()
-        element(ie ? "Alt" : "Ctrl").tap()
+        // A full-width colon turns a URL into a search in IE. Use the
+        // existing ASCII punctuation button for test URLs on any keyboard.
+        if !element("半角").isSelected { latch("半角") }
+        let modifier = ie ? "Alt" : "Ctrl"
+        latch(modifier)
         app.typeText(ie ? "d" : "l")
+        wait(element(modifier), for: "address shortcut consumed", timeout: 10) { !$0.isSelected }
         capture("BrowserAddressSelected")
         app.typeText(url)
         capture("BrowserAddressEntered")
@@ -234,6 +283,29 @@ final class Neo98UITests: XCTestCase {
 
     func testInternetExplorerNetworkAndRotation() throws {
         try verifyBrowserNetwork(ie: true)
+    }
+
+    private func stopDefaultNavigation() {
+        // A historical IE start page can redirect to HTTPS and put an
+        // informational security dialog in front of IEFrame. Cancel the
+        // navigation on this disposable copy. Never accept a certificate
+        // prompt, dismiss an unrelated dialog, or edit security settings.
+        wait(display, for: "IE window or HTTPS navigation notice", timeout: 75) { item in
+            guard let value = item.value as? String else { return false }
+            return value.hasPrefix("IEFrame|") ||
+                (value.hasPrefix("#32770|") && value.hasSuffix("|安全警报"))
+        }
+        keyboard()
+        for _ in 0..<3 {
+            guard let value = display.value as? String else { break }
+            let window = value.hasPrefix("IEFrame|")
+            if !window && !(value.hasPrefix("#32770|") && value.hasSuffix("|安全警报")) { break }
+            if !window { capture("InternetExplorerStartNotice") }
+            element("Esc").tap()
+            if window && (display.value as? String)?.hasPrefix("IEFrame|") == true { break }
+        }
+        element("desktop.keyboard").tap()
+        waitForWindow("IEFrame", settle: 2)
     }
 
     private func verifyBrowserNetwork(ie: Bool) throws {
@@ -272,7 +344,7 @@ final class Neo98UITests: XCTestCase {
             started = ProcessInfo.processInfo.systemUptime
         }
         if ie {
-            waitForWindow("IEFrame", settle: 4)
+            stopDefaultNavigation()
         } else {
             waitForRetroZillaHome()
         }
@@ -634,12 +706,18 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testInternetExplorer() {
-        checkProgram("ie", group: "web", names: ["IEFrame|", "Internet Explorer", "Internet 连接向导"],
-                     timeout: 90, settle: 10)
+        launchDesktop(disposable: true)
+        openProgram("desktop.ie", group: "web")
+        stopDefaultNavigation()
+        navigate("about:blank", ie: true)
+        waitForWindow("IEFrame", settle: 10)
+        capture("ie")
+        XCTAssertTrue((display.value as? String)?.contains("|about:blank") == true,
+                      "IE must open the local blank page, not a search for its address")
     }
 
     func testRetroZilla() {
-        launchDesktop()
+        launchDesktop(disposable: true)
         openProgram("desktop.retrozilla", group: "web")
         waitForRetroZillaHome()
         capture("retrozilla")
@@ -803,7 +881,7 @@ final class Neo98UITests: XCTestCase {
         app.typeText("Neo98 中文存盘")
         waitForWindow("Notepad", text: "Neo98 中文存盘")
         // Win98 Notepad's File > Save As menu accelerators.
-        element("Alt").tap()
+        latch("Alt")
         app.typeText("f")
         app.typeText("a")
         waitForWindow("#32770")
@@ -824,7 +902,7 @@ final class Neo98UITests: XCTestCase {
         keyboard()
         // The Chinese Win98 SE Notepad menu uses Alt+F, O. Its accelerator
         // table has Ctrl+X/C/V/Z but no Ctrl+O.
-        element("Alt").tap()
+        latch("Alt")
         app.typeText("f")
         app.typeText("o")
         waitForWindow("#32770")
