@@ -41,13 +41,14 @@ class Desktop extends StatefulWidget {
   State<Desktop> createState() => _DesktopState();
 }
 
-class _DesktopState extends State<Desktop> {
+class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   RuntimeModel get model => widget.model;
   static const _empty = TextEditingValue(
       text: '\u200b', selection: TextSelection.collapsed(offset: 1));
   final _editor = TextEditingController.fromValue(_empty);
   String _committed = _empty.text;
   final _focus = FocusNode();
+  final _held = <int>{};
   bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
   bool? _forceHalfWidth;
   Alignment _exitPosition = Alignment.centerRight;
@@ -57,6 +58,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _editor.addListener(_commit);
     HardwareKeyboard.instance.addHandler(_hardware);
     if (model.benchmark) {
@@ -67,6 +69,8 @@ class _DesktopState extends State<Desktop> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _releaseHardware();
     if (_full) {
       _full = false;
       _setChrome();
@@ -76,6 +80,26 @@ class _DesktopState extends State<Desktop> {
     _focus.dispose();
     super.dispose();
   }
+
+  void _releaseHardware() {
+    if (_held.isNotEmpty) model.releaseInput();
+    _held.clear();
+    if (model.capturing) model.capture(false);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _releaseHardware();
+  }
+
+  void _capture() {
+    if (_keyboard) _toggleKeyboard();
+    _held.clear();
+    model.capture(!model.capturing);
+  }
+
+  String get _captureStatus =>
+      model.pointerLocked ? '键鼠已捕获  ·  Ctrl + Alt + G 释放' : '键盘已捕获  ·  鼠标未锁定';
 
   void _setChrome() {
     unawaited(SystemChrome.setEnabledSystemUIMode(
@@ -89,6 +113,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   void _toggleKeyboard() {
+    _releaseHardware();
     setState(() {
       _keyboard = !_keyboard;
       _forceHalfWidth = null;
@@ -180,6 +205,12 @@ class _DesktopState extends State<Desktop> {
   };
 
   bool _hardware(KeyEvent event) {
+    final hid = event.physicalKey.usbHidUsage;
+    final usage = hid & 0xffff;
+    if (event is KeyUpEvent && (hid >> 16) == 7 && _held.remove(usage)) {
+      model.hardware(usage, false);
+      return true;
+    }
     if (!mounted ||
         !model.ready ||
         model.paused ||
@@ -190,6 +221,20 @@ class _DesktopState extends State<Desktop> {
     }
     final k = HardwareKeyboard.instance;
     if (k.isMetaPressed) return false;
+    if (model.capturing) return true;
+    // Preserve simultaneous physical keys, including left/right modifiers.
+    // The Win98 keyboard controller supplies repeats until the real key-up.
+    // Keep the text editor's IME path separate so it cannot type twice.
+    if (!_keyboard &&
+        (hid >> 16) == 7 &&
+        ((usage >= 4 && usage <= 0x65) ||
+            (usage >= 0xe0 && usage <= 0xe6 && usage != 0xe3))) {
+      if (event is KeyDownEvent && !event.synthesized) {
+        _held.add(usage);
+        model.hardware(usage, true);
+      }
+      return true;
+    }
     final vk = _virtualKeys[event.logicalKey];
     final modifiers = (k.isShiftPressed ? 1 : 0) |
         (k.isControlPressed ? 2 : 0) |
@@ -214,6 +259,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> _programs([String group = '']) async {
+    _releaseHardware();
     if (_keyboard) _toggleKeyboard();
     final result = await showModalBottomSheet<String>(
       context: context,
@@ -323,8 +369,11 @@ class _DesktopState extends State<Desktop> {
                 child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     child: Text(
-                      model.current?.title ?? 'Neo98',
+                      model.capturing
+                          ? _captureStatus
+                          : model.current?.title ?? 'Neo98',
                       textAlign: TextAlign.center,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                           color: Colors.white,
@@ -334,6 +383,7 @@ class _DesktopState extends State<Desktop> {
             if (model.startupProgram.isEmpty)
               _button('programs', '打开程序', Icons.grid_view_rounded,
                   enabled ? _programs : null),
+            _captureButton(enabled),
             _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
                 enabled ? _toggleKeyboard : null,
                 selected: _keyboard),
@@ -344,6 +394,7 @@ class _DesktopState extends State<Desktop> {
                 model.stopped.isNotEmpty
                     ? null
                     : () {
+                        _releaseHardware();
                         if (_keyboard) _toggleKeyboard();
                         model.pause(!model.paused);
                       }),
@@ -352,6 +403,17 @@ class _DesktopState extends State<Desktop> {
           ]),
         ));
   }
+
+  Widget _captureButton(bool enabled) => _button(
+      'capture',
+      model.capturing ? '释放键鼠 (Ctrl + Alt + G)' : '捕获键鼠',
+      model.pointerLocked
+          ? Icons.lock_outline
+          : model.capturing
+              ? Icons.keyboard_outlined
+              : Icons.mouse_outlined,
+      enabled ? _capture : null,
+      selected: model.capturing);
 
   Widget _gameKeys(bool enabled) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
@@ -482,7 +544,9 @@ class _DesktopState extends State<Desktop> {
     final blocked = model.paused || !model.ready || model.stopped.isNotEmpty;
     final portrait =
         !_full && MediaQuery.orientationOf(context) == Orientation.portrait;
-    final picture = model.frame.isEmpty ? model.desktopSize : model.frame;
+    // The selected desktop defines the monitor. Games may switch scanout
+    // modes, but that must never resize the toolbar, keys or trackpad.
+    final output = model.desktopSize;
     return AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
@@ -497,8 +561,14 @@ class _DesktopState extends State<Desktop> {
                 final screen = Stack(fit: StackFit.expand, children: [
                   const ColoredBox(color: Colors.black),
                   if (model.texture >= 0 && !model.frame.isEmpty)
-                    IgnorePointer(
-                        ignoring: blocked, child: GuestSurface(model: model)),
+                    Center(
+                        child: AspectRatio(
+                            key: const ValueKey('desktop.viewport'),
+                            aspectRatio: output.aspectRatio,
+                            child: IgnorePointer(
+                                ignoring: blocked,
+                                child: GuestSurface(
+                                    model: model, alignTop: controls)))),
                   if (_keyboard)
                     Positioned(
                         left: 0,
@@ -523,11 +593,21 @@ class _DesktopState extends State<Desktop> {
                               showCursor: false),
                         )),
                   if (blocked) _overlay(),
+                  if (_full && model.capturing)
+                    IgnorePointer(
+                        child: SafeArea(
+                            minimum: const EdgeInsets.all(12),
+                            child: Align(
+                              alignment: Alignment.topCenter,
+                              child: _CaptureHint(
+                                  key: ValueKey(model.pointerLocked),
+                                  label: _captureStatus),
+                            ))),
                   if (_full) _exitControl(),
                 ]);
                 // In portrait the picture's top edge meets the safe area.
                 // Let a short split view shrink it just enough to fit the keys.
-                final height = math.min(box.maxWidth / picture.aspectRatio,
+                final height = math.min(box.maxWidth / output.aspectRatio,
                     (box.maxHeight - 54) * .69);
                 return Column(children: [
                   if (!_full && !portrait) _toolbar(),
@@ -552,7 +632,7 @@ class _DesktopState extends State<Desktop> {
                         child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                                '${Resolution.dimensions(picture)}    ·    轻点左键    长按右键    双指缩放与平移',
+                                '${Resolution.dimensions(output)}    ·    轻点左键    长按右键    双指缩放与平移',
                                 style: const TextStyle(
                                     color: Color(0xffbdd1d6), fontSize: 12)))),
                 ]);
@@ -571,7 +651,7 @@ class _DesktopState extends State<Desktop> {
                     onPanUpdate: (event) {
                       final dx = 2 *
                           event.delta.dx /
-                          math.max(constraints.maxWidth - 48, 1);
+                          math.max(constraints.maxWidth - 96, 1);
                       final dy = 2 *
                           event.delta.dy /
                           math.max(constraints.maxHeight - 48, 1);
@@ -584,19 +664,59 @@ class _DesktopState extends State<Desktop> {
                     },
                     child: Material(
                         color: Colors.black38,
-                        shape: const CircleBorder(),
-                        child: _button('restore', '退出全屏', Icons.fullscreen_exit,
-                            () => _fullscreen(false))),
+                        shape: const StadiumBorder(),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          _captureButton(model.ready && !model.paused),
+                          _button('restore', '退出全屏', Icons.fullscreen_exit,
+                              () => _fullscreen(false)),
+                        ])),
                   ),
                 )),
       );
 }
 
+class _CaptureHint extends StatefulWidget {
+  const _CaptureHint({required super.key, required this.label});
+  final String label;
+  @override
+  State<_CaptureHint> createState() => _CaptureHintState();
+}
+
+class _CaptureHintState extends State<_CaptureHint> {
+  Timer? _hide;
+  bool _visible = true;
+  @override
+  void initState() {
+    super.initState();
+    _hide = Timer(
+        const Duration(seconds: 3), () => setState(() => _visible = false));
+  }
+
+  @override
+  void dispose() {
+    _hide?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedOpacity(
+      opacity: _visible ? 1 : 0,
+      duration: const Duration(milliseconds: 160),
+      child: DecoratedBox(
+          decoration: BoxDecoration(
+              color: Colors.black87, borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 14),
+              child: Text(widget.label,
+                  style: const TextStyle(color: Colors.white, fontSize: 13)))));
+}
+
 /// Map the current guest picture, including DOS mode switches, into a
 /// letterboxed viewport. Keep coordinates relative to the zoomed picture.
 class GuestSurface extends StatefulWidget {
-  const GuestSurface({super.key, required this.model});
+  const GuestSurface({super.key, required this.model, this.alignTop = false});
   final RuntimeModel model;
+  final bool alignTop;
   @override
   State<GuestSurface> createState() => _GuestSurfaceState();
 }
@@ -607,17 +727,21 @@ class _GuestSurfaceState extends State<GuestSurface> {
   double _zoom = 1, _baseZoom = 1, _distance = 0;
   Offset _offset = Offset.zero, _anchor = Offset.zero, _start = Offset.zero;
   bool _drag = false, _multi = false, _right = false;
+  int? _mouse;
   Timer? _longPress, _release;
   Offset? _pressed;
 
-  Rect get rect {
+  Rect get _fitted {
     final fit =
         math.min(_area.width / _picture.width, _area.height / _picture.height);
-    return Rect.fromCenter(
-        center: _area.center(Offset.zero) + _offset,
-        width: _picture.width * fit * _zoom,
-        height: _picture.height * fit * _zoom);
+    final size = _picture * (fit * _zoom);
+    final align = widget.alignTop && size.height <= _area.height
+        ? Alignment.topCenter
+        : Alignment.center;
+    return align.inscribe(size, Offset.zero & _area);
   }
+
+  Rect get rect => _fitted.shift(_offset);
 
   void _send(Offset pos, int mask) {
     if (_area.isEmpty || _picture.isEmpty) return;
@@ -642,6 +766,19 @@ class _GuestSurfaceState extends State<GuestSurface> {
   }
 
   void _down(PointerDownEvent e) {
+    if (e.kind == PointerDeviceKind.mouse) {
+      if (widget.model.pointerLocked ||
+          !rect.contains(e.localPosition) ||
+          (e.buttons & 7) == 0 ||
+          _touches.isNotEmpty) {
+        return;
+      }
+      _up();
+      _mouse = e.pointer;
+      _send(e.localPosition, e.buttons & 7);
+      return;
+    }
+    if (_mouse != null) return;
     _up();
     _touches[e.pointer] = e.localPosition;
     _longPress?.cancel();
@@ -650,28 +787,26 @@ class _GuestSurfaceState extends State<GuestSurface> {
       _drag = _right = _multi = false;
       if (!rect.contains(_start)) return;
       _send(_start, 0);
-      if (e.kind == PointerDeviceKind.mouse) {
-        _drag = true;
-        _send(_start, e.buttons & kSecondaryMouseButton != 0 ? 2 : 1);
-      } else {
-        _longPress = Timer(const Duration(milliseconds: 500), () {
-          if (_touches.length == 1 && !_drag && !_multi) {
-            _right = true;
-            _click(_start, 2);
-          }
-        });
-      }
+      _longPress = Timer(const Duration(milliseconds: 500), () {
+        if (_touches.length == 1 && !_drag && !_multi) {
+          _right = true;
+          _click(_start, 2);
+        }
+      });
     } else if (_touches.length == 2) {
       _multi = true;
       final p = _touches.values.toList();
       _distance = math.max(1.0, (p.first - p.last).distance);
       _baseZoom = _zoom;
-      _anchor = ((p.first + p.last) / 2 - _area.center(Offset.zero) - _offset) /
-          _zoom;
+      _anchor = ((p.first + p.last) / 2 - rect.center) / _zoom;
     }
   }
 
   void _move(PointerMoveEvent e) {
+    if (_mouse == e.pointer) {
+      if (!widget.model.pointerLocked) _send(e.localPosition, e.buttons & 7);
+      return;
+    }
     if (!_touches.containsKey(e.pointer)) return;
     _touches[e.pointer] = e.localPosition;
     if (_multi) {
@@ -681,9 +816,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
         _zoom = (_baseZoom * (p.first - p.last).distance / _distance)
             .clamp(1, 5)
             .toDouble();
-        final delta = (p.first + p.last) / 2 -
-            _area.center(Offset.zero) -
-            _anchor * _zoom;
+        final delta = (p.first + p.last) / 2 - _fitted.center - _anchor * _zoom;
         final dx = math.max(0.0, (rect.width - _area.width) / 2);
         final dy = math.max(0.0, (rect.height - _area.height) / 2);
         _offset = Offset(delta.dx.clamp(-dx, dx), delta.dy.clamp(-dy, dy));
@@ -702,8 +835,14 @@ class _GuestSurfaceState extends State<GuestSurface> {
   }
 
   void _end(PointerEvent e) {
+    if (e.pointer == _mouse) {
+      _mouse = null;
+      if (!widget.model.pointerLocked) _send(e.localPosition, 0);
+      _pressed = null;
+      return;
+    }
+    if (_touches.remove(e.pointer) == null) return;
     _longPress?.cancel();
-    _touches.remove(e.pointer);
     if (_multi || _right) return;
     if (_drag) {
       _send(e.localPosition, 0);
@@ -722,7 +861,18 @@ class _GuestSurfaceState extends State<GuestSurface> {
   @override
   Widget build(BuildContext context) =>
       LayoutBuilder(builder: (context, constraints) {
+        if (widget.model.pointerLocked && _mouse != null) {
+          _mouse = null;
+          _pressed = null;
+        }
         if (_area != constraints.biggest || _picture != widget.model.frame) {
+          // Never complete a tap at an unrelated location after a mode switch.
+          _longPress?.cancel();
+          _release?.cancel();
+          _touches.clear();
+          _mouse = null;
+          if (_pressed != null) widget.model.trackpad(0, 0, 0);
+          _pressed = null;
           _area = constraints.biggest;
           _picture = widget.model.frame;
           _zoom = 1;
@@ -736,8 +886,20 @@ class _GuestSurfaceState extends State<GuestSurface> {
           onPointerCancel: _end,
           onPointerUp: _end,
           onPointerHover: (e) {
-            if (rect.contains(e.localPosition) && _pressed == null) {
+            if (!widget.model.pointerLocked &&
+                rect.contains(e.localPosition) &&
+                _pressed == null &&
+                _touches.isEmpty) {
               _send(e.localPosition, 0);
+            }
+          },
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent &&
+                !widget.model.pointerLocked &&
+                rect.contains(event.localPosition)) {
+              if (_pressed == null) _send(event.localPosition, 0);
+              widget.model.scroll((-event.scrollDelta.dy * 6).round(),
+                  (event.scrollDelta.dx * 6).round());
             }
           },
           child: Stack(clipBehavior: Clip.hardEdge, children: [

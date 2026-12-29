@@ -154,6 +154,7 @@ class RuntimeModel extends ChangeNotifier {
   String startupProgram = '';
   String active = '', window = '', stopped = '', error = '';
   bool halfWidth = false;
+  bool capturing = false, pointerLocked = false;
   bool portrait = false;
   bool loaded = false,
       desktop = false,
@@ -194,12 +195,17 @@ class RuntimeModel extends ChangeNotifier {
 
   Future<void> _event(String method, Object? value) async {
     switch (method) {
+      case 'capture':
+        final state = value as Map;
+        capturing = state['enabled'] == true && ready && !paused;
+        pointerLocked = capturing && state['locked'] == true;
       case 'frame':
         _frame(value as Map);
       case 'ready':
         ready = true;
       case 'stopped':
       case 'reboot':
+        capturing = pointerLocked = false;
         stopped = value.toString();
         ready = false;
         paused = false;
@@ -332,6 +338,7 @@ class RuntimeModel extends ChangeNotifier {
   }
 
   void pause(bool on) {
+    if (on) capturing = pointerLocked = false;
     paused = on;
     _send('pause', on);
     _refresh();
@@ -354,6 +361,24 @@ class RuntimeModel extends ChangeNotifier {
       y.clamp(0, frame.height.toInt() - 1),
       mask
     ]);
+  }
+
+  void capture(bool enabled) {
+    if (enabled && (!ready || paused || stopped.isNotEmpty)) return;
+    // The host reports the actual pointer lock independently of our request.
+    _send('capture', enabled);
+  }
+
+  void releaseInput() => _send('releaseInput');
+
+  void hardware(int usage, bool down) {
+    if (!ready || paused || capturing || stopped.isNotEmpty) return;
+    _send('hardware', [usage, down ? 1 : 0]);
+  }
+
+  void scroll(int vertical, int horizontal) {
+    if (!ready || paused || pointerLocked || stopped.isNotEmpty) return;
+    _send('scroll', [vertical, horizontal]);
   }
 
   // Resolve relative movement on the Windows thread, where the cursor may

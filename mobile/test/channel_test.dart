@@ -60,6 +60,46 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test('native input takes ownership only after confirmed capture', () async {
+    await model.initialize();
+    await model.launch(model.machines.single);
+    await event('ready', null);
+    await event('frame', {'width': 640, 'height': 400});
+    calls.clear();
+    model.hardware(0x50, true);
+    model.hardware(0x50, false);
+    model.capture(true);
+    await event('capture', {'enabled': true, 'locked': false});
+    model.hardware(4, true);
+    model.scroll(120, -60);
+    await event('capture', {'enabled': true, 'locked': true});
+    model.scroll(120, -60);
+    expect(model.pointerLocked, isTrue);
+    model.pause(true);
+    expect(model.capturing, isFalse);
+    expect(model.pointerLocked, isFalse);
+    await event('capture', {'enabled': true, 'locked': true});
+    expect(model.capturing, isFalse);
+    model.hardware(4, true);
+    model.capture(true);
+    expect(calls.map((c) => [c.method, c.arguments]), [
+      [
+        'hardware',
+        [0x50, 1]
+      ],
+      [
+        'hardware',
+        [0x50, 0]
+      ],
+      ['capture', true],
+      [
+        'scroll',
+        [120, -60]
+      ],
+      ['pause', true]
+    ]);
+  });
+
   test('channel carries machine and texture ids, sizes, events and input',
       () async {
     await model.initialize();

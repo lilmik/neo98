@@ -5,6 +5,8 @@ import CoreGraphics
 enum GuestInput {
     case pointer(Int32, Int32, UInt32)
     case trackpad(Int32, Int32, UInt32)
+    case scroll(Int32, Int32)
+    case hardware(UInt32, Bool)
     case key(UInt32, UInt32)
     case gameKey(UInt32)
     case text(String)
@@ -18,10 +20,19 @@ enum GuestInput {
         }
     }
 
+    var physical: Bool {
+        switch self {
+        case .pointer, .trackpad, .scroll, .hardware: return true
+        default: return false
+        }
+    }
+
     func send() {
         switch self {
         case .pointer(let x, let y, let buttons): neo98_pointer(x, y, buttons)
         case .trackpad(let dx, let dy, let buttons): neo98_trackpad(dx, dy, buttons)
+        case .scroll(let vertical, let horizontal): neo98_scroll(vertical, horizontal)
+        case .hardware(let usage, let down): neo98_hardware_key(usage, down ? 1 : 0)
         case .key(let key, let modifiers): neo98_key(key, modifiers)
         case .gameKey(let key): neo98_game_key(key)
         case .text(let text): neo98_text(text)
@@ -49,6 +60,7 @@ final class WindowsWorker: @unchecked Sendable {
     private var waiting: [GuestInput] = []
     private var paused = false
     private var flushRequested = false
+    private var releaseRequested = false
     private var sendingFrame = false
     private var retryFrame = false
     private let receive: @MainActor (Event) -> Void
@@ -104,8 +116,23 @@ final class WindowsWorker: @unchecked Sendable {
         condition.unlock()
     }
 
+    // A focus change can race an outstanding batch on the Windows thread.
+    // Drop its old physical transitions as well as the ones still in waiting.
+    private func discardInputLocked() {
+        waiting.removeAll { $0.physical }
+        releaseRequested = true
+    }
+
+    func releaseInput() {
+        condition.lock()
+        discardInputLocked()
+        condition.signal()
+        condition.unlock()
+    }
+
     func setPaused(_ value: Bool) {
         condition.lock()
+        if value { discardInputLocked() }
         paused = value
         flushRequested = flushRequested || value
         condition.signal()
@@ -232,6 +259,9 @@ final class WindowsWorker: @unchecked Sendable {
         while true {
             condition.lock()
             while paused && !flushRequested { condition.wait() }
+            let release = releaseRequested
+            releaseRequested = false
+            if release { events.removeAll { $0.physical } }
             if events.isEmpty && !waiting.isEmpty {
                 events = waiting[...]
                 waiting = []
@@ -247,8 +277,13 @@ final class WindowsWorker: @unchecked Sendable {
                 neo98_pause(0)
                 machinePaused = false
             }
+            if release { neo98_release_input() }
             var interactive = false
+            var changedKeys = Set<UInt32>()
             while let event = events.first {
+                // Let a polling DirectInput client see both edges of a fast
+                // tap. Other keys in a chord can still arrive together.
+                if case .hardware(let usage, _) = event, !changedKeys.insert(usage).inserted { break }
                 if event.keyboard && neo98_text_ready() == 0 {
                     // A game may poll its own state without ever consuming
                     // posted messages. Don't block touch input indefinitely.
@@ -358,7 +393,7 @@ final class WindowsWorker: @unchecked Sendable {
             let delay = neo98_idle_wait_us()
             if delay > 0 {
                 condition.lock()
-                if waiting.isEmpty && !paused && !flushRequested {
+                if (events.isEmpty || blockedSince != nil) && waiting.isEmpty && !paused && !flushRequested && !releaseRequested {
                     _ = condition.wait(until: Date(timeIntervalSinceNow: Double(delay) / 1_000_000))
                 }
                 condition.unlock()

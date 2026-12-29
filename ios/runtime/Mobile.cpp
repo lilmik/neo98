@@ -19,7 +19,8 @@
 #include "gpu_backend.h"
 #include "sound.h"
 #include "registry_file.h"
-#include "usb_keys.h"
+#include "HardwareKeyboard.h"
+#include "user_settings.h"
 #include <chrono>
 #include <ctime>
 #include <memory>
@@ -63,6 +64,7 @@ struct DosBoot {
     std::string path, command;
 } nextDosBoot;
 bool dosExited, placePointer;
+unsigned hostButtons;
 bool ended, mounted, initialized;
 std::string mountedDrive;
 int pendingWidth, pendingHeight;
@@ -96,6 +98,7 @@ UsbKeys::Key physicalKey(unsigned vk) {
 // Polling DirectInput between two pumps must see the down state. Keep the
 // ordinary text and shortcut paths unchanged, including inside DOS.
 using GameClock = std::chrono::steady_clock;
+HardwareKeyboard hardware;
 unsigned gameKey;
 GameClock::time_point releaseAt;
 void releaseGameKey() {
@@ -104,6 +107,11 @@ void releaseGameKey() {
     gameKey = 0;
 }
 void tapKey(unsigned vk, unsigned character, unsigned modifiers) {
+    // A virtual tap must not send key-up for a still-held physical key.
+    if (hardware.pressed(vk)) return;
+    if (hardware.pressed(0xa0) || hardware.pressed(0xa1)) modifiers &= ~1u;
+    if (hardware.pressed(0xa2) || hardware.pressed(0xa3)) modifiers &= ~2u;
+    if (hardware.pressed(0xa4) || hardware.pressed(0xa5)) modifiers &= ~4u;
     const auto mapped = physicalKey(vk);
     if (modifiers & 1) guestSession->RawKey(0xa0, 0, true, 0x2a);
     if (modifiers & 2) guestSession->RawKey(0xa2, 0, true, 0x1d);
@@ -269,7 +277,7 @@ int neo98_finish() {
     if (guestSession) {
         // Pump has unwound. End background tasks (including autostart DOS
         // processes) before their parent. The last task tears down USER/GDI.
-        if (gameKey) releaseGameKey();
+        neo98_release_input();
         Sound::SetOutput({});
         if (gpu) gpu->Flush();
         User::SetHostScanoutProvider(nullptr, nullptr);
@@ -480,16 +488,34 @@ int neo98_copy_frame(uint8_t *output, int outputPitch, int width, int height) {
 }
 void neo98_pointer(int x, int y, unsigned buttons) {
     placePointer = false;
+    hostButtons = buttons;
     if (guestSession) guestSession->MouseButtons(x, y, buttons);
 }
 void neo98_trackpad(int dx, int dy, unsigned buttons) {
     if (!guestSession) return;
     placePointer = false;
+    hostButtons = buttons;
     Gdi::POINT p{};
     User::CursorPosition(&p);
     const Gdi::POINT motion{std::clamp(dx, -32767, 32767), std::clamp(dy, -32767, 32767)};
     // Keep relative motion available to DirectInput even at a screen edge.
     guestSession->MouseButtons(p.x + motion.x, p.y + motion.y, buttons, &motion);
+}
+void neo98_scroll(int vertical, int horizontal) {
+    if (guestSession) guestSession->MouseScroll(vertical, horizontal, User::ScrollFine);
+}
+static void sendHardwareKey(UsbKeys::Key key, unsigned character, bool down) {
+    if (down && key.vk == gameKey) releaseGameKey();
+    guestSession->RawKey(key.vk, character, down, key.scan, key.extended);
+}
+void neo98_hardware_key(unsigned usage, int down) {
+    if (!guestSession) return;
+    // iPad supplies physical transitions, not a stream of host repeat
+    // events. Use the Win98 keyboard controller even on a fresh profile
+    // where no repeat speed has yet been written to the registry.
+    if (down) User::SystemSettings().typematic = true;
+    hardware.change(usage, down != 0, User::KeyboardLanguage(), User::GetKeyState(0x90) & 1,
+                    User::GetKeyState(0x14) & 1, sendHardwareKey);
 }
 int neo98_text_ready() {
     // Printable text from an IME is posted straight to the control. Hardware
@@ -516,6 +542,7 @@ void neo98_key(unsigned key, unsigned modifiers) {
 }
 void neo98_game_key(unsigned key) {
     if (!guestSession || (key != 13 && key != 27 && key != 32 && (key < 37 || key > 40))) return;
+    if (hardware.pressed(key)) return;
     if (gameKey) releaseGameKey();
     const auto mapped = physicalKey(key);
     guestSession->RawKey(key, key == 13 ? '\r' : 0, true, mapped.scan, mapped.extended);
@@ -541,14 +568,15 @@ void neo98_text(const char *text) {
     }
 }
 void neo98_open(const char *path) { if (guestSession && path) App::RequestOpen(path); }
+void neo98_release_input() {
+    if (!guestSession) return;
+    hardware.release(sendHardwareKey);
+    if (gameKey) releaseGameKey();
+    // An exclusive DirectInput mouse consumes the packet before USER.
+    if (hostButtons || User::PhysicalMouseButtons()) neo98_trackpad(0, 0, 0);
+}
 void neo98_pause(int paused) {
-    if (paused && gameKey) releaseGameKey();
-    // A pause may interrupt a delayed touch release or a drag.
-    if (paused && guestSession && User::PhysicalMouseButtons()) {
-        Gdi::POINT p{};
-        User::CursorPosition(&p);
-        guestSession->MouseButtons(p.x, p.y, 0);
-    }
+    if (paused) neo98_release_input();
     App::PauseMachine(paused != 0);
     HostDosVm::Pause(paused != 0);
 #if TARGET_OS_IOS

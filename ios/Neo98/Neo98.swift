@@ -34,7 +34,7 @@ import Metal
     }
 
     func attach(_ scene: UIWindowScene) {
-        let window = UIWindow(windowScene: scene)
+        let window = GuestWindow(windowScene: scene)
         self.window = window
         host.connect(window)
         window.makeKeyAndVisible()
@@ -68,7 +68,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private let engine: FlutterEngine
     private let channel: FlutterMethodChannel
-    private weak var window: UIWindow?
+    private weak var window: GuestWindow?
     private var textureID: Int64 = -1
     private var active: Machine?
     private var worker: WindowsWorker?
@@ -146,10 +146,17 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             self?.handle(call, result)
         }
     }
-    func connect(_ window: UIWindow) {
+    func connect(_ window: GuestWindow) {
+        self.window?.capture(false)
+        self.window?.worker = nil
         self.window = window
         if engine.viewController != nil { engine.viewController = nil }
-        window.rootViewController = FlutterViewController(engine: engine, nibName: nil, bundle: nil)
+        window.rootViewController = GuestViewController(engine: engine, nibName: nil, bundle: nil)
+        window.worker = worker
+        window.captureChanged = { [weak self] enabled, locked in
+            self?.channel.invokeMethod("capture", arguments: ["enabled": enabled, "locked": locked])
+        }
+        window.observeDevices()
         #if NEO98_DEVICE_TESTING
         report("connected")
         #endif
@@ -259,6 +266,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                     self.receive(event)
                 }
                 worker = machine
+                window?.worker = machine
                 textureID = engine.textureRegistry.register(machine.texture)
                 var path = launch == "elemarts" ? "C:\\Elemarts\\FT.exe" : "C:\\WINDOWS\\EXPLORER.EXE"
                 #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
@@ -296,7 +304,25 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             result(nil)
         case "pause":
             paused = (call.arguments as? Bool) ?? true
+            if paused { window?.capture(false) }
             worker?.setPaused(paused || !foreground)
+            result(nil)
+        case "capture":
+            window?.capture(call.arguments as? Bool == true && foreground && ready && !paused)
+            result(["enabled": window?.capturing == true, "locked": window?.locked == true])
+        case "releaseInput":
+            worker?.releaseInput()
+            result(nil)
+        case "hardware":
+            if window?.capturing != true, let v = call.arguments as? [Int], v.count == 2,
+               (4...255).contains(v[0]), (0...1).contains(v[1]) {
+                worker?.send(.hardware(UInt32(v[0]), v[1] != 0))
+            }
+            result(nil)
+        case "scroll":
+            if window?.locked != true, let v = call.arguments as? [Int], v.count == 2 {
+                worker?.send(.scroll(Int32(clamping: v[0]), Int32(clamping: v[1])))
+            }
             result(nil)
         case "program":
             if let id = call.arguments as? String, let path = programs[id] {
@@ -336,6 +362,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
 
     func setForeground(_ active: Bool) {
         foreground = active
+        if !active { window?.capture(false) }
         worker?.setPaused(!active || paused)
     }
 
@@ -383,6 +410,8 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             #endif
             channel.invokeMethod("ready", arguments: nil)
         case .stopped, .reboot:
+            window?.capture(false)
+            window?.worker = nil
             // Ignore a last asynchronous Metal completion from the old boot.
             bootID = UUID()
             let restart: Bool

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -62,6 +63,8 @@ class FakePort implements RuntimePort {
         });
       case 'pause':
         state['paused'] = arguments!;
+      case 'capture':
+        await callback!('capture', {'enabled': arguments, 'locked': false});
       case 'import':
         return (importing = Completer<Object?>()).future;
       case 'cancelImport':
@@ -537,7 +540,7 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
-  testWidgets('a hardware keyboard sends shortcuts without duplicate key-up',
+  testWidgets('a hardware keyboard sends physical chords and real releases',
       (t) async {
     final port = await show(t, desktop: true);
     await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
@@ -545,15 +548,143 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await t.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
-    expect(port.args('key'), [
-      [115, 4],
-      [38, 0]
+    expect(port.args('hardware'), [
+      [0xe2, 1],
+      [0x3d, 1],
+      [0x3d, 0],
+      [0xe2, 0],
+      [0x52, 1],
+      [0x52, 0],
+      [4, 1],
+      [4, 0],
     ]);
-    expect(port.args('text'), ['a']);
+    expect(port.args('text'), isEmpty);
+    expect(port.args('key'), isEmpty);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.keyW);
+    await t.sendKeyRepeatEvent(LogicalKeyboardKey.keyW);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
+    await t.sendKeyRepeatEvent(LogicalKeyboardKey.arrowLeft);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.keyW);
+    expect(port.args('hardware').sublist(8), [
+      [26, 1],
+      [80, 1],
+      [26, 0],
+    ]);
     await t.tap(find.byTooltip('暂停'));
     await t.pumpAndSettle();
+    expect(port.args('releaseInput'), hasLength(1));
+    await t.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
-    expect(port.args('key'), hasLength(2));
+    expect(port.args('hardware'), hasLength(11));
+  });
+
+  testWidgets('an unlocked mouse keeps absolute drag and scroll positions',
+      (t) async {
+    final port = await show(t, desktop: true);
+    await t.tap(find.byTooltip('捕获键鼠'));
+    await t.pumpAndSettle();
+    final center = t.getCenter(find.byType(Texture));
+    final mouse = await t.createGesture(
+        kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await mouse.addPointer(location: center);
+    final n = port.args('pointer').length;
+    await mouse.down(center);
+    await mouse.moveTo(center - const Offset(40, 20));
+    await mouse.up();
+    final drag = port.args('pointer').sublist(n);
+    expect(drag, hasLength(3));
+    expect(drag.first, [400, 300, 2]);
+    final moved = drag[1] as List;
+    expect(moved[0], lessThan(400));
+    expect(moved[1], lessThan(300));
+    expect(moved.last, 2);
+    expect(drag.last, [moved[0], moved[1], 0]);
+    await t.sendEventToBinding(PointerScrollEvent(
+        position: center, scrollDelta: const Offset(10, -20)));
+    expect(port.args('pointer').last, [400, 300, 0]);
+    expect(port.args('scroll'), [
+      [120, 60]
+    ]);
+    await port.callback!('capture', {'enabled': true, 'locked': true});
+    await t.pumpAndSettle();
+    await t.sendEventToBinding(
+        PointerScrollEvent(position: center, scrollDelta: const Offset(0, 20)));
+    expect(port.args('scroll'), hasLength(1));
+    await mouse.removePointer();
+  });
+
+  testWidgets('locked mouse and keyboard have no second Flutter input path',
+      (t) async {
+    final port = await show(t, desktop: true);
+    final center = t.getCenter(find.byType(Texture));
+    final mouse = await t.createGesture(
+        kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await mouse.addPointer(location: center);
+    await t.tap(find.byTooltip('捕获键鼠'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('鼠标未锁定'), findsOneWidget);
+    await mouse.down(center);
+    await mouse.up();
+    expect(port.args('pointer').last, [400, 300, 0]);
+    expect((port.args('pointer').reversed.elementAt(1) as List).last, 2);
+    await port.callback!('capture', {'enabled': true, 'locked': true});
+    await t.pumpAndSettle();
+    final n = port.args('pointer').length;
+    await mouse.moveTo(center + const Offset(45, 10));
+    await mouse.down(center);
+    await mouse.up();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(port.args('pointer'), hasLength(n));
+    expect(port.args('hardware'), isEmpty);
+    expect(port.args('key'), isEmpty);
+    await t.tapAt(center);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('pointer').sublist(n), [
+      [400, 300, 0],
+      [400, 300, 1],
+      [400, 300, 0],
+    ]);
+    await t.tap(find.byTooltip('全屏'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('释放键鼠 (Ctrl + Alt + G)'));
+    await t.pumpAndSettle();
+    expect(port.args('capture'), [true, false]);
+    await mouse.removePointer();
+  });
+
+  testWidgets('game mode switches preserve the monitor, controls and hit map',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final viewport = find.byKey(const ValueKey('desktop.viewport'));
+    final pad = find.byKey(const ValueKey('trackpad'));
+    final bar = find.byTooltip('打开程序');
+    final screen = t.getRect(viewport);
+    final padBox = t.getRect(pad), barBox = t.getRect(bar);
+    final resizeCount = port.args('resize').length;
+    for (final (w, h) in [(320, 240), (640, 400), (1280, 720), (800, 600)]) {
+      await port.callback!('frame', {'width': w, 'height': h});
+      await t.pump();
+      expect(t.getRect(viewport), screen);
+      expect(t.getRect(pad), padBox);
+      expect(t.getRect(bar), barBox);
+      final picture = t.getRect(find.byType(Texture));
+      expect(screen.contains(picture.center), isTrue);
+      expect(picture.width, lessThanOrEqualTo(screen.width + .01));
+      expect(picture.height, lessThanOrEqualTo(screen.height + .01));
+      expect(picture.size.aspectRatio, closeTo(w / h, .001));
+      await t.tapAt(picture.center);
+      await t.pump(const Duration(milliseconds: 100));
+      expect(port.args('pointer').last, [w ~/ 2, h ~/ 2, 0]);
+    }
+    expect(port.args('resize'), hasLength(resizeCount));
+    expect(port.args('start'), hasLength(1));
+    final finger = await t.startGesture(screen.center);
+    final n = port.args('pointer').length;
+    await port.callback!('frame', {'width': 640, 'height': 400});
+    await t.pump();
+    await finger.up();
+    await t.pump(const Duration(milliseconds: 550));
+    expect(port.args('pointer'), hasLength(n));
   });
 
   testWidgets('iOS cumulative snapshots, IME composition, repeat and backspace',
