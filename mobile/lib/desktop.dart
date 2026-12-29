@@ -389,7 +389,8 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         'demo3d' => Icons.view_in_ar,
         'check' || 'gameFiles' => Icons.terminal,
         'office' => Icons.business_center_outlined,
-        'games' || 'elemarts' || 'ekd' || 'shin' => Icons.sports_esports_outlined,
+        'games' || 'elemarts' || 'ekd' || 'pal98' || 'shin' || 'shintw' =>
+          Icons.sports_esports_outlined,
         'web' || 'ie' || 'retrozilla' => Icons.public,
         'excel' => Icons.table_chart_outlined,
         'powerpoint' => Icons.slideshow,

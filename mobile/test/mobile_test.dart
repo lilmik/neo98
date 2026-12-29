@@ -352,14 +352,16 @@ void main() {
   testWidgets('the games menu opens titles installed on the data drive',
       (t) async {
     final port = FakePort();
-    port.state['programs'] = ['ekd', 'shin', 'elemarts'];
+    port.state['programs'] = ['ekd', 'shin', 'shintw', 'pal98', 'elemarts'];
     await show(t, fake: port, desktop: true);
     await t.tap(find.byTooltip('打开程序'));
     await t.pumpAndSettle();
     await t.tap(find.text('游戏'));
     await t.pumpAndSettle();
     expect(find.text('魔法少年'), findsOneWidget);
-    expect(find.text('蜡笔小新'), findsOneWidget);
+    expect(find.text('仙剑奇侠传98'), findsOneWidget);
+    expect(find.text('蜡笔小新（粤语）'), findsOneWidget);
+    expect(find.text('蜡笔小新（台配国语）'), findsOneWidget);
     expect(find.text('扫雷'), findsNothing);
     await t.tap(find.text('三国志英杰传（DOS）'));
     await t.pumpAndSettle();

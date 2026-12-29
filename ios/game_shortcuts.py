@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Create missing Win98 desktop links to existing games on a machine's D drive."""
+"""Group known Win98 game shortcuts in the desktop Games folder, offline."""
 import argparse
 from pathlib import Path
 import struct
@@ -11,37 +11,77 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 from build_host_devices import shortcut  # noqa: E402
 
 
-def game_link(folder, program, size):
+def game_link(folder, program, size, drive='D'):
     # Win98 SHELL32 needs a PIDL to resolve these links across volumes.
     # My Computer, fixed disk, then two ASCII 8.3 entries without aliases.
     items = [b'\x1f\x0f' + bytes.fromhex('e04fd020ea3a6910a2d808002b30309d'),
-             b'\x23D:\\\0' + bytes(18)]
+             b'\x23' + drive.encode('ascii') + b':\\\0' + bytes(18)]
     for name, kind, length, attrs in ((folder, 0x31, 0, 0x8010), (program, 0x32, size, 0x8020)):
         items.append(struct.pack('<HIIH', kind, length, 0, attrs) + name.encode('ascii') + b'\0\0')
     ids = b''.join(struct.pack('<H', len(item) + 2) + item for item in items) + b'\0\0'
-    return shortcut(f'D:\\{folder}\\{program}', f'D:\\{folder}', program, depth=None, item_list=ids)
+    return shortcut(f'{drive}:\\{folder}\\{program}', f'{drive}:\\{folder}', program, depth=None, item_list=ids)
+
+
+def move_link(source, games, title, target):
+    """Keep the Explorer-generated ID list and any custom launch settings."""
+    dest = games / (title + source.suffix)
+    if dest.exists() or dest.is_symlink() or source.is_symlink() or not source.is_file():
+        return False
+    data = source.read_bytes()
+    if target.encode('ascii').lower() + b'\0' not in data.lower():
+        return False  # A custom link with the same title but a different program.
+    if source.parent != games and target.startswith('C:') and source.suffix.lower() == '.lnk':
+        # The PAL link on Desktop has a relative path as well as its absolute one.
+        relative = b'..\\..\\' + target[3:].encode('ascii')
+        field = struct.pack('<H', len(relative)) + relative
+        if field in data:
+            new_field = struct.pack('<H', len(relative) + 3) + b'..\\' + relative
+            with dest.open('xb') as out:
+                out.write(data.replace(field, new_field, 1))
+            source.unlink()
+            return True
+    source.rename(dest)
+    return True
 
 
 def add_links(machine):
     desktop = machine / 'C/WINDOWS/Desktop'
-    data = machine / 'D'
-    if not desktop.is_dir() or not data.is_dir() or data.is_symlink():
-        raise ValueError('Expected C/WINDOWS/Desktop and D in the machine directory')
-    # Explorer may replace a DOS shortcut with a .pif on first launch.
-    existing = {p.stem for p in desktop.iterdir() if p.suffix.lower() in ('.lnk', '.pif')}
-    for title, folder, program in [('三国志英杰传', 'EKD', 'REKO3.COM'),
-                                   ('魔法少年', 'Elemarts', 'FT.exe'),
-                                   ('蜡笔小新', 'CHANGOO', 'SHIN.exe')]:
-        target = data / folder / program
-        if title in existing or not target.is_file():
+    games = desktop / '游戏'
+    if not desktop.is_dir() or desktop.is_symlink() or games.is_symlink():
+        raise ValueError('Expected a local Win98 desktop directory')
+    games.mkdir(exist_ok=True)
+
+    # Win98 can convert a .lnk to a .pif on first DOS launch. Move the
+    # existing PIF intact so the user's fullscreen and memory settings stay.
+    def links(path):
+        return {p.stem: p for p in path.iterdir() if p.suffix.lower() in ('.lnk', '.pif')}
+
+    existing, loose = links(games), links(desktop)
+    for title, drive, folder, program in [
+            ('仙剑奇侠传98', 'C', 'PAL98', 'PAL.EXE'),
+            ('三国志英杰传', 'D', 'EKD', 'REKO3.COM'),
+            ('魔法少年', 'D', 'Elemarts', 'FT.exe'),
+            ('蜡笔小新（粤语）', 'D', 'CHANGOO', 'SHIN.exe'),
+            ('蜡笔小新（台配国语）', 'D', 'SHINTW', 'SHIN.exe')]:
+        target = machine / drive / folder / program
+        if (machine / drive).is_symlink() or not target.is_file():
             continue
         if folder == 'Elemarts' and not all((target.parent / name).is_file()
                                             for name in ('Arts.dat', 'game00.dat', 'game01.dat')):
             continue
-        link = game_link(folder, program, target.stat().st_size)
-        with (desktop / (title + '.lnk')).open('xb') as out:
-            out.write(link)
-        print(f'{title} → D:\\{folder}\\{program}')
+        old = '蜡笔小新' if folder == 'CHANGOO' else title
+        if title in existing:
+            continue
+        path = f'{drive}:\\{folder}\\{program}'
+        source = existing.get(old) or loose.get(title) or loose.get(old)
+        if source:
+            if not move_link(source, games, title, path):
+                continue
+        else:
+            link = game_link(folder, program, target.stat().st_size, drive)
+            with (games / (title + '.lnk')).open('xb') as out:
+                out.write(link)
+        print(f'{title} → {path}')
 
 
 if __name__ == '__main__':
