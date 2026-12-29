@@ -153,6 +153,57 @@ static void TestFragmentCoverage(Gpu::Backend &gpu)
 }
 
 #ifdef NEO98_MOBILE
+static void TestTextureSources(Gpu::Backend &gpu)
+{
+    // Two guest processes use the same handle number and share one mip.
+    // Minify 128 to 64 so the sampler must read the secondary allocation.
+    Image target(121), mip(122), next(123);
+    std::vector<unsigned> base(128 * 128, 0xff778899);
+    auto a = mip.surface;
+    a.handle = 124;
+    a.bits = reinterpret_cast<unsigned char *>(base.data());
+    a.width = a.height = 128;
+    a.pitch = 512;
+    a.level_count = 1;
+    a.levels[0] = {mip.surface.bits, 64, 64, 256, 0};
+    auto b = a;
+    b.owner = 2;
+    auto state = State();
+    state.stage[0][2] = state.stage[0][5] = 2;
+    state.stage[0][18] = 2; // nearest mip
+    auto sample = [&](const Gpu::Surface &s, unsigned color) {
+        assert(gpu.Begin(target.surface, nullptr));
+        gpu.Clear(1, 0xff000000, 1, 0, nullptr, 0, state);
+        gpu.SetTexture(0, &s);
+        Quad(gpu, state, 0xffffffff);
+        gpu.End();
+        gpu.Sync(target.surface, false);
+        for (auto v : target.pixels) assert(v == color);
+    };
+    sample(a, 0xff123456);
+    sample(b, 0xff123456);
+    gpu.Sync(mip.surface, true);
+    std::fill(mip.pixels.begin(), mip.pixels.end(), 0xffabcdef);
+    sample(a, 0xffabcdef);
+    sample(b, 0xffabcdef);
+    // Change the backing store of just one user of the shared address.
+    ++a.generation;
+    a.levels[0].bits = next.surface.bits;
+    sample(a, 0xff123456);
+    // Recycle the old secondary allocation without a generation bump.
+    gpu.Release(mip.surface.bits, mip.pixels.size() * 4);
+    std::fill(mip.pixels.begin(), mip.pixels.end(), 0xffcc1122);
+    sample(b, 0xffcc1122);
+    gpu.Forget(b.owner, b.handle);
+    gpu.Sync(mip.surface, true);
+    gpu.Sync(next.surface, true);
+    std::fill(next.pixels.begin(), next.pixels.end(), 0xff334455);
+    sample(a, 0xff334455);
+    gpu.Release(a.bits, base.size() * 4);
+    gpu.Release(target.surface.bits, target.pixels.size() * 4);
+    gpu.Sync(next.surface, true);
+}
+
 static void TestShaderLifetime(Gpu::Backend &gpu)
 {
     // Simulate two independent shader namespaces. Reuse the same numeric key
@@ -326,6 +377,7 @@ int main(int argc, char **argv)
         ColorRoundTrip(gpu);
         TestFragmentCoverage(gpu);
 #ifdef NEO98_MOBILE
+        TestTextureSources(gpu);
         TestShaderLifetime(gpu);
 #endif
     }

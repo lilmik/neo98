@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ipad_demo import collect, delivery_metrics, metrics  # noqa: E402
+from ipad_demo import BRIDGE_COUNTERS, collect, delivery_metrics, metrics  # noqa: E402
 
 HEADER = ('seconds,presents,engine_us,draw_us,wait_us,display_us,gpu_us,submitted,tnl_primitives,dxt,'
           'shared,resident,copies,timed,completed,errors\n')
@@ -45,6 +45,25 @@ class DemoChecks(unittest.TestCase):
         self.assertEqual(result['tnl_primitives_per_present'], 2000)
         self.assertEqual(result['copies'], 0)
         self.assertEqual(result['resident'], 200)
+        self.assertEqual(result['submitted_per_present'], 2)
+        self.assertNotIn('bindings_skipped_ratio', result)
+
+    def test_metal_counters(self):
+        lines = SAMPLES.decode().splitlines()
+        lines[0] += ',' + ','.join(BRIDGE_COUNTERS)
+        for i in range(1, len(lines)):
+            counters = [200, 50, 5, 1024, 512, 2, 5, 9, 3, 4, 50, 0]
+            lines[i] += ',' + ','.join(str(i * x) for x in counters)
+        data = ('\n'.join(lines) + '\n').encode()
+        result = metrics(data)
+        self.assertEqual(result['bindings_skipped_ratio'], 0.75)
+        self.assertEqual(result['uniform_bytes_skipped_ratio'], 0.5)
+        self.assertEqual(result['display_wait_us_per_present'], 0.5)
+        self.assertEqual(result['source_matches_per_present'], 0.09)
+        with self.assertRaises(ValueError):
+            metrics(data.replace(b',800,200,20,', b',800,2000,20,'))
+        with self.assertRaises(ValueError):
+            metrics(data.replace(b'bind_requests,', b'unknown,'))
 
     def test_invalid_logs(self):
         for data in (SAMPLES[:-6], SAMPLES.replace(b'6,210', b'6,11'),

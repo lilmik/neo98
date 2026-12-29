@@ -26,6 +26,9 @@
 // vertices arrive in screen space.
 // The numbers and their sources are in src/win98_ddhal.h.
 #include "win98_ddhal.h"
+#ifdef NEO98_MOBILE
+#include "ddraw_keyed_row.h"
+#endif
 #include "direct3d_state.h"
 #include "win98_ddraw_driver.h"
 #include "win98_display_modes.h"
@@ -2982,7 +2985,8 @@ unsigned Application::HalBlt(unsigned data)
         }
         else if (!open(src, sread, true, in)) return answer(H::DDERR_INVALIDPARAMS);
         const int dw = drect.Width(), dh = drect.Height(), sw = srect.Width(), sh = srect.Height();
-        const bool straight = dw == sw && dh == sh && !mirror_x && !mirror_y && !src_key && !dest_key;
+        const bool one_to_one = dw == sw && dh == sh && !mirror_x && !mirror_y && !dest_key;
+        const bool straight = one_to_one && !src_key;
         if (!straight && !clipped && !mirror_x && !mirror_y && !src_key && !dest_key &&
             dw > 0 && dw <= 4096 && sw <= 65535 && sw == sread.Width() && sh == sread.Height() &&
             dw == touched.Width() && dh == touched.Height() && out.pitch >= dw * dst.bytes &&
@@ -3007,15 +3011,27 @@ unsigned Application::HalBlt(unsigned data)
                 if (sy < sread.top || sy >= sread.bottom) continue;
                 const unsigned char *srow = in.at + (sy - sread.top) * in.pitch;
                 unsigned char *d = pixel_at(cr.left, y);
-                if (straight)
+                if (one_to_one)
                 {
-                    const int sx0 = srect.left + (cr.left - drect.left);
-                    int from = sx0, to = sx0 + cr.Width();
-                    if (from < sread.left || to > sread.right) { /* partly outside the source: per pixel below */ }
-                    else
+                    const int from = srect.left + (cr.left - drect.left);
+                    if (from >= sread.left && from <= sread.right - cr.Width())
                     {
-                        memcpy(d, srow + (from - sread.left) * src.bytes, size_t(to - from) * size_t(src.bytes));
-                        continue;
+                        const auto *s = srow + (from - sread.left) * src.bytes;
+                        if (straight)
+                        {
+                            memcpy(d, s, size_t(cr.Width()) * size_t(src.bytes));
+                            continue;
+                        }
+#ifdef NEO98_MOBILE
+                        // The row is clipped and an in-place move already reads
+                        // a snapshot. Keep packed 24-bit and stretches below.
+                        switch (src.bytes)
+                        {
+                        case 1: DirectDrawRows::CopyKeyed<uint8_t>(d, s, cr.Width(), skey_low, skey_high); continue;
+                        case 2: DirectDrawRows::CopyKeyed<uint16_t>(d, s, cr.Width(), skey_low, skey_high); continue;
+                        case 4: DirectDrawRows::CopyKeyed<uint32_t>(d, s, cr.Width(), skey_low, skey_high); continue;
+                        }
+#endif
                     }
                 }
                 for (int x = cr.left; x < cr.right; ++x, d += dst.bytes)

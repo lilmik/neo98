@@ -32,6 +32,13 @@ class DemoSimulator(RunReader):
             raise RuntimeError('Missing simulator report ' + source) from exc
 
 
+BRIDGE_COUNTERS = (
+    'bind_requests', 'bind_changes', 'vertex_offsets', 'uniform_requested', 'uniform_written',
+    'texture_misses', 'source_checks', 'source_matches', 'color_downloads', 'depth_downloads',
+    'display_wait_us', 'depth_wait_us',
+)
+
+
 def metrics(data):
     # The first sample is during boot. Discard the first rendered interval too.
     rows = list(csv.DictReader(data.decode('ascii').splitlines()))
@@ -53,8 +60,22 @@ def metrics(data):
     if elapsed < 4 or not presents or not delta('submitted'):
         raise ValueError('Incomplete frame interval')
     summary = dict(seconds=elapsed, presents=int(presents), presents_per_second=presents / elapsed)
-    for key in ('engine_us', 'draw_us', 'wait_us', 'display_us', 'gpu_us', 'tnl_primitives', 'dxt'):
+    for key in ('engine_us', 'draw_us', 'wait_us', 'display_us', 'gpu_us', 'submitted', 'tnl_primitives', 'dxt'):
         summary[key + '_per_present'] = delta(key) / presents
+    # Earlier profiles have no bridge counters. Do not turn missing fields
+    # into zero waits or claim cache hits that were never measured.
+    if any(key in rows[0] for key in BRIDGE_COUNTERS):
+        if not all(key in rows[0] for key in BRIDGE_COUNTERS):
+            raise ValueError('Incomplete Metal counters')
+        bridge = {key: delta(key) for key in BRIDGE_COUNTERS}
+        for key, value in bridge.items():
+            summary[key + '_per_present'] = value / presents
+        for kind, requested, sent in (('bindings', 'bind_requests', 'bind_changes'),
+                                     ('uniform_bytes', 'uniform_requested', 'uniform_written')):
+            if bridge[sent] > bridge[requested]:
+                raise ValueError('Inconsistent Metal counters for ' + kind)
+            if bridge[requested]:
+                summary[kind + '_skipped_ratio'] = 1 - bridge[sent] / bridge[requested]
     for key in ('shared', 'resident', 'copies', 'timed', 'completed'):
         summary[key] = int(delta(key))
     # Report GPU failures even during initialisation.

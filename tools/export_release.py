@@ -26,7 +26,7 @@ FILES = {'CMakeLists.txt', 'neo98.py', 'Run.command', 'COPYING', 'README.md',
          'ARCHITECTURE.md', '.gitignore', '.gitattributes', '.coderabbit.yaml',
          'THIRD_PARTY.md', 'NOTICE', 'NOTICE.md', '.github/workflows/release.yml'}
 DOCS = {'docs/BUILDING.md', 'docs/ARM64-APPS.md', 'docs/FREEDOS-BOOT.md',
-        'ios/README.md', 'ios/DEVICE.md', 'ios/TEST-RESULTS.md', 'mobile/README.md'}
+        'ios/README.md', 'ios/DEVICE.md', 'ios/TEST-RESULTS.md', 'ios/PERFORMANCE.md', 'mobile/README.md'}
 # README images and the project's own iPad icons. Reject all other images.
 IMAGES = {'docs/images/icon.png', 'docs/images/setup.png',
           'ios/Neo98/Assets.xcassets/AppIcon.appiconset/AppIcon.png',

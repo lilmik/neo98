@@ -212,7 +212,12 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
     if (source && complete) return Submitted;
     // Windows may now overwrite or release these CPU pages. Do not resume
     // the guest until the pass is finished. No CPU pixel copy is involved.
-    [command waitUntilCompleted];
+    {
+#ifdef NEO98_DEVICE_TESTING
+        MobileProfile::Scope wait(MobileProfile::displayWait);
+#endif
+        [command waitUntilCompleted];
+    }
     if (command.status == MTLCommandBufferStatusCompleted) return Ready;
     failed = true;
     return Fallback;

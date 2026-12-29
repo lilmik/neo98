@@ -30,7 +30,10 @@ void neo98_profile_begin(const char *path) {
     if (auto *file = std::fopen(path, "wx")) {
         MobileProfile::log = file;
         MobileProfile::started = MobileProfile::Time::now();
-        std::fputs("seconds,presents,copies,engine_us,draw_us,copy_us,wait_us,draws,submitted,tnl,tnl_primitives,screen,textures,dxt,completed,timed,gpu_us,errors,resident,shared,unchanged,display_us\n", file);
+        std::fputs("seconds,presents,copies,engine_us,draw_us,copy_us,wait_us,draws,submitted,tnl,tnl_primitives,screen,"
+                   "textures,dxt,completed,timed,gpu_us,errors,resident,shared,unchanged,display_us,"
+                   "bind_requests,bind_changes,vertex_offsets,uniform_requested,uniform_written,texture_misses,"
+                   "source_checks,source_matches,color_downloads,depth_downloads,display_wait_us,depth_wait_us\n", file);
     }
 }
 #endif

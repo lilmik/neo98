@@ -1,6 +1,6 @@
 # Neo98 的 iPadOS 和 iOS 实验版
 
-[真机安装与无线调试](DEVICE.md) · [测试记录](TEST-RESULTS.md) · [Flutter 平台接口](../mobile/README.md) · [系统包工具](../tools/win98_import.py)
+[真机安装与无线调试](DEVICE.md) · [测试记录](TEST-RESULTS.md) · [性能排查](PERFORMANCE.md) · [Flutter 平台接口](../mobile/README.md) · [系统包工具](../tools/win98_import.py)
 
 ## 从已有的 Windows 98 启动
 
@@ -100,6 +100,19 @@ python3 ios/benchmark_system.py --drive /path/to/system/C --out build/ios/result
 `summary.json` 的 `desktop_ms` 统计从挂载开始到出现 Progman 和任务栏。`run-*.json` 分阶段保存前台窗口出现时间和 CPU 时间。固定等待窗口稳定的时间计入 `wall_ms`，未计入 `foreground_ms`。测试不经过 Flutter 显示层。
 
 `--trace` 单独编译带统计的 macOS 库。它记录字节码生成用时、指令块入口检查次数，以及按当前进程已加载的 PE 映像和相对偏移估算的重复入口。无对应映像的块单列。相同入口可能遇到不同的指令字节、重定位、权限和处理器状态。统计只用于找热点，不能直接作为复用许可。普通构建中不包含这些探针。
+
+### 图形性能测试
+
+在 Apple Silicon Mac 上使用同一套移动版核心。纯 Metal 测试不需要 Windows。加入 `--drive` 后还需要 `i686-w64-mingw32-gcc`，脚本在 C 盘与注册表日志的临时副本中启动 32 位 DirectDraw 程序。输出目录须位于输入目录以外且尚未创建。
+
+```sh
+python3 ios/benchmark_graphics.py --out build/ios/results/metal-draws
+python3 ios/benchmark_graphics.py --drive /path/to/system/C --out build/ios/results/graphics --repeat 3
+```
+
+- [Metal 小批量绘制](tests/benchmark_metal_draws.mm)每组绘制 1,024 个 8 × 8 的矩形，在一个通道内分别测试固定状态、逐次换纹理与管线、逐次换视口与颜色。预热 4 次，取之后 31 次的中位数。输出提交线程 CPU 耗时、提交经过时间和包含回读的总时间，单位为微秒。每次都检查完整图像。还会在 0、64、512、2,048 张纹理下单独计时 1,024 次无关的 CPU 写入通知。
+- [DirectDraw](tests/benchmark_ddraw.c)在原系统内通过 `BltFast` 复制 32 × 32 和 255 × 191 的图像，对照普通复制和源色键复制。每组预热 3 次，统计 128 次调用的平均微秒数，含客体代码和驱动调用。Surface 创建、锁定、像素校验和屏幕呈现均在这段计时之外。
+- 运行结果在 `summary.json`，带每次样本和中位数。计时请关闭 Metal API 验证并避开编译与并行的界面测试。诊断版采样和指标解释见[性能排查](PERFORMANCE.md)。单项数据不能直接换算成游戏 FPS。
 
 ### 显示和内存
 
