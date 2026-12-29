@@ -3,6 +3,15 @@
 from tci_variants import once
 
 
+def compact_cache(code):
+    """Use the same bytecode alignment for the allocator and duplicate rollback."""
+    # These are interpreted data, never host instructions. Leave the CPU cache
+    # discovery and the other Unicorn variants untouched. The pinned backend
+    # reads this field only in tcg_tb_alloc and tb_gen_code's undo path.
+    return once(code, '    uc->qemu_icache_linesize = isize;',
+                '    uc->qemu_icache_linesize = MIN(isize, 16);')
+
+
 def dispatch(code):
     # A whole-page RAM range uses exactly one physical section. Reject a
     # subpage, split, replaced or otherwise different section. No cached

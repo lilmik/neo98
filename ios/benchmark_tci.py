@@ -232,7 +232,9 @@ def main(args):
         args.verify = True
     if not 1 <= args.rounds <= 100 or not 1 <= args.scale <= 100:
         raise ValueError('rounds and scale must be between 1 and 100')
-    if args.tuned:
+    if args.compact:
+        variants, prefix, target = ('tuned', 'compact'), 'compact-', '--tci-tuned'
+    elif args.tuned:
         variants, prefix, target = TUNED_VARIANTS, 'tuned-', '--tci-tuned'
     elif args.paths:
         variants, prefix, target = PATH_VARIANTS, 'paths-', '--tci-paths'
@@ -266,7 +268,10 @@ def main(args):
     # and each ordered pair through adjacent positions in four rounds.
     rounds = []
     for i in range(args.rounds):
-        order = [variants[(i + j) % 4] for j in (0, 1, 3, 2)]
+        if len(variants) == 2:
+            order = variants[::-1] if i % 2 else variants
+        else:
+            order = [variants[(i + j) % 4] for j in (0, 1, 3, 2)]
         runs = {name: benchmark(name, args.scale) for name in order}
         for name in runs:
             check(runs[name], runs[variants[0]], variants[0])
@@ -294,12 +299,15 @@ if __name__ == '__main__':
     generation = p.add_mutually_exclusive_group()
     generation.add_argument('--paths', action='store_true', help='compare REP and indirect chaining against asm-regs')
     generation.add_argument('--tuned', action='store_true', help='compare memory and handler fusion against PATHS')
+    generation.add_argument('--compact', action='store_true', help='compare compact bytecode storage against TUNED')
     p.add_argument('--verify', action='store_true', help='also run the short CPU correctness tests')
     p.add_argument('--drive', type=Path, help='also exercise Win98 desktop and accessories on temporary copies')
     try:
         args = p.parse_args()
-        if args.arm64 and (args.paths or args.tuned):
-            p.error('choose only one of --arm64, --paths and --tuned')
+        if args.arm64 and (args.paths or args.tuned or args.compact):
+            p.error('choose only one of --arm64, --paths, --tuned and --compact')
+        if args.compact and args.profile:
+            p.error('--compact uses uninstrumented TUNED and COMPACT cores')
         main(args)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         p.error(str(error))

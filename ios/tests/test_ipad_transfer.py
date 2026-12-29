@@ -58,6 +58,17 @@ class IPadTransfer(unittest.TestCase):
                 self.assertRaises(ValueError, measure, ipad, machine, out, True)
                 state[key] = previous
 
+            out = ipad.app / 'local'
+            (ipad.app / 'Neo98').write_bytes(b'--test-browser-bench')
+            state.update(local_ms=210, work_cpu_ms=205, js_ms=40, layout_ms=50,
+                         scroll_ms=60, checksum=58887, scroll_y=768)
+            measure(ipad, machine, out, local_page=True)
+            self.assertIn('--test-browser-bench', ipad.command.call_args.kwargs['launch'])
+            self.assertTrue((out / 'browser.png').is_file())
+            self.assertRaises(ValueError, measure, ipad, machine, out, True)
+            state['scroll_y'] = 0
+            self.assertRaises(ValueError, measure, ipad, machine, out, True, True)
+
     @patch('ipad_mark.time.sleep')
     def test_changing_log_retries_read_into_empty_destination(self, sleep):
         targets = []

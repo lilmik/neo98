@@ -167,6 +167,7 @@ Xcode 设置 `NEO98_IOS15=YES` 会把应用与运行核心的部署目标一起�
 | `RAM` | 在 PATHS 上复用权限变更时的页映射并预解码常用访存 |
 | `FUSION` | 在 PATHS 上加入按桌面执行频率选择的融合操作 |
 | `TUNED` | 当前默认，在 PATHS 上同时启用 RAM 和 FUSION |
+| `COMPACT` | 实验版，在 TUNED 上减少解释器翻译块的对齐填充 |
 
 在仓库根目录运行以下命令可以构建无签名的 Air 测试包。用于设备安装时，按[真机说明](DEVICE.md)选择设备和签名团队，并移除 `CODE_SIGNING_ALLOWED=NO`。安装前先核对系统版本。
 
@@ -218,6 +219,15 @@ python3 ios/benchmark_tci.py --paths --quick --profile --drive /path/to/system/C
 `--profile` 额外运行独立计数版，将批量处理的字节数、省去的代码块入口次数、间接跳转查找及命中次数写入 `paths-profile.json`。第三条会在临时副本里运行桌面与附件流程，需要 Metal。该流程的时间及计数分别写入 `paths-system.json`、`paths-system-profile.json`。参见[实现与限制](PERFORMANCE.md#批量内存操作与间接跳转)及[测试记录](TEST-RESULTS.md#批量内存操作与间接跳转)。
 
 单独编译 iPad 运行库可使用 `python3 ios/build_core.py iphoneos --tci-paths`，或将 `iphoneos` 换成 `iphonesimulator`。Xcode 中指定 `NEO98_TCI_VARIANT=PATHS` 可直接构建组合测试版。默认应用和原有各对照版本保持独立。
+
+### TUNED 与 COMPACT 对照
+
+```sh
+python3 ios/benchmark_tci.py --compact --quick
+python3 ios/benchmark_tci.py --compact --rounds 4 --verify
+```
+
+第一条检查两版的 CPU 结果。第二条交替执行 AB、BA，将报告写入 `build/ios/tci-lab/compact-results.json`。真机对照使用 Xcode 参数 `NEO98_TCI_VARIANT=TUNED` 和 `NEO98_TCI_VARIANT=COMPACT`。两版共用相同的访存、分支和融合指令实现，使用相同的翻译缓存容量。COMPACT 仅在固定版本的 Unicorn 解释器中把翻译块对齐限制在 16 字节以内。更新 Unicorn 时要重新检查 `qemu_icache_linesize` 的用途以及重复块回退的对齐要求。不要把这个设置用于生成本机指令的后端。
 
 ### PATHS 与 TUNED 实测
 

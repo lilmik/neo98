@@ -81,8 +81,9 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
         objects.append(obj)
         cc = 'clang++' if src.suffix in ('.cpp', '.mm') else 'clang'
         flags = shlex.join(common + options).replace('$', '$$')
-        if tci_lab and group == 'x86' and src.name in (
-                'tci.c', 'tcg.c', 'tcg-op.c', 'translate.c', 'exec.c', 'memory.c'):
+        if tci_lab and ((group == 'uc' and src.name == 'cacheinfo.c') or
+                        (group == 'x86' and src.name in (
+                            'tci.c', 'tcg.c', 'tcg-op.c', 'translate.c', 'exec.c', 'memory.c'))):
             lab_inputs[src.name] = (src, obj, flags)
         ninja.extend([f'build {obj}: compile {escape(src)}', f'  cc = /usr/bin/{cc}', f'  flags = {flags}'])
 

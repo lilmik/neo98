@@ -257,7 +257,7 @@ def archives(out, inputs, objects, profile, arm64=False, paths=False, tuned=Fals
         archive('paths', {**strings, **jumps})
         if tuned:
             from tci_ram import ram
-            from tci_tuned import dispatch, permissions
+            from tci_tuned import compact_cache, dispatch, permissions
             fused = indirect(specialize(sources['combined'], True, True, chain=True, fuse=True))
             tuned_core = ram(fused)
             maps = {}
@@ -267,7 +267,11 @@ def archives(out, inputs, objects, profile, arm64=False, paths=False, tuned=Fals
             common = {**strings, **jumps}
             archive('ram', {**common, **maps, old_tci: compile_lab('ram', 'tci.c', ram(chained))})
             archive('fusion', {**common, old_tci: compile_lab('fusion', 'tci.c', fused)})
-            archive('tuned', {**common, **maps, old_tci: compile_lab('tuned', 'tci.c', tuned_core)})
+            tuned_objects = {**common, **maps, old_tci: compile_lab('tuned', 'tci.c', tuned_core)}
+            archive('tuned', tuned_objects)
+            cache, old_cache, _ = inputs['cacheinfo.c']
+            compact = compile_lab('compact-cache', 'cacheinfo.c', compact_cache(cache.read_text()))
+            archive('compact', {**tuned_objects, old_cache: compact})
             if profile:
                 from tci_hot_profile import instrument
                 for name, source, extra in [('paths-hot', chained, {}), ('tuned-hot', tuned_core, maps)]:
