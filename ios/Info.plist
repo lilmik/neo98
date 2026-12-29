@@ -4,6 +4,8 @@
 <dict>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIApplicationSupportsIndirectInputEvents</key><true/>
+    <key>UIFileSharingEnabled</key><true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>NSLocalNetworkUsageDescription</key>
     <string>允许 Windows 98 浏览器和应用连接你选择的局域网服务。</string>
     <key>UIApplicationSceneManifest</key>

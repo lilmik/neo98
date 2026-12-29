@@ -10,6 +10,12 @@
 4. 在 Xcode 中选择 Neo98 目标，打开 `Signing & Capabilities`，选自己的开发团队并使用自动签名。以实体 iPad 为运行目标，按 ⌘R。为了测试性能和独立启动，可以将方案中 Run 的 Build Configuration 改为 Release。[Xcode 的设备运行与签名说明](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 5. 首次在“系统库”导入已有的 Neo98 系统 ZIP。以后直接从卡片进入 Windows。个人团队签发的开发描述文件需要定期更新，保留原应用、原团队和原 Bundle ID 进行覆盖安装，避免卸载时丢失本地修改。[Apple 的个人开发账号说明](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
+## USB 导入系统包
+
+用 USB 连接已信任这台 Mac 的 iPad，解锁后在 Finder 侧栏选择 iPad，打开「文件」并将 Neo98 系统 ZIP 拖到 Neo98。传输完成后，在 Neo98 系统库点「导入系统包」，从「浏览」→「我的 iPad」→「Neo98」选择原 ZIP，无需解压。
+
+导入时要同时容纳压缩包和解压后的文件。确认新系统能启动后，可从「文件」App 移除不再需要的 ZIP。Finder 只共享应用的 Documents 目录，系统库、运行中的磁盘和存档仍位于独立的 Application Support 目录。
+
 ## 可复现的开发签名测试
 
 以下命令适合新建的专用测试副本，使用本机 Xcode、原有的系统包和自己准备的离线测试程序。实际安装和传输前必须核对目标。`NEO98_DEVICE_TESTS=YES` 只供显式选择的测试构建使用。常规设备包不编入这些自动测试入口。
