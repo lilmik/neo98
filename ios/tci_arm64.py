@@ -137,7 +137,7 @@ static unsigned n98_select(const uint8_t *p, const uint8_t *end)
 '''
 
 
-def hot_handlers(chain=False):
+def hot_handlers(chain=False, fuse=False):
     # Each group is a complete small Cartesian product. The operand tuple
     # selects a precompiled routine, independent of the guest program and PC.
     groups = {}
@@ -174,6 +174,9 @@ def hot_handlers(chain=False):
             groups.setdefault('exit', []).append(('chain', f'env->eip = h{d};'))
             groups.setdefault('cc_exit', []).append(('chain',
                 f'env->eip = h{d}; h{d} = n98_u32(tb_ptr + 9); env->cc_op = h{d};'))
+    if fuse:
+        from tci_tuned import add_handlers
+        add_handlers(groups)
     slots = 256
     enums, table, handlers = [], [], []
     for group, items in groups.items():
@@ -192,8 +195,8 @@ def hot_handlers(chain=False):
     return enum, '\n'.join(table), '\n'.join(handlers)
 
 
-def cache_registers(code, chain=False):
-    enum, table, handlers = hot_handlers(chain)
+def cache_registers(code, chain=False, fuse=False):
+    enum, table, handlers = hot_handlers(chain, fuse)
     code = once(code, 'handlers[256] = {', 'handlers[N98_SLOTS] = {\n' + table)
     marker = '    tcg_target_ulong regs[TCG_TARGET_NB_REGS];'
     code = once(code, marker, marker + '\n' + '\n'.join(
@@ -220,6 +223,9 @@ def cache_registers(code, chain=False):
     if chain:
         from tci_indirect import SELECT_EXIT
         select = once(select, '    switch (op) {', SELECT_EXIT + '    switch (op) {')
+    if fuse:
+        from tci_tuned import SELECT
+        select = once(select, '    switch (op) {', SELECT + '    switch (op) {')
     return code, _CACHE + enum + select
 
 
@@ -244,14 +250,14 @@ def assembly_memory(code):
     return code
 
 
-def specialize(code, assembly, registers, chain=False):
+def specialize(code, assembly, registers, chain=False, fuse=False):
     start = code.index('#define N98_NEXT() do {')
     end = code.index('__attribute__((noinline))', start)
     code = code[:start] + '/* ARM64 dispatch */\n' + code[end:]
     if assembly:
         code = assembly_memory(code)
     if registers:
-        code, cache = cache_registers(code, chain)
+        code, cache = cache_registers(code, chain, fuse)
     else:
         cache = '#define N98_PIN() ((void)0)\n'
     dispatch = _ASM_DISPATCH if assembly else _C_DISPATCH

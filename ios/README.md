@@ -164,13 +164,16 @@ Xcode 设置 `NEO98_IOS15=YES` 会把应用与运行核心的部署目标一起�
 | `REP` | 在 ASM_REGS 上加速连续的 x86 复制和填充 |
 | `INDIRECT` | 在 ASM_REGS 上加速返回、间接调用与跳转 |
 | `PATHS` | 在 ASM_REGS 上同时启用 REP 和 INDIRECT |
+| `RAM` | 在 PATHS 上复用权限变更时的页映射并预解码常用访存 |
+| `FUSION` | 在 PATHS 上加入按桌面执行频率选择的融合操作 |
+| `TUNED` | 在 PATHS 上同时启用 RAM 和 FUSION |
 
 在仓库根目录运行以下命令可以构建无签名的 Air 测试包。用于设备安装时，按[真机说明](DEVICE.md)选择设备和签名团队，并移除 `CODE_SIGNING_ALLOWED=NO`。安装前先核对系统版本。
 
 ```sh
 xcodebuild -project ios/Neo98.xcodeproj -scheme Neo98 -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath build/ios/Air15Build \
-  NEO98_IOS15=YES NEO98_TCI_VARIANT=PATHS CODE_SIGNING_ALLOWED=NO build
+  NEO98_IOS15=YES NEO98_TCI_VARIANT=TUNED CODE_SIGNING_ALLOWED=NO build
 ```
 
 [初代 Air 的型号](https://support.apple.com/zh-cn/108043)为 A1474、A1475 和 A1476。[Apple 的系统发布记录](https://support.apple.com/zh-cn/100100)中，初代 Air 属于 iOS 12 系列，Air 2 属于 iPadOS 15 系列。初代无法使用此构建。现有 Flutter 引擎最低要求 iOS 13，Xcode 27.3 提供的 iPhoneOS SDK 最低部署目标是 15.0。iOS 12 还需要处理单窗口生命周期、旧输入接口、异步任务、文件系统以及 Metal 的差异。
@@ -185,7 +188,7 @@ python3 ios/benchmark_tci.py --rounds 12 --scale 3 --verify --profile
 python3 ios/benchmark_tci.py --drive /path/to/system/C
 ```
 
-- `--quick` 对四个版本分别运行九项 CPU 回归和十一个短程序。校验失败会返回非零状态。单轮计时受调频影响，只用于发现明显异常。
+- `--quick` 对四个版本分别运行九项 CPU 回归和十三个短程序，含减法借位和只读导入表写入测试。校验失败会返回非零状态。单轮计时受调频影响，只用于发现明显异常。
 - 第二条命令用于决定是否保留优化。四轮为一组轮换运行次序，比较同轮相同工作量的线程 CPU 时间。计数器在单独的程序中运行，固定使用一倍工作量。详见[实验方法](PERFORMANCE.md#tci-执行实验)和[测量记录](TEST-RESULTS.md#tci-对照结果)。
 - `--drive` 额外在每个版本的临时系统副本中执行下节的桌面与附件流程，需要可用的 Metal 设备。加 `--profile` 可单独统计桌面字节码。两者都不会更改原 C 盘。
 
@@ -215,6 +218,28 @@ python3 ios/benchmark_tci.py --paths --quick --profile --drive /path/to/system/C
 `--profile` 额外运行独立计数版，将批量处理的字节数、省去的代码块入口次数、间接跳转查找及命中次数写入 `paths-profile.json`。第三条会在临时副本里运行桌面与附件流程，需要 Metal。该流程的时间及计数分别写入 `paths-system.json`、`paths-system-profile.json`。参见[实现与限制](PERFORMANCE.md#批量内存操作与间接跳转)及[测试记录](TEST-RESULTS.md#批量内存操作与间接跳转)。
 
 单独编译 iPad 运行库可使用 `python3 ios/build_core.py iphoneos --tci-paths`，或将 `iphoneos` 换成 `iphonesimulator`。Xcode 中指定 `NEO98_TCI_VARIANT=PATHS` 可直接构建组合测试版。默认应用和原有各对照版本保持独立。
+
+### PATHS 与 TUNED 实测
+
+```sh
+python3 ios/benchmark_tci.py --tuned --quick --profile
+python3 ios/benchmark_tci.py --tuned --rounds 12 --scale 3 --verify
+python3 ios/benchmark_tci.py --tuned --quick --profile --drive /path/to/system/C
+python3 ios/benchmark_tci_desktop.py --drive /path/to/system/C --rounds 4 --all
+```
+
+第一条用于日常检查。第二条将四版交替测速的原始结果存为 `build/ios/tci-lab/tuned-results.json`。第三条额外启动 Win98，分别在独立的 PATHS 和 TUNED 计数版上记录实际执行的处理程序与访存情况。文件名为 `paths-hot-system.json` 和 `tuned-hot-system.json`，去掉 `-system` 为对应的短程序记录。短程序计数包含预热，系统计数覆盖完整的两次启动，均与正式计时分开。
+
+最后一条只测 Win98，默认交替比较 PATHS 和 TUNED。加 `--all` 会把 RAM、FUSION 纳入四种轮换顺序。每个进程都使用新的临时系统副本，包含同级注册表日志。每轮启动两次，来回切换桌面方向并依次打开附件。报告写入打印出的新目录，或用 `--out` 指定尚不存在的目录。报告中 `time_saved_pct` 的正值表示耗时减少，短程序表里的正值表示吞吐提高。
+
+跑完桌面对比后，可用以下命令分别对两个已构建的测试程序采样。每条命令只采样自己启动的测试进程，写入 `build/ios/tci-lab/sample-<版本>.json`。采样与计时应分开运行。参见[实现与限制](PERFORMANCE.md#桌面负载与访存)和[测量结果](TEST-RESULTS.md#paths-与-tuned)。
+
+```sh
+python3 ios/sample_tci_desktop.py --drive /path/to/system/C --variant paths
+python3 ios/sample_tci_desktop.py --drive /path/to/system/C --variant tuned
+```
+
+交叉编译用 `python3 ios/build_core.py iphoneos --tci-tuned`，或将 `iphoneos` 换成 `iphonesimulator`。Xcode 的 `NEO98_TCI_VARIANT=TUNED` 为组合测试版，`PATHS` 可回到本轮对照版本。详见[实现与限制](PERFORMANCE.md#桌面负载与访存)和[测试记录](TEST-RESULTS.md#paths-与-tuned)。
 
 ### 系统级性能测试
 

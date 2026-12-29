@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 from tci_checks import verify
-from tci_variants import ARM_VARIANTS, FUSED_LENGTHS, PATH_VARIANTS, VARIANTS
+from tci_variants import ARM_VARIANTS, FUSED_LENGTHS, PATH_VARIANTS, TUNED_VARIANTS, VARIANTS
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -24,7 +24,8 @@ CORE = BASE / 'libNeo98Core.a'
 ORIGINAL = ('branch', 'memory', 'alu', 'pixels', 'x87')
 STRINGS = ('movsb', 'movsd', 'stosb', 'stosd')
 JUMPS = ('call_ret', 'indirect')
-CASES = ORIGINAL + STRINGS + JUMPS
+CASES = ORIGINAL + STRINGS + JUMPS + ('subtract', 'imports')
+HOT = ('paths-hot', 'tuned-hot')
 
 
 def write(path, contents):
@@ -40,6 +41,8 @@ def build(profile=False, system=False, variants=VARIANTS):
     LAB.mkdir(parents=True, exist_ok=True)
     libraries = {}
     diagnostics = ('paths-profile',) if variants == PATH_VARIANTS else ('profile', 'fusion-profile')
+    if variants == TUNED_VARIANTS:
+        diagnostics = HOT
     for name in (*variants, *(diagnostics if profile else ())):
         libraries[name] = CORE if name == 'tci' else BASE / 'tci-lab' / f'libNeo98-{name}.a'
     ninja = [
@@ -69,27 +72,44 @@ def build(profile=False, system=False, variants=VARIANTS):
     return {name: libraries[name] for name in variants}
 
 
-def desktop(source, profile, variants=VARIANTS, prefix=''):
-    """Optional end-to-end check, outside the timed microbenchmarks."""
+def validate_drive(source):
     source = source.resolve()
     if (source in LAB.parents or source == LAB or LAB in source.parents or
             not (source / 'WINDOWS/EXPLORER.EXE').is_file()):
         raise ValueError('Expected an installed Win98 C directory outside the output tree')
+    return source
+
+
+def copy_drive(source, tmp):
+    # APFS clones are copy-on-write. Dereference links so guest writes
+    # through a link in the disposable drive cannot modify the original.
+    drive = Path(tmp) / 'C'
+    if subprocess.run(['/bin/cp', '-cRL', source, drive]).returncode:
+        drive = Path(tmp) / 'fallback' / 'C'
+        shutil.copytree(source, drive)
     journal = source.with_name(source.name + '.registry')
+    if journal.is_file():
+        shutil.copyfile(journal, drive.with_suffix('.registry'))
+    return drive
+
+
+def desktop(source, profile, variants=VARIANTS, prefix=''):
+    """Optional end-to-end check, outside the timed microbenchmarks."""
+    source = validate_drive(source)
     sessions = {}
-    diagnostic = 'paths-profile' if variants == PATH_VARIANTS else 'profile'
-    for name in (*variants, *([diagnostic] if profile else [])):
+    diagnostics = ('paths-profile',) if variants == PATH_VARIANTS else ('profile',)
+    if variants == TUNED_VARIANTS:
+        diagnostics = HOT
+    for name in (*variants, *(diagnostics if profile else ())):
         with tempfile.TemporaryDirectory(dir=LAB) as tmp:
-            drive = Path(tmp) / 'C'
-            shutil.copytree(source, drive)
-            if journal.is_file():
-                shutil.copyfile(journal, drive.with_suffix('.registry'))
+            drive = copy_drive(source, tmp)
             env = dict(os.environ, NEO98_TCI_PROFILE=str(Path(tmp) / 'counts.json'))
             subprocess.run([LAB / f'system-{name}', '--disposable-copy', drive],
                            env=env, cwd=tmp, check=True, timeout=300)
             rows = json.loads((Path(tmp) / 'profile.json').read_text())
-            if name == diagnostic:
-                show_profile(Path(tmp) / 'counts.json', prefix + 'system-profile.json')
+            if name in diagnostics:
+                filename = name + '-system.json' if name in HOT else prefix + 'system-profile.json'
+                show_profile(Path(tmp) / 'counts.json', filename)
                 continue
             sessions[name] = rows
             for boot in (1, 2):
@@ -104,6 +124,22 @@ def desktop(source, profile, variants=VARIANTS, prefix=''):
 def show_profile(path, output):
     counts = json.loads(path.read_text())
     write(LAB / output, json.dumps(counts, indent=2) + '\n')
+    if 'ram' in counts:
+        if counts['ops'].get('unknown') or not counts['total']:
+            raise ValueError('Unidentified threaded handler')
+        hits = sum(row['hit'] for row in counts['ram'])
+        accesses = hits + sum(row['slow'] for row in counts['ram'])
+        if not 0 < hits <= accesses or not 0 <= counts['predecoded'] <= hits:
+            raise ValueError('Inconsistent RAM hit counts')
+        fused = ('restore', 'load32', 'save64', 'decrement', 'difference')
+        if output.startswith('tuned-hot') and (not counts['predecoded'] or
+                not all(counts['ops'].get('hot_' + op) for op in fused)):
+            raise ValueError('Missing predecoded RAM accesses or fused handlers')
+        print(f"{output}: {counts['total']:,} handler entries, RAM {hits:,}/{accesses:,}, "
+              f"predecoded {counts['predecoded']:,}")
+        for op, n in sorted(counts['pairs'].items(), key=lambda item: -item[1])[:8]:
+            print(f'  {n:>12,}  {op}')
+        return counts
     if 'lookups' in counts:
         if not 0 < counts['chained'] <= counts['lookups'] or not counts['skipped_blocks']:
             raise ValueError('REP or indirect chaining was not exercised')
@@ -196,7 +232,9 @@ def main(args):
         args.verify = True
     if not 1 <= args.rounds <= 100 or not 1 <= args.scale <= 100:
         raise ValueError('rounds and scale must be between 1 and 100')
-    if args.paths:
+    if args.tuned:
+        variants, prefix, target = TUNED_VARIANTS, 'tuned-', '--tci-tuned'
+    elif args.paths:
         variants, prefix, target = PATH_VARIANTS, 'paths-', '--tci-paths'
     elif args.arm64:
         variants, prefix, target = ARM_VARIANTS, 'arm64-', '--tci-arm64'
@@ -207,7 +245,17 @@ def main(args):
     tests = verify(LAB, libraries) if args.verify else []
     if tests:
         print(f'{len(tests)} CPU checks passed on all {len(libraries)} variants')
-    if args.profile and args.paths:
+    if args.profile and args.tuned:
+        with tempfile.TemporaryDirectory(dir=LAB) as tmp:
+            for name in HOT:
+                path = Path(tmp) / (name + '.json')
+                rows = benchmark(name, 1, path)
+                show_profile(path, name + '.json')
+                if name == HOT[0]:
+                    profiled = rows
+                else:
+                    check(rows, profiled, HOT[0])
+    elif args.profile and args.paths:
         with tempfile.TemporaryDirectory(dir=LAB) as tmp:
             path = Path(tmp) / 'counts.json'
             profiled = benchmark('paths-profile', 1, path)
@@ -243,13 +291,15 @@ if __name__ == '__main__':
     experiment = p.add_mutually_exclusive_group()
     experiment.add_argument('--profile', action='store_true', help='separate diagnostic run, always at scale 1')
     experiment.add_argument('--arm64', action='store_true', help='compare ARM64 dispatch and register caching against combined')
-    p.add_argument('--paths', action='store_true', help='compare REP and indirect chaining against asm-regs')
+    generation = p.add_mutually_exclusive_group()
+    generation.add_argument('--paths', action='store_true', help='compare REP and indirect chaining against asm-regs')
+    generation.add_argument('--tuned', action='store_true', help='compare memory and handler fusion against PATHS')
     p.add_argument('--verify', action='store_true', help='also run the short CPU correctness tests')
     p.add_argument('--drive', type=Path, help='also exercise Win98 desktop and accessories on temporary copies')
     try:
         args = p.parse_args()
-        if args.arm64 and args.paths:
-            p.error('choose either --arm64 or --paths')
+        if args.arm64 and (args.paths or args.tuned):
+            p.error('choose only one of --arm64, --paths and --tuned')
         main(args)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         p.error(str(error))

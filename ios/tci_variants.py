@@ -198,6 +198,7 @@ def interpreter(code, fuse, thread):
 VARIANTS = ('tci', 'super', 'tcti', 'combined')
 ARM_VARIANTS = ('combined', 'asm', 'regs', 'asm-regs')
 PATH_VARIANTS = ('asm-regs', 'rep', 'indirect', 'paths')
+TUNED_VARIANTS = ('paths', 'ram', 'fusion', 'tuned')
 FUSED_LENGTHS = {'n98_load_addi_ext': 3, 'n98_add_ext': 2, 'n98_movi_store': 2}
 
 
@@ -209,7 +210,7 @@ def rep_translate(code):
     return code
 
 
-def archives(out, inputs, objects, profile, arm64=False, paths=False):
+def archives(out, inputs, objects, profile, arm64=False, paths=False, tuned=False):
     """Keep the original archive intact. Replace only matching objects in copies."""
     from dependencies import HERE, write
     rules = []
@@ -253,10 +254,28 @@ def archives(out, inputs, objects, profile, arm64=False, paths=False):
         baseline = {old_tci: compile_lab('asm-regs', 'tci.c', base), old_tcg: emit}
         strings = {old_translate: rep, old_tcg: rep_emit}
         jumps = {old_tci: compile_lab('indirect', 'tci.c', chained), old_op: jump}
+        archive('paths', {**strings, **jumps})
+        if tuned:
+            from tci_ram import ram
+            from tci_tuned import dispatch, permissions
+            fused = indirect(specialize(sources['combined'], True, True, chain=True, fuse=True))
+            tuned_core = ram(fused)
+            maps = {}
+            for name, patch in [('exec.c', dispatch), ('memory.c', permissions)]:
+                src, obj, _ = inputs[name]
+                maps[obj] = compile_lab('mapped-' + src.stem, name, patch(src.read_text()))
+            common = {**strings, **jumps}
+            archive('ram', {**common, **maps, old_tci: compile_lab('ram', 'tci.c', ram(chained))})
+            archive('fusion', {**common, old_tci: compile_lab('fusion', 'tci.c', fused)})
+            archive('tuned', {**common, **maps, old_tci: compile_lab('tuned', 'tci.c', tuned_core)})
+            if profile:
+                from tci_hot_profile import instrument
+                for name, source, extra in [('paths-hot', chained, {}), ('tuned-hot', tuned_core, maps)]:
+                    archive(name, {**common, **extra, old_tci: compile_lab(name, 'tci.c', instrument(source))})
+            return rules
         archive('asm-regs', baseline)
         archive('rep', {**baseline, **strings})
         archive('indirect', {**baseline, **jumps})
-        archive('paths', {**strings, **jumps})
         if profile:
             from tci_profile import instrument_paths
             archive('paths-profile', {

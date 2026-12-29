@@ -71,6 +71,13 @@ constexpr unsigned char indirect[] = {
     0x43,                           // second: inc ebx
     0x49, 0x75, 0xf4,               // next: dec ecx / jnz loop
 };
+constexpr unsigned char subtract[] = {
+    0x29, 0xc8,                     // sub eax, ecx
+    0x83, 0xd3, 0,                  // adc ebx, 0 (count borrows)
+    0x83, 0xe8, 7,                  // sub eax, 7
+    0x83, 0xd3, 0,                  // adc ebx, 0
+    0x49, 0x75, 0xf2,               // dec ecx / jnz
+};
 
 struct Work {
     const char *name;
@@ -90,6 +97,7 @@ constexpr Work workloads[] = {
     {"stosd", repeated<0xab>, sizeof repeated<0xab>, 512, Span / 4},
     {"call_ret", callRet, sizeof callRet, 100000},
     {"indirect", indirect, sizeof indirect, 300000},
+    {"subtract", subtract, sizeof subtract, 400000},
 };
 
 void check(unsigned status) {
@@ -145,6 +153,14 @@ void run(Cpu &cpu, const Work &work, unsigned pc, unsigned count, bool timed) {
             a += i;
             b += a < i;
             a = ((a << 5) | (a >> 27)) ^ b;
+        }
+    }
+    if (work.program == subtract) {
+        for (unsigned i = count; i; --i) {
+            b += a < i;
+            a -= i;
+            b += a < 7;
+            a -= 7;
         }
     }
     if (work.program == pixels) {
@@ -208,6 +224,40 @@ void run(Cpu &cpu, const Work &work, unsigned pc, unsigned count, bool timed) {
                     static_cast<unsigned long long>(wallNs), checksum);
     }
 }
+
+// The PE loader uses host writes for import addresses on read-only pages.
+// Keep this separate from guest instruction throughput and the loop means.
+void importSlots(Cpu &cpu, unsigned scale) {
+    constexpr unsigned Base = 0x100000, Regions = 96, Slots = Page / 4;
+    static_assert(sizeof(unsigned) == 4);
+    for (unsigned i = 0; i < Regions; ++i)
+        check(cpu.Map(Base + 2 * Page * i, Page, Prot::Read));
+    const unsigned address = Base + Page * Regions;
+    const unsigned iterations = Slots * scale;
+    unsigned value = 0;
+    check(cpu.Write(address, &value, sizeof value));
+    const auto wall = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    const auto start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+    for (unsigned i = 0; i < iterations; ++i) {
+        value = 0x400000 + i * 16;
+        check(cpu.Write(address + 4 * (i % Slots), &value, sizeof value));
+    }
+    const auto threadNs = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start;
+    const auto wallNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - wall;
+    std::array<unsigned, Slots> actual;
+    check(cpu.Read(address, actual.data(), Page));
+    unsigned checksum = 0;
+    for (unsigned i = 0; i < Slots; ++i) {
+        if (actual[i] != 0x400000 + (iterations - Slots + i) * 16) {
+            std::fprintf(stderr, "Import slot %u mismatch\n", i);
+            std::exit(1);
+        }
+        checksum = 31 * checksum + actual[i];
+    }
+    std::printf("{\"name\":\"imports\",\"iterations\":%u,\"cpu_ns\":%llu,\"wall_ns\":%llu,\"checksum\":%u}\n",
+                iterations, static_cast<unsigned long long>(threadNs),
+                static_cast<unsigned long long>(wallNs), checksum);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -241,4 +291,5 @@ int main(int argc, char **argv) {
         run(*cpu, work, pc, work.iterations * scale, true);
         pc += 64;
     }
+    importSlots(*cpu, scale);
 }

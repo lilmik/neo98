@@ -160,6 +160,44 @@ void yield(uc_engine *uc, unsigned pc, unsigned end, unsigned budget, unsigned r
     uc_neo98_budget_hook(uc, nullptr, nullptr);
     uc_neo98_budget(uc, 10000);
 }
+
+void protection(uc_engine *uc) {
+    // Mirror the loader filling individual PE import slots in read-only
+    // memory. Every host write must leave guest access rights unchanged.
+    constexpr unsigned load = Code + 96, store = load + 16, base = 0x40000;
+    const unsigned char read[] = {0x8b, 0x02}, write[] = {0x89, 0x02};
+    check(uc_mem_write(uc, load, read, sizeof read));
+    check(uc_mem_write(uc, store, write, sizeof write));
+    check(uc_mem_map(uc, base, Page * 3, UC_PROT_READ));
+    for (unsigned phase = 0; phase < 3; ++phase) {
+        if (phase == 1) check(uc_mem_protect(uc, base + Page, Page, RW));
+        if (phase == 2) {
+            check(uc_mem_unmap(uc, base + Page, Page));
+            check(uc_mem_map(uc, base + Page, Page, UC_PROT_READ));
+        }
+        for (unsigned i = 0; i < 96; ++i) {
+            unsigned addr = base + (i % 3) * Page + 4 * i;
+            unsigned value = 0x45001000 + 4 * i + phase;
+            check(uc_mem_write(uc, addr, &value, sizeof value));
+            set(uc, UC_X86_REG_EDX, addr);
+            run(uc, load, load + sizeof read);
+            assert(reg(uc, UC_X86_REG_EAX) == value);
+            set(uc, UC_X86_REG_EAX, ~value);
+            if (phase == 1 && i % 3 == 1) {
+                run(uc, store, store + sizeof write);
+                value = ~value;
+            } else {
+                assert(uc_emu_start(uc, store, store + sizeof write, 0, 0) == UC_ERR_WRITE_PROT);
+                assert(reg(uc, UC_X86_REG_EIP) == store);
+            }
+            unsigned actual;
+            check(uc_mem_read(uc, addr, &actual, sizeof actual));
+            assert(actual == value);
+        }
+    }
+    check(uc_mem_unmap(uc, base, Page * 3));
+}
+
 void calls(uc_engine *uc) {
     // Warm the indirect CALL and RET destinations. The return site then
     // jumps through EBX to the emulation exit, without executing past it.
@@ -228,6 +266,7 @@ int main() {
     progress(uc, Src + 59, Dst + 59, 137 - 59);
     run(uc, Copy, Copy + 2);
     progress(uc, Src + 137, Dst + 137, 0);
+    protection(uc);
     calls(uc);
     check(uc_close(uc));
     std::puts("TCI REP and indirect path checks passed");
