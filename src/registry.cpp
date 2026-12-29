@@ -108,9 +108,69 @@ InitializedSystem &SystemState()
 } // namespace
 Store &System() { return *SystemState().store; }
 U SystemInitializationError() { return SystemState().error; }
+
+#ifdef NEO98_MOBILE
+// Replaying a populated system's journal opens the same paths many times.
+// Keep the original sibling list for RegEnumKey and remember its tail so
+// inserting thousands of keys under Classes does not rescan it either.
+struct Store::ChildIndex
+{
+    struct Link { U next = Missing, tail = Missing; };
+    Slots<Link> links;
+    static constexpr U Buckets = 32768;
+    U heads[Buckets];
+    ChildIndex() { memset(heads, 0xff, sizeof heads); }
+
+    static U Bucket(U parent, const char *name)
+    {
+        U hash = parent * 2654435761u;
+        while (*name)
+        {
+            U c = (unsigned char)*name++;
+            // Folding a DBCS trail can cause a collision, never a match.
+            // Equal() below retains the active Win98 code page's rules.
+            if (c >= 'a' && c <= 'z') c -= 32;
+            hash = hash * 31 + c;
+        }
+        return (hash ^ (hash >> 16)) & (Buckets - 1);
+    }
+    bool Attach(Slots<Node> &nodes, U index)
+    {
+        if (!links.Reserve(index + 1)) return false;
+        links[index] = Link{};
+        const U parent = nodes[index].parent;
+        if (parent == Missing) return true;
+        U &tail = links[parent].tail;
+        if (tail == Missing) nodes[parent].child = index;
+        else nodes[tail].sibling = index;
+        tail = index;
+        U &head = heads[Bucket(parent, nodes[index].name)];
+        links[index].next = head;
+        head = index;
+        return true;
+    }
+    U Find(const Slots<Node> &nodes, U parent, const char *name) const
+    {
+        for (U i = heads[Bucket(parent, name)]; i != Missing; i = links[i].next)
+            if (nodes[i].parent == parent && nodes[i].used && !nodes[i].deleted && Equal(nodes[i].name, name))
+                return i;
+        return Missing;
+    }
+    void Unlink(const Slots<Node> &nodes, U parent, U index, U previous)
+    {
+        if (links[parent].tail == index) links[parent].tail = previous;
+        U *link = &heads[Bucket(parent, nodes[index].name)];
+        while (*link != Missing && *link != index)
+            link = &links[*link].next;
+        if (*link == index) *link = links[index].next;
+        links[index] = Link{};
+    }
+};
+#endif
+
 U Store::NewNode(U parent, const char *name, const char *klass)
 {
-    U index = Attach(parent, nullptr);
+    U index = Attach(parent, name);
     if (index == Missing)
         return Missing;
     auto &n = nodes[index];
@@ -120,7 +180,7 @@ U Store::NewNode(U parent, const char *name, const char *klass)
     return index;
 }
 // Takes the next free slot and links it behind its parent's existing children.
-// A null name leaves the caller to install an owned copy.
+// NewNode replaces the borrowed name with an owned copy.
 U Store::Attach(U parent, const char *name)
 {
     U index = Missing;
@@ -143,8 +203,17 @@ U Store::Attach(U parent, const char *name)
     n = Node{};
     n.used = true;
     n.parent = parent;
-    if (name)
-        n.name = name;
+    n.name = name;
+#ifdef NEO98_MOBILE
+    if (child_index)
+    {
+        if (child_index->Attach(nodes, index)) return index;
+        // Allocation failed before modifying any links. Fall back to the
+        // complete ordered list for this operation and all later lookups.
+        delete child_index;
+        child_index = nullptr;
+    }
+#endif
     if (parent != Missing)
     {
         U last = nodes[parent].child;
@@ -371,6 +440,9 @@ U Store::Import()
 #endif
 Store::Store()
 {
+#ifdef NEO98_MOBILE
+    child_index = new (std::nothrow) ChildIndex;
+#endif
     // The installed hives decide the first size; guest writes add blocks.
     const Hives *hives = start_hives;
     nodes.Reserve((hives ? 0 : Win98RegistryData::KeyCount) + 1024);
@@ -399,6 +471,9 @@ Store::Store()
 }
 Store::~Store()
 {
+#ifdef NEO98_MOBILE
+    delete child_index;
+#endif
     for (U i = 0; i < next_value; ++i)
         if (values[i].owned)
         {
@@ -457,6 +532,9 @@ U Store::Anchor(const char *path) const
 }
 U Store::Child(U parent, const char *name) const
 {
+#ifdef NEO98_MOBILE
+    if (child_index) return child_index->Find(nodes, parent, name);
+#endif
     for (U i = nodes[parent].child; i != Missing; i = nodes[i].sibling)
         if (nodes[i].used && !nodes[i].deleted && Equal(nodes[i].name, name))
             return i;
@@ -689,11 +767,17 @@ void Store::Unlink(U node)
     U parent = nodes[node].parent;
     if (parent == Missing || parent >= node_capacity)
         return;
-    U *link = &nodes[parent].child;
+    U *link = &nodes[parent].child, previous = Missing;
     while (*link != Missing && *link != node)
-        link = &nodes[*link].sibling;
+    {
+        previous = *link;
+        link = &nodes[previous].sibling;
+    }
     if (*link == node)
         *link = nodes[node].sibling;
+#ifdef NEO98_MOBILE
+    if (child_index) child_index->Unlink(nodes, parent, node, previous);
+#endif
     nodes[node].sibling = Missing;
     nodes[node].parent = Missing;
 }

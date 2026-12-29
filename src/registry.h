@@ -114,6 +114,11 @@ class Store
     U ImportHives(const Hives &);
     // Names and payloads of the decoded hives; the image needs none.
     HiveImport::Arena *hive_memory = nullptr;
+#ifdef NEO98_MOBILE
+    // Optional derived state, never part of a hive or its journal.
+    struct ChildIndex;
+    ChildIndex *child_index = nullptr;
+#endif
     U Child(U parent, const char *name) const;
     void Unlink(U node);
     void Remove(U node);
