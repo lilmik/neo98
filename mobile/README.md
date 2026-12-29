@@ -48,7 +48,7 @@ flutter test --reporter expanded
 宿主异步发送以下事件。
 
 - `progress` 传入 0 到 1 的导入进度。
-- `simulatorRight` 只用于开启右键转发的模拟器，参数为 `[phase, x, y]`。阶段 1、2、3、4 分别表示按下、拖动、松开和取消。坐标相对于整个 Flutter 视图归一化。客户端只把命中当前 Windows 画面的右键传给 `pointer`。
+- `simulatorRight` 只用于开启鼠标转发且设置了 `touchAsMouse` 的模拟器。参数 `[phase, x, y]` 的阶段 1 至 4 分别表示右键按下、拖动、松开和取消，5 表示无按键移动。坐标相对于整个 Flutter 视图归一化。滚轮使用 `[6, x, y, vertical, horizontal]`，每格 120，向上和向右为正。客户端仅处理命中当前 Windows 画面的事件。滚动前先更新指针位置，拖动期间忽略额外的悬停和滚轮事件。
 - `volume` 与完整状态中的同名字段使用 `{level, muted}`，分别为 0 至 100 的主音量百分数和静音状态。数值来自 Win98 混音器。长按音量键的重复由 Flutter 处理，静音只触发一次。
 - `openStartMenu` 表示宿主已接收开始菜单快捷键。仅当前台桌面可接受硬件输入、没有打开输入法或模态菜单时执行。
 - `capture` 传入 `enabled` 和 `locked`，分别表示已捕获键盘和系统已锁定指针。完整状态中 `supportsPointerLock` 为 `false` 时只允许捕获键盘，Flutter 忽略过期的锁定通知并保留鼠标绝对坐标和滚轮事件。iPad 模拟器使用此模式。旧宿主未提供该字段时沿用原有行为。

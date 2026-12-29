@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Menu-bar only. A passive AppKit monitor exists only while Device Hub
-// is active. Its mask excludes every key, ordinary motion and left clicks.
+// is active. Its mask excludes all keys, primary clicks and primary drags.
 // AppKit sends the primary click through Device Hub as usual.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include "Canvas.h"
 #include <string>
 
-@interface RightRelay : NSObject <NSApplicationDelegate>
+@interface MouseRelay : NSObject <NSApplicationDelegate>
 @end
 
-@implementation RightRelay {
+@implementation MouseRelay {
     N98Link *_link;
     std::string _name;
     NSStatusItem *_status;
@@ -18,7 +18,12 @@
     NSRunningApplication *_hub;
     id _monitor;
     CGWindowID _window;
-    CGRect _screen;
+    N98Canvas _canvas;
+    CGPoint _origin;
+    HostWheel _wheel;
+    uint64_t _nextCheck;
+    uint32_t _panelWidth, _panelHeight;
+    BOOL _valid;
     BOOL _down, _seen;
     uint64_t _start;
 }
@@ -52,39 +57,86 @@
         rect = r;
     }
     if (!found || (_window && found != _window)) return NO;
-    // Measured visible display within this iPad 10 portrait canvas,
-    // excluding the Device Hub toolbar and bezel. Moving it is harmless.
-    if (!n98_canvas_matches(rect.size.width, rect.size.height,
-                            n98_load(&_link->width), n98_load(&_link->height))) return NO;
+    _canvas = n98_canvas(rect.size.width, rect.size.height, _panelWidth, _panelHeight);
+    if (!_canvas.width) return NO;
     _window = found;
-    _screen = CGRectMake(rect.origin.x + N98Left, rect.origin.y + N98Top, N98Width, N98Height);
+    _origin = rect.origin;
     return YES;
 }
 
-- (void)handle:(NSEvent *)event {
-    if (!_hub.active || ![self live]) { [self cancel]; return; }
-    const BOOL press = event.type == NSEventTypeRightMouseDown;
-    if (!press && !_down) return;
-    // Use the frontmost window at the Mac pointer, not the target PID
-    // field of a bridged event. Keep the original click in Device Hub.
+- (void)resetInput {
+    [self cancel];
+    _wheel.Reset();
+}
+
+// One hit check for all three paths. Recheck the window on every press,
+// when the panel rotates and during movement, without enumerating the
+// window list at the mouse report rate.
+- (BOOL)locate:(CGPoint *)local press:(BOOL)press {
+    const auto now = n98_now();
+    const auto width = n98_load(&_link->width);
+    const auto height = n98_load(&_link->height);
+    const bool rotated = width != _panelWidth || height != _panelHeight;
+    if (rotated || press || now >= _nextCheck) {
+        _panelWidth = width;
+        _panelHeight = height;
+        const auto oldOrigin = _origin;
+        _valid = [self canvas];
+        _nextCheck = now + 100000000ull;
+        if (rotated || !CGPointEqualToPoint(oldOrigin, _origin)) [self resetInput];
+    }
+    if (!_valid) return NO;
+    // Check the frontmost window at the pointer. A remote event's target
+    // process field is insufficient to identify the actual iPad window.
     const NSPoint point = NSEvent.mouseLocation;
-    const CGPoint p = CGPointMake(point.x, CGDisplayBounds(CGMainDisplayID()).size.height - point.y);
-    if (press) {
-        if (_down || ![self canvas] || !CGRectContainsPoint(_screen, p) ||
-            [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:0] != _window) return;
-        _down = YES;
-    } else if (!CGRectContainsPoint(_screen, p)) {
-        [self cancel];
+    *local = CGPointMake(point.x - _origin.x,
+        CGDisplayBounds(CGMainDisplayID()).size.height - point.y - _origin.y);
+    return _canvas.contains(local->x, local->y) &&
+        [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:0] == _window;
+}
+
+- (void)handle:(NSEvent *)event {
+    if (!_hub.active || ![self live]) { [self resetInput]; return; }
+    const auto type = event.type;
+    const BOOL press = type == NSEventTypeRightMouseDown;
+    const BOOL hover = type == NSEventTypeMouseMoved;
+    const BOOL scroll = type == NSEventTypeScrollWheel;
+    if ((hover || scroll) && _down) return;
+    CGPoint local;
+    if (![self locate:&local press:press]) { [self resetInput]; return; }
+    if (hover) {
+        n98_push(_link, _canvas.input(N98Hover, local.x, local.y));
         return;
     }
-    const int kind = press ? N98Down : event.type == NSEventTypeRightMouseUp ? N98Up : N98Drag;
-    if (!n98_push(_link, n98_canvas_input(kind, p.x - _screen.origin.x, p.y - _screen.origin.y)) ||
-        kind == N98Up) _down = NO;
+    if (scroll) {
+        HostScrollEvent raw;
+        raw.precise = event.hasPreciseScrollingDeltas;
+        raw.points_y = event.scrollingDeltaY;
+        raw.points_x = event.scrollingDeltaX;
+        raw.lines_y = event.deltaY;
+        raw.lines_x = event.deltaX;
+        raw.begin = (event.phase & NSEventPhaseBegan) != 0;
+        raw.momentum = event.momentumPhase != NSEventPhaseNone;
+        const auto delta = n98_scroll(_wheel, raw, _canvas.scale());
+        if (!delta.x && !delta.y) return;
+        auto input = _canvas.input(N98Scroll, local.x, local.y);
+        input.vertical = delta.y;
+        input.horizontal = delta.x;
+        n98_push(_link, input);
+        return;
+    }
+    if (press) {
+        if (_down) return;
+        _down = YES;
+    } else if (!_down) return;
+    const int kind = press ? N98Down : type == NSEventTypeRightMouseUp ? N98Up : N98Drag;
+    if (!n98_push(_link, _canvas.input(kind, local.x, local.y)) || kind == N98Up) _down = NO;
 }
 
 - (void)stop {
     if (_monitor) { [NSEvent removeMonitor:_monitor]; _monitor = nil; }
-    [self cancel];
+    _nextCheck = 0;
+    [self resetInput];
 }
 
 - (void)focusChanged:(NSNotification *)notice {
@@ -97,8 +149,10 @@
     const auto guest = n98_load(&_link->guestTime);
     if (guest && !_seen) {
         _seen = YES;
-        [self canvas];
-        NSLog(@"Neo98 simulator right-button link connected");
+        _panelWidth = n98_load(&_link->width);
+        _panelHeight = n98_load(&_link->height);
+        _valid = [self canvas];
+        NSLog(@"Neo98 simulator mouse link connected");
     }
     if ((_seen && (!guest || now > guest + 10000000000ull)) ||
         (!_seen && now > _start + 60000000000ull) || _hub.terminated) {
@@ -109,13 +163,14 @@
     if (!active) {
         [self stop];
     } else if (!_monitor) {
-        __weak RightRelay *weakSelf = self;
+        __weak MouseRelay *weakSelf = self;
         _monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:
+            NSEventMaskMouseMoved | NSEventMaskScrollWheel |
             NSEventMaskRightMouseDown | NSEventMaskRightMouseDragged | NSEventMaskRightMouseUp
             handler:^(NSEvent *event) { [weakSelf handle:event]; }];
     }
     NSString *state = !guest ? @"正在连接" : ![self live] ? @"等待 Win98 桌面" :
-                      !active ? @"等待原模拟器前台运行" : !_monitor ? @"鼠标右键不可用" : @"已连接 iPad 模拟器";
+                      !active ? @"等待原模拟器前台运行" : !_monitor ? @"鼠标转发不可用" : @"已连接 iPad 模拟器";
     if (![_detail.title isEqualToString:state]) _detail.title = state;
 }
 
@@ -134,7 +189,7 @@
     NSMenu *menu = [NSMenu new];
     _detail = [menu addItemWithTitle:@"等待模拟器" action:nil keyEquivalent:@""];
     [menu addItem:NSMenuItem.separatorItem];
-    [menu addItemWithTitle:@"退出右键转发" action:@selector(terminate:) keyEquivalent:@""].target = NSApp;
+    [menu addItemWithTitle:@"退出鼠标转发" action:@selector(terminate:) keyEquivalent:@""].target = NSApp;
     _status.menu = menu;
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
     [center addObserver:self selector:@selector(focusChanged:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
@@ -154,7 +209,7 @@
 int main() {
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
-        RightRelay *delegate = [RightRelay new];
+        MouseRelay *delegate = [MouseRelay new];
         app.delegate = delegate;
         [app run];
         app.delegate = nil;

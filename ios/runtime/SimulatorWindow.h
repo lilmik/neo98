@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
-// A private local queue for the Debug simulator. Carries only secondary
-// button phases and normalized iPad coordinates. No keys or image buffers.
+// Private Debug simulator queue for right-button events, hover and wheel.
+// No primary clicks, keys or image buffers.
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,11 +12,16 @@
 #include <unistd.h>
 
 enum {
-    N98Down = 1, N98Drag, N98Up, N98Release,
-    N98Capacity = 128, N98Unit = 1000000, N98Protocol = 0x4e390003
+    N98Down = 1, N98Drag, N98Up, N98Release, N98Hover, N98Scroll,
+    N98Capacity = 128, N98Unit = 1000000, N98Protocol = 0x4e390004
 };
-typedef struct {
+typedef struct N98Input {
     int32_t kind, x, y;
+#ifdef __cplusplus
+    int32_t vertical = 0, horizontal = 0;
+#else
+    int32_t vertical, horizontal;
+#endif
 } N98Input;
 typedef struct {
     uint32_t version, read, written, overflow;
@@ -89,7 +94,11 @@ static inline int n98_tick(N98Link *p, int enabled) {
 }
 static inline int n98_push(N98Link *p, N98Input input) {
     uint32_t write = n98_load(&p->written);
-    if (write - n98_load(&p->read) >= N98Capacity || n98_load(&p->overflow)) {
+    if (n98_load(&p->overflow)) return 0;
+    const uint32_t used = write - n98_load(&p->read);
+    // A stalled consumer must still have room for buttons and wheel events.
+    if (input.kind == N98Hover && used >= N98Capacity - 8) return 0;
+    if (used >= N98Capacity) {
         // Never leave the right button latched if delivery stalls.
         n98_store(&p->overflow, 1);
         return 0;
@@ -102,14 +111,20 @@ static inline int n98_pop(N98Link *p, N98Input *input) {
     if (n98_load(&p->overflow)) {
         n98_store(&p->read, n98_load(&p->written));
         n98_store(&p->overflow, 0);
+        memset(input, 0, sizeof(*input));
         input->kind = N98Release;
-        input->x = input->y = 0;
         return 1;
     }
     uint32_t read = n98_load(&p->read);
-    if (read == n98_load(&p->written)) return 0;
-    *input = p->events[read % N98Capacity];
-    memset(&p->events[read % N98Capacity], 0, sizeof(*input));
-    n98_store(&p->read, read + 1);
+    const uint32_t end = n98_load(&p->written);
+    if (read == end) return 0;
+    // Consume only published slots, up to this snapshot. Never collapse
+    // across a button or wheel event, which carries its own coordinates.
+    do {
+        *input = p->events[read % N98Capacity];
+        memset(&p->events[read % N98Capacity], 0, sizeof(*input));
+        ++read;
+    } while (input->kind == N98Hover && read != end && p->events[read % N98Capacity].kind == N98Hover);
+    n98_store(&p->read, read);
     return 1;
 }

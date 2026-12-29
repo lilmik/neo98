@@ -5,7 +5,7 @@ import GameController
 import UIKit
 
 // The simulator's normal UIKit path remains the only source of primary
-// clicks. The Mac menu bar helper supplies only missing right-button events.
+// clicks. The menu bar helper supplies right-button, hover and wheel events.
 @MainActor
 final class SimulatorWindow {
     private let channel: FlutterMethodChannel
@@ -67,11 +67,17 @@ final class SimulatorWindow {
             case N98Down: cancel(); held = true
             case N98Drag: guard held else { continue }
             case N98Up: guard held else { continue }; held = false
+            case N98Hover: guard !held else { continue }
+            case N98Scroll: guard e.vertical != 0 || e.horizontal != 0 else { continue }
             default: cancel(); continue
             }
             let unit = Double(N98Unit)
-            channel.invokeMethod("simulatorRight", arguments:
-                [Int(e.kind), Double(e.x) / unit, Double(e.y) / unit] as [Any])
+            var args: [Any] = [Int(e.kind), Double(e.x) / unit, Double(e.y) / unit]
+            if Int(e.kind) == N98Scroll {
+                args.append(Int(e.vertical))
+                args.append(Int(e.horizontal))
+            }
+            channel.invokeMethod("simulatorRight", arguments: args)
         }
     }
 }

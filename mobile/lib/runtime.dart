@@ -143,11 +143,15 @@ class Program {
   ];
 }
 
+// The simulator uses one-based phase numbers on the existing simulatorRight
+// channel. Wheel deltas are already in Windows units (120 per notch).
+enum SimulatorPointer { rightDown, rightDrag, rightUp, cancel, hover, wheel }
+
 class RuntimeModel extends ChangeNotifier {
   RuntimeModel(this.port);
   final RuntimePort port;
   VoidCallback? onOpenStartMenu;
-  void Function(int, Offset)? onSimulatorRight;
+  void Function(SimulatorPointer, Offset, int, int)? onSimulatorPointer;
   List<Machine> machines = [];
   List<Program> programs = [];
   Size panel = const Size(800, 600), frame = Size.zero;
@@ -202,8 +206,15 @@ class RuntimeModel extends ChangeNotifier {
   Future<void> _event(String method, Object? value) async {
     switch (method) {
       case 'simulatorRight':
-        if (value case [int phase, num x, num y] when touchAsMouse) {
-          onSimulatorRight?.call(phase, Offset(x.toDouble(), y.toDouble()));
+        if (!touchAsMouse) return;
+        switch (value) {
+          case [int phase, num x, num y] when phase >= 1 && phase <= 5:
+            onSimulatorPointer?.call(SimulatorPointer.values[phase - 1],
+                Offset(x.toDouble(), y.toDouble()), 0, 0);
+          case [6, num x, num y, int vertical, int horizontal]
+              when vertical != 0 || horizontal != 0:
+            onSimulatorPointer?.call(SimulatorPointer.wheel,
+                Offset(x.toDouble(), y.toDouble()), vertical, horizontal);
         }
         return;
       case 'openStartMenu':

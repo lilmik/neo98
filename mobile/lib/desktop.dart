@@ -64,8 +64,9 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _editor.addListener(_commit);
     model.onOpenStartMenu = _openStartMenu;
-    model.onSimulatorRight = (phase, position) =>
-        _surface.currentState?._simulatorRight(phase, position);
+    model.onSimulatorPointer = (phase, position, vertical, horizontal) =>
+        _surface.currentState
+            ?._simulatorPointer(phase, position, vertical, horizontal);
     FocusManager.instance.addEarlyKeyEventHandler(_routeKey);
     if (model.benchmark) {
       _full = true;
@@ -77,7 +78,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     model.onOpenStartMenu = null;
-    model.onSimulatorRight = null;
+    model.onSimulatorPointer = null;
     _releaseHardware();
     if (_full) {
       _full = false;
@@ -890,20 +891,25 @@ class _GuestSurfaceState extends State<GuestSurface> {
     _up();
   }
 
-  // Device Hub omits secondary clicks in touch mode. The relay supplies
+  // Device Hub omits mouse-only input in touch mode. The relay supplies
   // normalized view coordinates. Use the actual Flutter hit target so a
-  // sheet, control or letterbox can never forward a click to the guest.
-  void _simulatorRight(int phase, Offset normalized) {
+  // sheet, control or letterbox can never forward input to the guest.
+  void _simulatorPointer(
+      SimulatorPointer phase, Offset normalized, int vertical, int horizontal) {
     if (_mouse != null || _touches.isNotEmpty) return;
-    if (phase == 1) {
+    if (phase == SimulatorPointer.cancel) {
+      _cancelRight();
+      return;
+    }
+    final passive =
+        phase == SimulatorPointer.hover || phase == SimulatorPointer.wheel;
+    if (phase == SimulatorPointer.rightDown || passive) {
       if (_relayedRight || _pressed != null) return;
     } else if (!_relayedRight) {
       return; // No press on this surface owns this drag or release.
     }
     final model = widget.model;
-    if (phase < 1 ||
-        phase > 3 ||
-        !normalized.isFinite ||
+    if (!normalized.isFinite ||
         !model.ready ||
         model.paused ||
         model.pointerLocked ||
@@ -924,7 +930,12 @@ class _GuestSurfaceState extends State<GuestSurface> {
       _cancelRight();
       return;
     }
-    _relayedRight = phase != 3;
+    if (passive) {
+      _send(local, 0);
+      if (phase == SimulatorPointer.wheel) model.scroll(vertical, horizontal);
+      return;
+    }
+    _relayedRight = phase != SimulatorPointer.rightUp;
     _send(local, _relayedRight ? kSecondaryMouseButton : 0);
   }
 

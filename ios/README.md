@@ -16,7 +16,7 @@
 - **实体 iPad 手指触屏**时，轻点为左键，长按为右键，单指拖动可画线或移动窗口。双指缩放和移动视图。旋转设备会保留正在运行的程序。
 - **外接鼠标**在 Windows 画面内直接使用左右键。按住左键可拖动，保持按下不会变成右键。单击 Windows 画面不会启动键鼠捕获。
 - **iPad 模拟器**只允许 Neo98 捕获外接键盘。通过 UU 远程操作 Mac 时，建议保持 Device Hub 的 **Simulate Trackpad or Mouse** 关闭。开启该选项后曾出现 Mac 指针无法移动的情况。Neo98 的指针锁定开关无法解除 Device Hub 自身的捕获。
-- 只连接模拟触屏时，本机测试中 Device Hub 会将左击转成触摸，右击没有到达 iPad 应用。对带按键信息的输入，Neo98 从按下到拖动保留原始键值，松开时释放。需要实体右键时可启用下文的菜单栏转发，仍在原来的模拟器画面操作。竖屏触控板下方的**右键**作用于 Windows 当前指针位置。
+- 只连接模拟触屏时，本机测试中 Device Hub 会将左击转成触摸，右击没有到达 iPad 应用。对带按键信息的输入，Neo98 从按下到拖动保留原始键值，松开时释放。需要鼠标跟随、滚轮或实体右键时，可启用下文的菜单栏转发，仍在原来的模拟器画面操作。竖屏触控板下方的**右键**作用于 Windows 当前指针位置。
 - 竖屏时 Windows 画面紧贴状态栏下方，工具栏移到画面下。左侧 PC 键盘可直接输入英文、数字和符号。点 Shift、Ctrl 或 Alt 后再点目标键，Caps 切换字母大小写。右侧触控板相对移动当前指针，轻点可单击，按住下方的左键或右键再用另一指滑动即可拖动。需要中文输入法时点工具栏键盘图标，再点一次返回 PC 键盘。
 - 右上区从上到下为**静音、减小音量、增大音量**，**Ins、Home、PgUp** 和 **Del、End、PgDn**。音量键控制 Win98 主音量，保留 iPad 系统音量和 Win98 的左右声道平衡。点一次调 5 个百分点，按住连续调节。在静音时也可以调整音量，再点静音恢复播放。触控板短暂显示当前读数。
 - 工具栏的键盘按钮提供 Ctrl、Alt、Esc、方向键和功能键。先点修饰键再按目标键。待输入法确认文字后再传给 Windows。DOS、Excel 和标准文件对话框会建议使用半角标点，手动点“半角”可以切换。
@@ -31,13 +31,14 @@
 - 在简体中文 Win98 SE 的关机对话框选第三项“重新启动计算机并切换到 MS-DOS 方式”，会结束 Windows，按系统 PIF 进入独立的 DOS。输入 `ver` 可查看版本，输入 `exit` 返回 Windows。工具栏的 MS-DOS 项在当前桌面内开一个命令窗口。
 - 每次打开 Neo98 只挂载一套系统。切换到另一套系统前请保存工作、关闭 Windows，再退出并重新打开应用。系统库的“移除”会删除这个副本及其中的新文件。请另保留原始系统包。当前移动版尚未提供运行内存快照或将变更导出到新 ZIP 的功能。
 
-### 通过远程桌面测试模拟器的实体右键
+### 通过远程桌面测试模拟器的鼠标
 
-[Neo98Mouse](sim-window/main.mm) 只在 Mac 菜单栏显示 **Neo98**。在 Device Hub 的 iPad 内直接右击 Win98 画面，左击和拖动沿用模拟触屏。点菜单栏的 **Neo98 → 退出右键转发** 可单独关闭转发。退出不会关闭 Windows。
+[Neo98Mouse](sim-window/main.mm) 只在 Mac 菜单栏显示 **Neo98**。让 Device Hub 位于前台，指向原 iPad 窗口内的 Win98 画面即可移动指针、滚动和右击。左击和左键拖动沿用模拟触屏。移出画面或切换应用时 Mac 指针可自由移动。点 **Neo98 → 退出鼠标转发** 可单独关闭转发。退出不会关闭 Windows。
 
 - [Xcode 的默认触屏模式](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes)把普通点击作为手指触摸传递。本次测试中未收到右键。使用转发时请保持 Device Hub 的 **Simulate Trackpad or Mouse** 关闭。
-- 模拟器 Debug 版显式启用连接后，菜单栏程序只在 Device Hub 位于前台且 Neo98 桌面可用时订阅 [AppKit 的只读鼠标事件](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents%28matching%3Ahandler%3A%29)。事件掩码只包含右键按下、拖动和松开。它核对 Device Hub 进程、窗口和 iPad 区域，Flutter 再检查当前控件和 Windows 画面范围。切出时取消转发。不会锁定指针、修改输入、监听键盘、截屏或复制桌面。
-- 当前只校准了第十代 iPad 的竖屏布局。Device Hub 窗口为 819 × 1032 点，iPad 为 820 × 1180 点。窗口可以移动，请保持原来的缩放比例、边框和工具栏。旋转、改变窗口尺寸或打开另一个设备窗口后会暂停转发。这里的尺寸与 Windows 内部的分辨率无关。其他布局需要先核对 [显示区域](sim-window/Canvas.h)。
+- 模拟器 Debug 版显式启用连接后，菜单栏程序只在 Device Hub 位于前台且 Neo98 桌面可用时订阅 [AppKit 的只读鼠标事件](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents%28matching%3Ahandler%3A%29)。事件掩码只包含无按键移动、滚轮及右键按下、拖动和松开。它核对 Device Hub 进程、窗口和 iPad 区域，Flutter 再检查当前控件和 Windows 画面范围。切出时取消转发。不会锁定指针、修改输入、监听键盘、截屏或复制桌面。
+- 已校准第十代 iPad 的竖屏和横屏布局，Device Hub 窗口为 819 × 1032 点，iPad 为 820 × 1180 或 1180 × 820 点。旋转后自动切换坐标。窗口可以移动，请保持原有缩放比例、边框和工具栏。改变窗口尺寸或打开另一个设备窗口后会暂停转发。这里的尺寸与 Windows 内部的分辨率无关。其他布局需要先核对 [显示区域](sim-window/Canvas.h)。
+- 滚轮先更新 Windows 指针落点，再按每格 120 单位发送。连续的空闲移动只取最新坐标，按键和滚轮保留顺序。若 iPad 已连接原生鼠标，自动停用转发以免重复输入。
 - 连接只使用 16 KiB 本机共享内存。匹配的模拟器接入后，立即取消共享名称。没有网络端口，普通启动和真机不使用这条路径。
 
 先按下文构建并安装模拟器 Debug 版。只保留目标 iPad 的 Device Hub 窗口。从仓库根目录运行下列命令，目标模拟器的 Neo98 会重启并使用已安装的系统。
