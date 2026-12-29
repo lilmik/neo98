@@ -25,9 +25,7 @@ final class WindowsWorker: @unchecked Sendable {
         case reboot
         #if NEO98_DEVICE_TESTING
         case completedBenchmark
-        #if targetEnvironment(simulator)
         case trialStart(TimeInterval)
-        #endif
         #endif
     }
 
@@ -154,15 +152,17 @@ final class WindowsWorker: @unchecked Sendable {
             afterPump = neo98_mark_tick
         }
         #endif
-        #if NEO98_DEVICE_TESTING && targetEnvironment(simulator)
+        #if NEO98_DEVICE_TESTING
         if drive != machine.drive && inspect && program == "C:\\WINDOWS\\EXPLORER.EXE" &&
-           ProcessInfo.processInfo.arguments.contains("--test-browser-bench") {
-            do {
-                try Data(SimulatorTrial.page.utf8).write(to: drive.appendingPathComponent("N98CPU.HTM"),
-                                                        options: .withoutOverwriting)
-            } catch {
-                publish(.stopped("无法写入浏览器测试页"))
-                return
+           SimulatorTrial.requested {
+            if !SimulatorTrial.homeOnly {
+                do {
+                    try Data(SimulatorTrial.page.utf8).write(to: drive.appendingPathComponent("N98CPU.HTM"),
+                                                            options: .withoutOverwriting)
+                } catch {
+                    publish(.stopped("无法写入浏览器测试页"))
+                    return
+                }
             }
             publish(.trialStart(ProcessInfo.processInfo.systemUptime))
         }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#if NEO98_DEVICE_TESTING && targetEnvironment(simulator)
+#if NEO98_DEVICE_TESTING
 import UIKit
 import CoreVideo
 
@@ -7,6 +7,9 @@ import CoreVideo
 /// browser settings or host JavaScript engine. The page uses ES3-era APIs.
 @MainActor
 final class SimulatorTrial {
+    nonisolated static let homeOnly = ProcessInfo.processInfo.arguments.contains("--test-browser-home")
+    nonisolated static let requested = homeOnly || ProcessInfo.processInfo.arguments.contains("--test-browser-bench")
+
     nonisolated static let page = """
     <!doctype html><html><head><title>N98start</title>
     <style>body{margin:8px;font:14px Arial}div{padding:6px;border-bottom:1px solid #fff}</style>
@@ -46,19 +49,22 @@ final class SimulatorTrial {
     <h2>Neo98 local browser test</h2><div id="list" style="padding:0;border:0"></div></body></html>
     """
 
-    private let run: String, worker: WindowsWorker, start: TimeInterval
+    private let run: String, machine: String, worker: WindowsWorker, start: TimeInterval
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private var size = CGSize.zero, window = ""
     private var desktop = 0.0, title = 0.0, home = 0.0, opened = 0.0, done = 0.0
     private var homeCPU = 0.0, workCPU = 0.0, cpuStart: clock_t = 0
+    private var thermalStart = ProcessInfo.processInfo.thermalState.rawValue
+    private var thermalEnd: Int?
     private var prompt = false
     private var readings = [Int]()
     var shell = false { didSet { checkDesktop() } }
     private enum Failure: Error { case timeout, interrupted, page, invalidResult }
     private var stage = "desktop"
 
-    init(run: String, worker: WindowsWorker, start: TimeInterval) {
+    init(run: String, machine: String, worker: WindowsWorker, start: TimeInterval) {
         self.run = run
+        self.machine = machine
         self.worker = worker
         self.start = start
     }
@@ -76,6 +82,7 @@ final class SimulatorTrial {
             if homeLogoVisible() {
                 home = now
                 homeCPU = cpuElapsed()
+                thermalEnd = ProcessInfo.processInfo.thermalState.rawValue
             }
         }
         if stage == "page", done == 0, let marker = window.range(of: "N98done_") {
@@ -130,6 +137,26 @@ final class SimulatorTrial {
         }
     }
 
+    private func measurePage() async throws -> TimeInterval {
+        // Home finishes building the location bar after first paint.
+        // These waits and typing are outside both timed intervals.
+        try await wait(2300)
+        worker.send(.key(0x4c, 2)) // Ctrl+L
+        try await wait(500)
+        worker.send(.text("file:///C:/N98CPU.HTM"))
+        try await wait(1500)
+        stage = "page"
+        let navigate = now
+        cpuStart = clock()
+        worker.send(.key(13, 0))
+        try await until(40) { done > 0 }
+        guard readings.count == 5, readings[3] == 58887, readings[4] == 768 else {
+            throw Failure.invalidResult
+        }
+        try await wait(300)
+        return navigate
+    }
+
     func measure(_ path: String) async {
         let root = FileManager.default.temporaryDirectory
         let previous = UIApplication.shared.isIdleTimerDisabled
@@ -141,39 +168,31 @@ final class SimulatorTrial {
             try await wait(1500)
             guard window.hasPrefix("Progman|") else { throw Failure.interrupted }
             stage = "home"
+            thermalStart = ProcessInfo.processInfo.thermalState.rawValue
             opened = now
             cpuStart = clock()
             worker.send(.launch(path))
             try await until(75) { home > 0 }
             try worker.texture.saveTestFrame(to: root.appendingPathComponent(run + "-home.png"))
-            // Home finishes building the location bar after first paint.
-            // These waits and typing are outside both timed intervals.
-            try await wait(2300)
-            worker.send(.key(0x4c, 2)) // Ctrl+L
-            try await wait(500)
-            worker.send(.text("file:///C:/N98CPU.HTM"))
-            try await wait(1500)
-            stage = "page"
-            navigate = now
-            cpuStart = clock()
-            worker.send(.key(13, 0))
-            try await until(40) { done > 0 }
-            guard readings.count == 5, readings[3] == 58887, readings[4] == 768 else {
-                throw Failure.invalidResult
-            }
-            try await wait(300)
+            if !Self.homeOnly { navigate = try await measurePage() }
         } catch { status = stage + "-" + String(describing: error) }
         var report: [String: Any] = [
-            "run": run, "status": status, "prompt": prompt,
+            "run": run, "status": status, "prompt": prompt, "machine": machine,
+            "thermal_start": thermalStart, "thermal_end": thermalEnd ?? ProcessInfo.processInfo.thermalState.rawValue,
             "desktop": [Int(size.width), Int(size.height)],
             "boot_ms": max(0, desktop - start) * 1000, "home_ms": max(0, home - opened) * 1000,
-            "title_ms": max(0, title - opened) * 1000, "home_cpu_ms": homeCPU,
-            "local_ms": max(0, done - navigate) * 1000, "work_cpu_ms": workCPU
+            "title_ms": max(0, title - opened) * 1000, "home_cpu_ms": homeCPU
         ]
-        for (key, value) in zip(["js_ms","layout_ms","scroll_ms","checksum","scroll_y"], readings) {
-            report[key] = value
+        if !Self.homeOnly {
+            report["local_ms"] = navigate > 0 ? max(0, done - navigate) * 1000 : 0
+            report["work_cpu_ms"] = workCPU
+            for (key, value) in zip(["js_ms","layout_ms","scroll_ms","checksum","scroll_y"], readings) {
+                report[key] = value
+            }
         }
-        try? worker.texture.saveTestFrame(to: root.appendingPathComponent(run + "-browser.png"))
+        if !Self.homeOnly || status != "ok" {
+            try? worker.texture.saveTestFrame(to: root.appendingPathComponent(run + "-browser.png"))
+        }
         try? JSONSerialization.data(withJSONObject: report).write(
             to: root.appendingPathComponent(run + "-browser.json"), options: .atomic)
     }

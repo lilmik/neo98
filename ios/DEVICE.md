@@ -70,6 +70,22 @@ python3 ios/compare_mark.py "$OUT/mark-native" "$OUT/mark-80" "$OUT/mark-50"
 
 USB 或无线连接暂时中断时，只要 iPad 上的应用仍在运行，即可用 `--collect "$(cat "$OUT/mark-80/run.txt")"` 与原来的设备、档位和输出目录继续读取同一轮结果。改用其他档位时要同时更换目录和运行标识。
 
+## 真机 RetroZilla 首开
+
+在已配对的测试 iPad 上使用上面的开发签名测试构建，打开系统库并让屏幕保持解锁。按下面的命令查找需要测量的系统目录名，选择含有 RetroZilla 的 Windows 98 安装。即使设备上有多套系统，也只会从指定的系统启动临时副本。每次计时重启 Neo98，请先保存当前工作。
+
+```sh
+xcrun devicectl device info files --device "$PAD" --domain-type appDataContainer \
+  --domain-identifier "$BUNDLE" --subdirectory 'Library/Application Support/Systems' --no-recurse
+MACHINE='<系统目录 UUID>'
+OUT="build/ios/private/retro-$(date +%s)"
+python3 ios/ipad_browser.py --device "$PAD" --machine "$MACHINE" --app "$APP" --out "$OUT"
+```
+
+保留同一套测量代码、签名与应用标识，为优化前后两个构建分配不同的构建号。逐次覆盖安装并让 `APP` 指向当前安装包。使用同一方向和 50% 分辨率，按先旧后新、先新后旧交替测量。脚本检查安装构建号、运行和系统编号、标题时间及首页画面尺寸。结果保存在 `result.json` 和 `home.png`，仅用于本地对照。无线连接中断时可以给原命令加 `--collect` 读取本轮结果，避免重启浏览器。详见[实测数据](TEST-RESULTS.md#第十代-ipad-真机-retrozilla-首开)。
+
+计时从发出启动命令开始，直到 Flutter 收到包含首页标题和标志的画面。断网开关只对子进程内的 Win98 有效。复制系统、启动 Win98、桌面稳定等待和回传报告均在计时区外。本测试没有清空 iPadOS 文件缓存。测试后先正常打开一次测试版，让它回收标记过的临时副本，再覆盖安装未启用 `NEO98_DEVICE_TESTS` 的同签名普通版。
+
 ## 真机 DOS 与附件
 
 使用简体中文版、标准型计算器和仅有一个 Windows 系统的专用 Neo98 容器。请先保存工作。脚本会重启 Neo98，使用 `--test-copy` 在应用临时目录复制 C 盘和同级的注册表，再以 800 × 600 进入 Windows。标题含“测试副本”时，临时启动的 Windows 所作更改不会写回系统库。重启 Windows 会继续使用同一份测试副本，退出并正常打开 Neo98 即可返回原系统。测试构建在下次启动时只回收旧进程在 `tmp/Neo98-Checks` 下留下的、目录名与专用标记一致的测试副本。

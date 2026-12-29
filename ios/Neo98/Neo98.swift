@@ -107,9 +107,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     deinit { n98_host_destroy(host) }
 
     #if NEO98_DEVICE_TESTING
-    #if targetEnvironment(simulator)
     private var trial: SimulatorTrial?
-    #endif
     private let testRun = ProcessInfo.processInfo.environment["NEO98_TEST_RUN"].flatMap { value in
         UUID(uuidString: value) == nil ? nil : value
     }
@@ -198,10 +196,31 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         result(FlutterError(code: "neo98", message: message, details: nil))
     }
 
+    // Flutter auto-starts the first item. A stale or ambiguous test target
+    // must leave the library empty for that run, never boot a different drive.
+    private var launchMachines: [Machine] {
+        let installed = Machine.installed()
+        #if NEO98_DEVICE_TESTING
+        let args = ProcessInfo.processInfo.arguments
+        let prefix = "--test-machine="
+        let selectors = args.filter { $0 == "--test-machine" || $0.hasPrefix(prefix) }
+        if SimulatorTrial.requested {
+            guard testRun != nil, args.contains("--test-copy"), args.contains("--test-inspect"),
+                  !selectors.isEmpty || installed.count == 1 else { return [] }
+        }
+        if !selectors.isEmpty {
+            guard selectors.count == 1,
+                  let id = UUID(uuidString: String(selectors[0].dropFirst(prefix.count))) else { return [] }
+            return installed.filter { $0.id == id }
+        }
+        #endif
+        return installed
+    }
+
     private func state() -> [String: Any] {
         let size = window?.windowScene?.screen.nativeBounds.size ?? CGSize(width: 800, height: 600)
         var info: [String: Any] = [
-            "machines": Machine.installed().map { item -> [String: Any] in
+            "machines": launchMachines.map { item -> [String: Any] in
                 var title = item.title
                 #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
                 if ProcessInfo.processInfo.arguments.contains("--test-copy") { title += "（测试副本）" }
@@ -253,6 +272,28 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 let url = FileManager.default.temporaryDirectory
                 #endif
                 #if NEO98_DEVICE_TESTING
+                // A run-specific folder keeps separate test packages from
+                // colliding with a previously staged Win98SE-zh-CN.zip.
+                if let name = ProcessInfo.processInfo.environment["NEO98_TEST_PACKAGE"] {
+                    guard let run = testRun, !name.hasPrefix("."), name.hasSuffix(".zip"),
+                          !name.contains("/"), !name.contains("\\") else {
+                        fail("测试包文件名无效", result)
+                        return
+                    }
+                    report("importing")
+                    let package = url.appendingPathComponent(run, isDirectory: true)
+                        .appendingPathComponent(name)
+                    let previous = UIApplication.shared.isIdleTimerDisabled
+                    UIApplication.shared.isIdleTimerDisabled = true
+                    restore(package) { value in
+                        UIApplication.shared.isIdleTimerDisabled = previous
+                        if value is [String: Any], url == FileManager.default.temporaryDirectory {
+                            try? FileManager.default.removeItem(at: package)
+                        }
+                        result(value)
+                    }
+                    return
+                }
                 report("importing")
                 #endif
                 let game = ProcessInfo.processInfo.arguments.contains("--test-elemarts")
@@ -377,7 +418,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
 
     private func machine(_ id: Any?) -> Machine? {
         guard let key = id as? String else { return nil }
-        return Machine.installed().first { $0.id.uuidString == key }
+        return launchMachines.first { $0.id.uuidString == key }
     }
 
     func setForeground(_ active: Bool) {
@@ -395,16 +436,14 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             volume = ["level": Int(level), "muted": muted]
             channel.invokeMethod("volume", arguments: volume)
         #if NEO98_DEVICE_TESTING
-        #if targetEnvironment(simulator)
         case .trialStart(let time):
-            if let run = testRun, let worker, Machine.installed().count == 1,
+            if let run = testRun, let worker, machine(activeID) != nil,
                let path = programPath("retrozilla") {
-                trial = SimulatorTrial(run: run, worker: worker, start: time)
+                trial = SimulatorTrial(run: run, machine: activeID, worker: worker, start: time)
                 if let trial {
                     Task { await trial.measure(path) }
                 }
             }
-        #endif
         case .completedBenchmark:
             UIApplication.shared.isIdleTimerDisabled = false
             report("benchmark-ended")
@@ -413,9 +452,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         case .frame(let size, let description, let hint):
             engine.textureRegistry.textureFrameAvailable(textureID)
             #if NEO98_DEVICE_TESTING
-            #if targetEnvironment(simulator)
             trial?.frame(size, description)
-            #endif
             if let start = demoStart, ready, size == CGSize(width: 1024, height: 768), demoFrames.count < 8192 {
                 demoFrames.append(ProcessInfo.processInfo.systemUptime - start)
             }
@@ -440,14 +477,12 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             syncSimulatorWindow()
             #endif
             #if NEO98_DEVICE_TESTING
-            #if targetEnvironment(simulator)
             trial?.shell = true
-            #endif
             report("ready")
             if ProcessInfo.processInfo.arguments.contains("--test-programs") {
                 Task { await self.checkPrograms() }
             } else if !ProcessInfo.processInfo.arguments.contains("--test-mark") &&
-                        !ProcessInfo.processInfo.arguments.contains("--test-browser-bench") {
+                        !SimulatorTrial.requested {
                 testFrame(after: 3.0)
             }
             #endif
@@ -472,6 +507,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             syncSimulatorWindow()
             #endif
             #if NEO98_DEVICE_TESTING
+            trial = nil
             UIApplication.shared.isIdleTimerDisabled = false
             finishDemoTiming()
             report("stopped")

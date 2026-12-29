@@ -26,6 +26,7 @@ static void fixture(const fs::path &path, const Names &names) {
         std::string data;
         if (name == "Neo98.json") data = "{}"; // JSON codec supplied below.
         if (name == "C/WINDOWS/EXPLORER.EXE") data = std::string(300000, 'x');
+        if (name == "D/GAME/SAVE.DAT") data = "xxx";
         auto crc = crc32(0, reinterpret_cast<const Bytef *>(data.data()), unsigned(data.size()));
         auto common = u16(20) + u16(0) + u16(0) + u32(0) + u32(crc) + u32(data.size()) +
                       u32(data.size()) + u16(name.size()) + u16(0);
@@ -39,7 +40,7 @@ static void fixture(const fs::path &path, const Names &names) {
 // Deterministic codec callbacks let this test verify the exact bytes sent
 // to the provider and force a mismatch without depending on Apple frameworks.
 struct Import {
-    bool cancel = false, badDigest = false;
+    bool cancel = false, badDigest = false, badSave = false;
     int chunks = 0;
     double progress = -1;
     N98Package *package;
@@ -57,10 +58,11 @@ struct Import {
             for (auto it = key; *it; ++it) *it = char(std::tolower(static_cast<unsigned char>(*it)));
             return key;
         };
-        hooks.metadata = [](void *, const char *name, int64_t *ns, int *ro, char *digest) {
+        hooks.metadata = [](void *p, const char *name, int64_t *ns, int *ro, char *digest) {
             *ns = 1234567890000000000;
             *ro = !std::strcmp(name, "C/WINDOWS/EXPLORER.EXE");
             std::memset(digest, 'a', 64);
+            if (static_cast<Import *>(p)->badSave && !std::strcmp(name, "D/GAME/SAVE.DAT")) digest[0] = 'b';
             return 1;
         };
         hooks.update = [](void *p, const uint8_t *bytes, size_t count) {
@@ -84,10 +86,15 @@ int main() {
     Names names{"Neo98.json", "C/", "C/WINDOWS/", "C/WINDOWS/EXPLORER.EXE", "C/WINDOWS/SYSTEM.DAT",
                 "C/WINDOWS/USER.DAT", "C/WINDOWS/FONTS/VGAFIX.FON", "C/.neo98-setup.json",
                 "C/.neo98-index", "C.registry"};
-    for (const char *path : {"C/../file", "C//file", "C/./dir/", "C/dir\\x", "C/dir:x", "C/windows"}) {
+    for (const char *path : {"C/../file", "C//file", "C/./dir/", "C/dir\\x", "C/dir:x", "C/windows", "D/../file"}) {
         Import job;
         fixture(zip, {"C/WINDOWS/", path});
         assert(n98_package_scan(job.package, zip.c_str()) == N98PackageUnsafe);
+    }
+    for (const char *path : {"E/GAME/", "D.registry", "DUMMY/secret", "D"}) {
+        Import job;
+        fixture(zip, {"Neo98.json", "C/", path});
+        assert(n98_package_scan(job.package, zip.c_str()) == N98PackageIncompatible);
     }
     {
         Import job;
@@ -125,8 +132,35 @@ int main() {
     assert(stat((dest / "C/WINDOWS/EXPLORER.EXE").c_str(), &metadata) == 0);
     assert(metadata.st_size == 300000 && metadata.st_mtime == 1234567890 && (metadata.st_mode & 0777) == 0400);
     assert(stat((dest / "C").c_str(), &metadata) == 0 && metadata.st_mtime == 1234567890);
-    fs::create_directories(fs::path(root) / "other/C");
-    std::ofstream(fs::path(root) / "other/C/.neo98-setup.json") << "{}";
+    // Import a second system with its own D drive. A damaged save must
+    // abort the whole import without changing the existing C-only system.
+    const auto other = fs::path(root) / "other";
+    names.insert(names.end(), {"D/", "D/.neo98-index", "D/GAME/", "D/GAME/SAVE.DAT"});
+    fixture(zip, names);
+    for (bool badSave : {true, false}) {
+        Import job;
+        job.badSave = badSave;
+        assert(!fs::exists(other) && !fs::exists(fs::path(root) / ".import-other"));
+        assert(n98_package_scan(job.package, zip.c_str()) == N98PackageOK);
+        assert(n98_package_bytes(job.package) == 300003);
+        auto result = n98_package_extract(job.package, "neo98-system", 1, names.size() - 1, other.c_str());
+        assert(job.chunks == 3 && !fs::exists(other));
+        if (badSave) {
+            assert(result == N98PackageChecksum);
+            assert(std::string(n98_package_detail(job.package)) == "D/GAME/SAVE.DAT");
+            continue;
+        }
+        assert(result == N98PackageOK);
+        std::ofstream(fs::path(n98_package_stage(job.package)) / "Machine.json") << "{}";
+        assert(n98_package_commit(job.package) == N98PackageOK);
+    }
+    assert(!fs::exists(dest / "D") && fs::is_regular_file(other / "D/.neo98-index"));
+    const auto save = other / "D/GAME/SAVE.DAT";
+    assert(stat(save.c_str(), &metadata) == 0 && metadata.st_size == 3 &&
+           metadata.st_mtime == 1234567890 && (metadata.st_mode & 0777) == 0600);
+    std::string contents;
+    std::ifstream(save) >> contents;
+    assert(contents == "xxx");
     fs::create_directory(fs::path(root) / "incomplete");
     struct Library { Names read, ordered; } library;
     n98_installed(root, &library, [](void *p, const char *, const char *id) {

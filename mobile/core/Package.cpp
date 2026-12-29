@@ -133,7 +133,7 @@ struct N98Package {
                 const auto result = stream(file, -1);
                 if (result != N98PackageOK) return result;
             } else {
-                if (file.path.compare(0, 2, "C/") && file.path != "C.registry") return N98PackageIncompatible;
+                if (file.path.compare(0, 2, "C/") && file.path.compare(0, 2, "D/") && file.path != "C.registry") return N98PackageIncompatible;
                 if (bytes > uint64_t(INT64_MAX) - total) return N98PackageSpace;
                 total += bytes;
                 members.push_back(std::move(file));

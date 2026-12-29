@@ -2,6 +2,8 @@
 """Offline tests for iPad result collection. No device or Windows files required."""
 import json
 from pathlib import Path
+import plistlib
+import struct
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ipad_mark import IPad  # noqa: E402
+from ipad_browser import measure  # noqa: E402
 from ipad_metal import check  # noqa: E402
 
 
@@ -18,6 +21,42 @@ class IPadTransfer(unittest.TestCase):
         self.ipad = object.__new__(IPad)
         self.ipad.domain = ['--domain-type', 'appDataContainer']
         self.ipad.command = Mock()
+
+    @patch('ipad_browser.time.sleep')
+    def test_browser_launch_isolated_and_collect(self, sleep):
+        machine = 'FBBAD4E5-11E7-42CE-ABE5-6FD5C0E5D902'
+        ipad = self.ipad
+        ipad.name, ipad.os, ipad.bundle = 'iPad', 'iPadOS', 'fixture'
+        ipad.command.return_value = {'apps': [{'bundleVersion': '2'}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            ipad.app = Path(tmp)
+            (ipad.app / 'Neo98').write_bytes(b'--test-browser-home')
+            (ipad.app / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleVersion': '2'}))
+            out = ipad.app / 'first'
+            state = dict(status='ok', machine=machine, title_ms=100, home_ms=120,
+                         home_cpu_ms=115, desktop=[820, 615])
+
+            def pull(path):
+                if path.endswith('.png'):
+                    return b'\x89PNG\r\n\x1a\n' + bytes(8) + struct.pack('>II', 820, 615)
+                return json.dumps(dict(state, run=(out / 'run.txt').read_text().strip()))
+
+            ipad.pull = pull
+            result = measure(ipad, machine, out)
+            self.assertNotIn('machine', result)
+            command = ipad.command.call_args
+            args = command.kwargs['launch']
+            for flag in ('--test-browser-home', '--test-copy', '--test-inspect', '--test-machine=' + machine):
+                self.assertIn(flag, args)
+            self.assertEqual(json.loads(command.args[-1])['NEO98_NET_OFFLINE'], '1')
+            ipad.command.reset_mock()
+            self.assertEqual(measure(ipad, machine, out, collect=True), result)
+            self.assertEqual(ipad.command.call_count, 1)
+            for key, value in [('home_ms', 80), ('desktop', [615, 820]), ('machine', 'other')]:
+                previous = state[key]
+                state[key] = value
+                self.assertRaises(ValueError, measure, ipad, machine, out, True)
+                state[key] = previous
 
     @patch('ipad_mark.time.sleep')
     def test_changing_log_retries_read_into_empty_destination(self, sleep):
