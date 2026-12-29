@@ -152,7 +152,7 @@
         _panelWidth = n98_load(&_link->width);
         _panelHeight = n98_load(&_link->height);
         _valid = [self canvas];
-        NSLog(@"Neo98 simulator mouse link connected");
+        NSLog(@"Neo98 simulator mouse link connected, calibrated=%d", _valid);
     }
     if ((_seen && (!guest || now > guest + 10000000000ull)) ||
         (!_seen && now > _start + 60000000000ull) || _hub.terminated) {
@@ -170,7 +170,8 @@
             handler:^(NSEvent *event) { [weakSelf handle:event]; }];
     }
     NSString *state = !guest ? @"正在连接" : ![self live] ? @"等待 Win98 桌面" :
-                      !active ? @"等待原模拟器前台运行" : !_monitor ? @"鼠标转发不可用" : @"已连接 iPad 模拟器";
+                      !active ? @"等待原模拟器前台运行" : !_monitor ? @"鼠标转发不可用" :
+                      !_valid ? @"请检查模拟器窗口尺寸" : @"已连接 iPad 模拟器";
     if (![_detail.title isEqualToString:state]) _detail.title = state;
 }
 

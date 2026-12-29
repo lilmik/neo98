@@ -38,7 +38,7 @@
 
 - [Xcode 的默认触屏模式](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes)把普通点击作为手指触摸传递。本次测试中未收到右键。使用转发时请保持 Device Hub 的 **Simulate Trackpad or Mouse** 关闭。
 - 模拟器 Debug 版显式启用连接后，菜单栏程序只在 Device Hub 位于前台且 Neo98 桌面可用时订阅 [AppKit 的只读鼠标事件](https://developer.apple.com/documentation/appkit/nsevent/addglobalmonitorforevents%28matching%3Ahandler%3A%29)。事件掩码只包含无按键移动、滚轮及右键按下、拖动和松开。它核对 Device Hub 进程、窗口和 iPad 区域，Flutter 再检查当前控件和 Windows 画面范围。切出时取消转发。不会锁定指针、修改输入、监听键盘、截屏或复制桌面。
-- 已校准第十代 iPad 的竖屏和横屏布局，Device Hub 窗口为 819 × 1032 点，iPad 为 820 × 1180 或 1180 × 820 点。旋转后自动切换坐标。窗口可以移动，请保持原有缩放比例、边框和工具栏。改变窗口尺寸或打开另一个设备窗口后会暂停转发。这里的尺寸与 Windows 内部的分辨率无关。其他布局需要先核对 [显示区域](sim-window/Canvas.h)。
+- 第十代 iPad 已校准两种 Device Hub 窗口布局，分别为 819 × 1032 点的原始窗口和 1218 × 1032 点的放大窗口。iPad 竖屏为 820 × 1180 点，横屏为 1180 × 820 点，旋转后自动切换坐标。窗口可以移动，请保持对应的缩放比例、边框和工具栏。使用其他窗口尺寸或打开另一个设备窗口后会暂停转发。这里的尺寸与 Windows 内部的分辨率无关。其他布局需要先核对 [显示区域](sim-window/Canvas.h)。
 - 滚轮先更新 Windows 指针落点，再按每格 120 单位发送。连续的空闲移动只取最新坐标，按键和滚轮保留顺序。若 iPad 已连接原生鼠标，自动停用转发以免重复输入。
 - 连接只使用 16 KiB 本机共享内存。匹配的模拟器接入后，立即取消共享名称。没有网络端口，普通启动和真机不使用这条路径。
 
