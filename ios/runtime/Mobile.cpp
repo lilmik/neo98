@@ -158,7 +158,8 @@ static int mountDrive(const char *drive) {
         auto read = [&](const char *name, HostWindowsData::Bytes &out) {
             return HostRegistry::ReadGuestFile(files, name, out);
         };
-        if (!HostWindowsData::Load(read, error) || !HostChineseFont::Load(read, error)) return 0;
+        if (!HostWindowsData::Load(read, error) ||
+            !HostChineseFont::Load(read, error, HostRegistry::ReadMountedFile)) return 0;
     }
     if (!RegistryFile::Attach(0, nullptr, drive) || !HostRegistry::Start())
         return fail("Cannot read the registry hives or journal.");
@@ -201,13 +202,9 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     placePointer = program == explorer;
     pendingWidth = pendingHeight = 0;
     awaitingRepaint = false;
-    HostDosVm::Drive dosDrive{'C', mountedDrive.c_str()};
+    auto dosDrive = HostDosVm::WindowsDrive(mountedDrive.c_str());
     if (auto *layer = HostVolume::Layer('C'); layer && Volume::Mounted('C') == layer)
         dosDrive = {'C', layer->BelowRoot().c_str(), false, layer->Root().c_str(), layer->Foreign()};
-    else if (Win98Ansi::Active())
-        // A direct DOSBox folder exposes UTF-8 names and cuts aliases at
-        // arbitrary byte boundaries. Use the same DOS names as Explorer.
-        dosDrive.volume = Volume::Mounted('C');
     HostDosVm::Install(logLine, &dosDrive, 1);
     if (!bootDos) {
         Win98Wininit::Run(Files::System(), logLine);

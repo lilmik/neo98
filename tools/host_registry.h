@@ -37,6 +37,13 @@ inline bool ReadGuestFile(Files::Session &session, const char *path, std::vector
     return okay;
 }
 
+// Readers used after startup cannot retain the boot session.
+inline bool ReadMountedFile(const char *path, std::vector<unsigned char> &bytes)
+{
+    Files::Session files(Files::System());
+    return ReadGuestFile(files, path, bytes);
+}
+
 // Call once after the drives are mounted and the journal is attached, before
 // anything else uses the registry. Builds the store and reports what it
 // started from; false when the hives are missing or do not decode.

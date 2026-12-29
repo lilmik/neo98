@@ -81,10 +81,17 @@ def main():
              *typed(9, 'if exist D:\\MARKER.TXT echo after> C:\\AFTER.TXT'),
              *typed(10.5, 'type D:\\MARKER.TXT > C:\\COPY.TXT'),
              '13:menu=quit']
-    prompt = 'MS-DOS 方式.pif' if win98_c.ansi_codec(pristine) == 'cp936' else 'MS-DOS Prompt.pif'
+    simplified = win98_c.ansi_codec(pristine) == 'cp936'
+    prompt = 'MS-DOS 方式.pif' if simplified else 'MS-DOS Prompt.pif'
     log_path, host = run('prompt', 'C:\\WINDOWS\\Start Menu\\Programs\\' + prompt, steps)
+    listing = b''
+    if simplified:
+        # Check bytes on disk too. A display-only fix can mask UTF-8 names.
+        filename = '运行游戏的说明.D98'
+        (drive / filename).touch()
+        listing = b'dir C:\\*.D98 > C:\\DNAMES.TXT\r\n'
     (drive / 'BATCH.BAT').write_bytes(b'@echo off\r\nver > C:\\BVER.TXT\r\nset > C:\\BSET.TXT\r\n'
-                                      b'%COMSPEC% /C ver > C:\\CVER.TXT\r\n')
+                                      b'%COMSPEC% /C ver > C:\\CVER.TXT\r\n' + listing)
     batch_log, batch_host = run('batch', 'C:\\BATCH.BAT', ['0:wait=tty', '10:menu=quit'])
     environment = (read(drive, 'C:\\BSET.TXT') or '').splitlines()
     checks = {
@@ -105,6 +112,11 @@ def main():
             'PATH=C:\\WINDOWS;C:\\WINDOWS\\COMMAND' in environment,
         "%COMSPEC% /C ver answers Windows 98's version": read(drive, 'C:\\CVER.TXT') == 'Windows 98 [Version 4.10.2222]',
     }
+    if simplified:
+        path = win98_c.path('C:\\DNAMES.TXT', drive)
+        names = path.read_bytes() if path else b''
+        checks['DIR returns Windows GBK file names'] = filename.encode('gbk') in names and filename.encode() not in names
+        checks['DIR reaches the file count and free space'] = b'1 file(s)' in names and b'free' in names
     for label, passed in checks.items():
         print('ok  ' if passed else 'FAIL', label, flush=True)
     if not all(checks.values()):

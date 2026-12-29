@@ -1967,7 +1967,13 @@ void Application::DosVmScale()
         static unsigned short cells[80 * 50];
         if (provider && provider->ScreenText &&
             provider->ScreenText(provider->owner, d.session, columns, rows, cells, 80 * 50))
-            DosVmDbcs::Draw(cells, columns, rows, d.pixels, width, height);
+        {
+            unsigned cursor = ~0u, col = 0, row = 0, start = 0, end = 0, lines = 0;
+            if (provider->TextCursor && provider->TextCursor(provider->owner, d.session, col, row, start, end, lines) &&
+                !(start & 0x20) && start <= end && col < columns && row < rows)
+                cursor = row * columns + col;
+            DosVmDbcs::Draw(cells, columns, rows, d.pixels, width, height, cursor);
+        }
     }
     if (d.selected && d.text_columns && d.text_rows)
     {

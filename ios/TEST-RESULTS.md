@@ -2,6 +2,13 @@
 
 2026 年 12 月 29 日 · [构建指南](README.md) · [性能排查](PERFORMANCE.md) · [真机安装与复测](DEVICE.md)
 
+## 12 月 29 日 · DOS 中英文等宽显示与 Mac 复核
+
+原 iPadOS 18 模拟器和 macOS ARM64 都用已安装的简体 Win98 SE。比较系统自带的 `SIMHEI.TTF` 与 [Noto Sans Mono CJK SC Regular](https://github.com/notofonts/noto-cjk/blob/main/Sans/Mono/NotoSansMonoCJKsc-Regular.otf)。实测英数字和中文的字体单位分别为 128 / 256 和 500 / 1000。两组均沿用 DOS 文本网格，每屏按整格确定同一字号。窗口及全屏的 `DIR *.PIF` 和 `DIR *.BMP` 均检查了中文名字、日期、长名换行和目录统计。模拟器另用 Alt+Enter 检查全屏。Noto 通过测试环境变量从应用缓存加载，未打包到仓库或写入 Windows。
+
+- macOS 旧版窗口和全屏的重定向结果均含 UTF-8 名字。修复后是 CP936。独立 Mac 分支另补上长文件名查询失败时的扩展错误码，核对 `DIR` 末尾的文件数和可用空间。命令行回归通过 13 项，窗口钩子通过 12 项，安装包通过两次打开 DOS、Word 及扫雷的启动检查。
+- 单元测试覆盖非整数缩放、末列、光标、线框与缺字回退。使用地址及未定义行为检测器验证两种字体、缺少字体以及 2 至 50 像素的可打印 ASCII。Win98 图形界面仍用原有字体。iPad 模拟器调试版与未签名真机版均构建通过，未在实体 iPad 上安装。
+
 ## 12 月 29 日 · 两种 MS-DOS 方式下的中文目录
 
 在原 iPadOS 18 模拟器的简体 Win98 SE 中，对照修复前后的同一套系统。旧版直接把宿主目录交给 DOS，文件名含 UTF-8 字节。DOS 窗口和全屏 VGA 文本又分别按单字节取字形。现在中文系统的 DOS 与 Windows 使用同一卷的文件名、8.3 别名及属性。文本画面按已挂载系统的码表组合双字节，使用系统内字库绘制。未更换 COMMAND.COM、安装中文平台或改写文件名。

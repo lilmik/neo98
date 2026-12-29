@@ -1937,7 +1937,7 @@ int main(int real_argc, char **real_argv)
             return 11;
         }
 #ifdef NEO98_WITH_CHS_FONTS
-        if (!HostChineseFont::Load(read, error)) {
+        if (!HostChineseFont::Load(read, error, HostRegistry::ReadMountedFile)) {
             fprintf(stderr, "Neo98: %s\n", error.c_str());
             return 11;
         }
@@ -2018,7 +2018,7 @@ int main(int real_argc, char **real_argv)
         } else if (SystemTree::Mounted())
             dos_drives.push_back({'C', SystemTreeHost::MountedRoot(), true, drive_root});
         else if (drive_root)
-            dos_drives.push_back({'C', drive_root, false, nullptr});
+            dos_drives.push_back(HostDosVm::WindowsDrive(drive_root));
         for (unsigned i = 3; i < 26; ++i) {
             const char letter = char('A' + i);
             if (layered(letter) || !Volume::Mounted(letter)) continue;

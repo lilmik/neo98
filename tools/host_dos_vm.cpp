@@ -2595,6 +2595,15 @@ bool ProviderTextCursor(void *, DosVm::Session *session, unsigned &column, unsig
 }
 } // namespace
 
+Drive WindowsDrive(const char *directory)
+{
+    // A direct DOSBox folder exposes UTF-8 names and cuts aliases at
+    // arbitrary byte boundaries. Use the same DOS names as Explorer.
+    Drive drive{'C', directory};
+    if (Win98Ansi::Active()) drive.volume = Volume::Mounted('C');
+    return drive;
+}
+
 void Install(Logger log, const Drive *drives, unsigned count)
 {
     logger = log;

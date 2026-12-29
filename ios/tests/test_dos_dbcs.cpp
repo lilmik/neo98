@@ -101,16 +101,53 @@ int main()
     assert(calls == 4 && lastCode == 0x2603);
     assert(std::count(pixels.begin(), pixels.end(), untouched) == 200);
 
+    // Prefer the DOS face at both window and full-screen sizes. A glyph
+    // missing from that face alone still uses the ordinary GDI provider.
+    DosVmDbcs::rasterize = [](unsigned code, unsigned, DibDbcs::Glyph &g) {
+        if (code != 0x4e2d) return false;
+        g = {};
+        g.Set(0, 1);
+        return true;
+    };
+    for (unsigned size : {12u, 30u}) {
+        const unsigned before = calls;
+        pixels.assign(2 * size * size, untouched);
+        Draw(text + 1, 4, 1, pixels.data(), 2 * size, size);
+        assert(calls == before + 1 && lastCode == 0x6587 && lastSize == size);
+        assert(pixels[0] == 0x0000aa && pixels[2 * size] == 0xffff55);
+        assert(pixels[2 * size - 1] == 0x00aa00 && pixels[size] == 0xaa0000);
+        assert(DibDbcs::rasterize == raster);
+    }
+    // Project the same em into fractional cells. The last ASCII cell
+    // and the VGA cursor painted over the first character must survive.
+    DosVmDbcs::rasterize = [](unsigned code, unsigned size, DibDbcs::Glyph &g) {
+        assert(size == 20);
+        assert(code == 'W' || code == '1' || code == 0x4e2d);
+        g = {};
+        g.Set(0, 16);
+        return true;
+    };
+    const unsigned short grid[] = {0x0757, 0x07d6, 0x07d0, 0x07d6, 0x07d0, 0x0720, 0x07b3, 0x0731};
+    pixels.assign(82 * 24, untouched);
+    std::fill_n(pixels.begin() + 22 * 82, 11, 0xaaaaaa);
+    Draw(grid, 8, 1, pixels.data(), 82, 24, 0);
+    for (unsigned x : {0u, 11u, 31u, 72u})
+        assert(pixels[18 * 82 + x] == 0xaaaaaa);
+    assert(pixels[22 * 82 + 5] == 0xaaaaaa);
+    assert(pixels[22 * 82 + 40] == 0);
+    assert(pixels[18 * 82 + 52] == untouched && pixels[18 * 82 + 62] == untouched);
+    DosVmDbcs::rasterize = nullptr;
+
     Win98Ansi::chinesePage = 950;
     const unsigned short big5[] = {0x07a4, 0x07a4};
     pixels.assign(132 * 132, untouched);
     Draw(big5, 2, 1, pixels.data(), 132, 132);
-    assert(calls == 5 && lastCode == 0x4e2d && lastSize == DibDbcs::Limit);
+    assert(calls == 7 && lastCode == 0x4e2d && lastSize == DibDbcs::Limit);
     assert(pixels.front() == 0 && pixels.back() == 0);
     assert(pixels[2 * 132 + 2] == 0xaaaaaa && pixels[129 * 132 + 129] == 0xaaaaaa);
     Draw(big5, 2, 0, pixels.data(), 132, 132);
     Draw(big5, 2, 1, pixels.data(), 1, 1);
     Draw(big5, 80, 61, pixels.data(), 132, 132);
-    assert(calls == 5);
+    assert(calls == 7);
     std::puts("DOS Chinese cells, wrapped glyphs, attributes, borders and fallback passed");
 }

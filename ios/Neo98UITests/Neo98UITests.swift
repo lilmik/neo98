@@ -585,6 +585,9 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testDosChineseDirectory() {
+        if let font = ProcessInfo.processInfo.environment["NEO98_DOS_FONT"] {
+            app.launchEnvironment["NEO98_DOS_FONT"] = font
+        }
         func keys(_ codes: [Int]) {
             for code in codes { element("desktop.key.\(code)").tap() }
         }

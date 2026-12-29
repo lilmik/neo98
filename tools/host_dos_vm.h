@@ -33,7 +33,7 @@ struct Drive
     // the DOS side writes there as well and reads it over `directory`.
     const char *overlay = nullptr;
     // The provider the Windows side has mounted for this drive, when the
-    // drive is more than a host directory: the write layer of a game machine
+    // drive needs Windows file names or the write layer of a game machine
     // (HostVolume::Layered::Foreign). The DOS machine then holds nothing of
     // the drive itself; every DOS call asks this provider, on the thread of
     // the DOS machine, and both sides see the same files, deletions and
@@ -44,6 +44,9 @@ struct Drive
     // file, independent of the lifetime of the Windows volume provider.
     bool cdrom = false;
 };
+// The ordinary writable Windows folder, mounted for the life of the host.
+// Layered, temporary and removable drives keep their own providers.
+Drive WindowsDrive(const char *directory);
 // Registers the provider with src/dos_vm.h. `logger` takes the lines of the
 // core's log; null prints them to stderr. The drives are copied for future
 // sessions; updating them leaves running machines' mounts unchanged.
