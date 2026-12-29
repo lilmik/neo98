@@ -929,7 +929,8 @@ void ShutdownBitmaps() { region_store.Shutdown(); bitmap_store.Shutdown(); if(de
 namespace {
 // A surface format without a lease: the bits belong to the caller. GDI
 // keeps the colour table for indexed surfaces or the masks for RGB565.
-bool AttachSurfaceColors(Object &b,const DibEng::Bitmap &bitmap,const unsigned *colors,unsigned count,bool rgb565=false)
+bool AttachSurfaceColors(Object &b,const DibEng::Bitmap &bitmap,const unsigned *colors,unsigned count,
+                         bool rgb565=false,SurfacePalette palette=SurfacePalette::Display)
 {
     DestroyDib(b.dib); b.dib=nullptr;
     if((!colors||!count)&&!rgb565)return true;
@@ -957,9 +958,9 @@ bool AttachSurfaceColors(Object &b,const DibEng::Bitmap &bitmap,const unsigned *
         f.palette=52;
     }
     for(unsigned i=0;i<count;++i)f.Write32(0x100+f.palette+i*4,colors[i]&0xffffff);
-    // This is a device color table, not a DIB section. Display pixels and
-    // device-format bitmap pixels are indices into the system palette.
-    record->colours_only=true;
+    // A local table has the same RGB lookup rules as a DIB section, even
+    // though DirectDraw owns its bits. It must survive system palette changes.
+    record->colours_only = palette == SurfacePalette::Display;
     b.dib=record;
     return true;
 }
@@ -974,11 +975,11 @@ bool ResizeSurfaceDC(HDC handle,const DibEng::Bitmap &bitmap)
        !AttachSurfaceColors(*b,bitmap,nullptr,0,true))return false;
     b->bitmap=bitmap;return true;
 }
-bool ResizeSurfaceDC(HDC handle,const DibEng::Bitmap &bitmap,const unsigned *colors,unsigned count)
+bool ResizeSurfaceDC(HDC handle,const DibEng::Bitmap &bitmap,const unsigned *colors,unsigned count,SurfacePalette palette)
 {
     auto *c=DC(handle);if(!c||c->memory_dc||!DibEng::Valid(bitmap))return false;
     auto *b=Find(c->default_bitmap,BitmapObject);if(!b||b->allocation)return false;
-    if(!AttachSurfaceColors(*b,bitmap,colors,count))return false;
+    if(!AttachSurfaceColors(*b,bitmap,colors,count,false,palette))return false;
     b->bitmap=bitmap;return true;
 }
 bool SetSurfaceColors(HDC handle,unsigned start,unsigned count,const unsigned *colors)
@@ -1033,12 +1034,12 @@ unsigned RetargetSurface(const unsigned char *old_bits,const DibEng::Bitmap &bit
     }
     return moved;
 }
-HDC CreateSurfaceDC(const DibEng::Bitmap &bitmap,const unsigned *colors,unsigned count,bool rgb565)
+HDC CreateSurfaceDC(const DibEng::Bitmap &bitmap,const unsigned *colors,unsigned count,bool rgb565,SurfacePalette palette)
 {
     const HDC dc = CreateSurfaceDC(bitmap);
     if (!dc) return 0;
     auto *c = DC(dc);
-    if (!AttachSurfaceColors(*Find(c->default_bitmap, BitmapObject), bitmap, colors, count, rgb565))
+    if (!AttachSurfaceColors(*Find(c->default_bitmap, BitmapObject), bitmap, colors, count, rgb565, palette))
     { DeleteDC(dc); return 0; }
     return dc;
 }
@@ -1221,7 +1222,7 @@ void AttachDisplayColors(HBITMAP handle)
     auto *b=Find(handle,BitmapObject);
     if(!b||b->dib||b->bitmap.depth>8||display_depth>8)return;
     const unsigned count=1u<<unsigned(b->bitmap.depth);
-    if(AttachSurfaceColors(*b,b->bitmap,display_colors,count)&&b->dib)b->dib->colours_only=true;
+    AttachSurfaceColors(*b,b->bitmap,display_colors,count);
 }
 void SetDisplayCaps(int width,int height,int depth)
 {

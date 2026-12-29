@@ -904,7 +904,8 @@ unsigned Application::DxGetDC(unsigned address, unsigned bytes)
         }
         else if (const unsigned *display = User::ScreenColors())
             for (unsigned i = 0; i < 256; ++i) table[i] = display[i];
-        dc = Gdi::CreateSurfaceDC(bitmap, table, 256);
+        dc = Gdi::CreateSurfaceDC(bitmap, table, 256, false,
+                                  screen ? Gdi::SurfacePalette::Display : Gdi::SurfacePalette::Local);
     }
     else dc = Gdi::CreateSurfaceDC(bitmap, nullptr, 0, rgb565);
     if (!dc)

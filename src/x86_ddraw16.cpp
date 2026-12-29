@@ -753,6 +753,9 @@ unsigned Application::DirectDrawSurfaceDc(unsigned descriptor, unsigned palette,
         int(height) == screen_height && bit_count == unsigned(screen_depth) &&
         int(pitch) == User::ScreenStride() && bytes <= User::ScreenBytes())
         shared = const_cast<unsigned char *>(User::ScreenBits());
+    // A cached DC can move between the display and an offscreen DIB.
+    const auto palette_source = bit_count == 8 && !shared
+        ? Gdi::SurfacePalette::Local : Gdi::SurfacePalette::Display;
     // Reuse the cached DC while depth and the RGB565 flag match.
     if (!own)
         for (auto &slot : ddraw_surface_dcs)
@@ -794,7 +797,7 @@ unsigned Application::DirectDrawSurfaceDc(unsigned descriptor, unsigned palette,
                 unsigned table[256] = {};
                 if (palette) { unsigned e[256] = {}; if (Read(palette, e, sizeof e)) for (unsigned i = 0; i < 256; ++i) table[i] = e[i] & 0xffffffu; }
                 else if (const unsigned *screen = User::ScreenColors()) for (unsigned i = 0; i < 256; ++i) table[i] = screen[i];
-                retargeted = Gdi::ResizeSurfaceDC(slot.dc, again, table, 256);
+                retargeted = Gdi::ResizeSurfaceDC(slot.dc, again, table, 256, palette_source);
             }
             else
                 retargeted = Gdi::ResizeSurfaceDC(slot.dc, again);
@@ -836,7 +839,7 @@ unsigned Application::DirectDrawSurfaceDc(unsigned descriptor, unsigned palette,
         }
     }
     const DibEng::Bitmap bitmap{host, int(width), int(height), int(pitch), int(bit_count)};
-    const unsigned dc = Gdi::CreateSurfaceDC(bitmap, color_count ? colors : nullptr, color_count, is_565);
+    const unsigned dc = Gdi::CreateSurfaceDC(bitmap, color_count ? colors : nullptr, color_count, is_565, palette_source);
     if (!dc) { if (!shared) delete[] host; return 0; }       //
     free_slot->dc = dc; free_slot->guest = bits; free_slot->host = host;
     free_slot->bytes = bytes; free_slot->depth = bit_count;

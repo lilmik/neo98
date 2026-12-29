@@ -107,8 +107,13 @@ HDC CreateSurfaceDC(const DibEng::Bitmap &); // Native display adapter
 // the table GDI gave it. A surface DC without a table therefore refuses every
 // colour at eight bits, which is what the display needs when a DirectDraw mode
 // switches the screen to 8 bits.
-HDC CreateSurfaceDC(const DibEng::Bitmap &, const unsigned *colors, unsigned count, bool rgb565 = false);
-bool ResizeSurfaceDC(HDC, const DibEng::Bitmap &, const unsigned *colors, unsigned count);
+// A DirectDraw offscreen DC maps RGB through its own DIB color table.
+// Display DCs and display-format bitmaps use the system palette.
+enum class SurfacePalette { Display, Local };
+HDC CreateSurfaceDC(const DibEng::Bitmap &, const unsigned *colors, unsigned count, bool rgb565 = false,
+                    SurfacePalette = SurfacePalette::Display);
+bool ResizeSurfaceDC(HDC, const DibEng::Bitmap &, const unsigned *colors, unsigned count,
+                     SurfacePalette = SurfacePalette::Display);
 bool SetSurfaceColors(HDC, unsigned start, unsigned count, const unsigned *colors);
 // Two device contexts that draw into the same bytes. The display DC a program
 // asks GDI for shares the surface of the screen DC, so the compositor has to

@@ -66,8 +66,8 @@ struct DibFormat {
 struct DibRecord {
   DibFormat format;
   DibLease lease;
-  // Only the colour table of a device bitmap on a palettised display
-  // (AttachDisplayColors): the object stays a DDB for GetObject.
+  // Display-format bitmaps use system palette slots. A local color table
+  // can belong either to a leased DIB section or to a DirectDraw surface.
   bool colours_only = false;
 };
 bool DeviceSurface(const Object &o) { return o.dib && o.dib->colours_only; }
@@ -1388,11 +1388,12 @@ unsigned DibApi(ApiName name, const unsigned *a, DibIO &io) {
 }
 bool HasDibBitmap(unsigned h) {
   auto *object = Find(h, BitmapObject);
-  return object && object->dib && !object->dib->colours_only;
+  // Only a real DIB section has guest-mapped bits for the bitmap APIs.
+  return object && object->dib && object->dib->lease.host;
 }
 unsigned DibBitmapBits(unsigned handle, unsigned count, unsigned buffer, bool write, BitmapIO &io) {
   auto *object = Find(handle, BitmapObject);
-  if (!object || !object->dib || object->dib->colours_only) return 0;
+  if (!object || !object->dib || !object->dib->lease.host) return 0;
   const auto &f = object->dib->format;
   const unsigned stride = ((f.width * f.depth + 15) & ~15u) >> 3;
   const unsigned total = stride * f.height;
@@ -1412,7 +1413,7 @@ unsigned DibBitmapBits(unsigned handle, unsigned count, unsigned buffer, bool wr
 unsigned DibGetObject(unsigned handle, unsigned count, unsigned output,
                       BitmapIO &io) {
   auto *object = Find(handle, BitmapObject);
-  if (!object || !object->dib) {
+  if (!object || !object->dib || !object->dib->lease.host) {
     io.Error(87);
     return 0;
   }

@@ -8,7 +8,8 @@ export NEO98_CPU=unicorn
 python3 ios/build_core.py macosx -j 3
 out=build/ios/tests
 mkdir -p "$out"
-for source in ios/tests/test_mobile_charset.cpp ios/tests/test_ddraw_rows.cpp ios/tests/test_cpu_*.cpp \
+for source in ios/tests/test_mobile_charset.cpp ios/tests/test_ddraw_rows.cpp ios/tests/test_indexed_surface.cpp \
+              ios/tests/test_cpu_*.cpp \
               tools/test_cpu_nested_run.cpp tools/test_cpu_code_flush.cpp \
               tools/test_cpu_self_patch.cpp tools/test_cpu_mixed_page.cpp tools/test_cpu_bound.cpp \
               tools/test_cpu_segment_load.cpp tools/test_cpu_page_rights.cpp tools/test_host_surface_pixels.cpp
