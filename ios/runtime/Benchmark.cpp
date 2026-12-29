@@ -5,7 +5,7 @@
 #if TARGET_OS_SIMULATOR || defined(NEO98_DEVICE_TESTING)
 #include "user.h"
 #include "gpu_backend.h"
-#include "host_metal.h"
+#include "../../mobile/runtime/Outputs.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -78,7 +78,7 @@ void neo98_mark_tick() {
         if (!w || !h) return;
         cx = w / 2;
         cy = h / 2;
-        auto *gpu = HostMetal::Install();
+        auto *gpu = N98Media::Renderer();
         std::fprintf(stderr, "MARK desktop=%dx%d gpu=%s\n", w, h, gpu ? gpu->Name() : "none");
     }
     if (now >= heartbeat) {
@@ -87,8 +87,8 @@ void neo98_mark_tick() {
         int dw = 0, dh = 0, depth = 0;
         User::ScreenMode(dw, dh, depth);
         std::fprintf(stderr, "MARK t=%.2f surface=%dx%d mode=%dx%dx%d frame=%u passes=%llu\n", now, w, h,
-                     dw, dh, depth, User::FrameSerial(), HostMetal::RenderPasses());
-        if (renderWindow) HostMetal::LogStatistics();
+                     dw, dh, depth, User::FrameSerial(), N98Media::Display()->RenderPasses());
+        if (renderWindow) N98Media::Display()->LogStatistics();
         if (!renderWindow) snapshot(false);
         heartbeat = now + (renderWindow ? 15 : 8);
     }
@@ -132,8 +132,8 @@ void neo98_mark_tick() {
             static double settle = now + 2;
             if (now < settle) return;
             snapshot(true);
-            HostMetal::LogStatistics();
-            std::fprintf(stderr, "MARK done t=%.2f passes=%llu\n", now, HostMetal::RenderPasses());
+            N98Media::Display()->LogStatistics();
+            std::fprintf(stderr, "MARK done t=%.2f passes=%llu\n", now, N98Media::Display()->RenderPasses());
             step = nullptr;
         }
         return;

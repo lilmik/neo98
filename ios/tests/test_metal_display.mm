@@ -147,6 +147,11 @@ int main() { @autoreleasepool {
     gpu->Sync(s,true);
     assert(bytes[0] == 0x22);
     bytes[0]=0x7f;
+    // A failed texture lookup must request synchronized scanout, never
+    // silently substitute unsynchronized guest pages for the GPU view.
+    assert(Present(f, b, nullptr, nullptr) == Fallback);
+    f.resident = gpu->CanScanout(bytes);
+    assert(!f.resident);
     assert(Present(f, b, nullptr, nullptr) == Ready);
     verify(b,f);
     gpu->Release(bytes,w*h*4);

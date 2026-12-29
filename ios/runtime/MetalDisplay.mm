@@ -4,7 +4,7 @@
 #include "MetalDisplay.h"
 #include "host_metal.h"
 #include <atomic>
-#include <cstring>
+#include <utility>
 #ifdef NEO98_DEVICE_TESTING
 #include "MobileProfile.h"
 #endif
@@ -74,19 +74,10 @@ kernel void windows_texture(texture2d<float, access::write> out [[texture(0)]],
 }
 )MSL";
 
-struct Layout {
-    unsigned stride, depth;
-    int left, top;
-    unsigned width, height;
-    unsigned palette[256];
-    int x0, y0, x1, y1;
-    unsigned system[20];
-};
 id<MTLComputePipelineState> ramPipeline, texturePipeline;
 bool sharedPages = false;
 std::atomic<bool> failed{};
-unsigned long long lastRevision;
-Layout lastLayout{};
+N98Display::TextureKey lastTexture;
 id<MTLBuffer> lastCursor;
 // Only USER's active screen has a guaranteed release notification. Never
 // cache a flip-chain pointer, CPU snapshot, overlay or arbitrary guest page.
@@ -103,6 +94,17 @@ void ReleaseScreen(const unsigned char *bits)
 {
     // Shared RAM presentations are synchronous on the Windows thread.
     if (bits == screen.bits) screen = {};
+}
+
+void Invalidate() { lastTexture = {}; }
+
+void EndSession()
+{
+    // Preserve compiled pipelines. No cached view or publication belongs
+    // to a new guest, even if USER reuses the same address on restart.
+    Invalidate();
+    screen = {};
+    lastCursor = nil;
 }
 
 bool Prepare()
@@ -130,38 +132,33 @@ bool Prepare()
 
 Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion complete)
 {
+    // Any early return may publish a CPU fallback. Restore the key only if
+    // the texture is still current or its replacement was accepted.
+    const auto previous = std::exchange(lastTexture, {});
     const auto &s = f.surface;
     const auto &p = f.pointer;
-    if (!ramPipeline || failed.load() || !pixel || !s.bits || s.width < 1 || s.width > 4096 ||
-        s.height < 1 || s.height > 4096 || s.stride < s.width * (s.depth / 8) ||
-        (s.depth != 8 && s.depth != 16 && s.depth != 24 && s.depth != 32) ||
+    if (!ramPipeline || failed.load() || !pixel || !f.Valid() ||
         CVPixelBufferGetWidth(pixel) != size_t(s.width) || CVPixelBufferGetHeight(pixel) != size_t(s.height) ||
-        CVPixelBufferGetPixelFormatType(pixel) != kCVPixelFormatType_32BGRA ||
-        p.width > 128 || p.height > 128 || (p.width && p.height && (!p.mask || !p.color)))
+        CVPixelBufferGetPixelFormatType(pixel) != kCVPixelFormatType_32BGRA)
         return Fallback;
     auto surface = CVPixelBufferGetIOSurface(pixel);
     if (!surface) return Fallback;
     const auto queue = HostMetal::DisplayQueue();
     const auto device = queue.device;
     unsigned long long revision = 0;
-    id<MTLTexture> source = f.resident && s.depth == 32 ?
+    id<MTLTexture> source = f.resident ?
         HostMetal::DisplayTexture(s.bits, s.width, s.height, revision) : nil;
-    const auto &box = f.systemDialog;
-    Layout layout{unsigned(s.stride), unsigned(s.depth), p.x, p.y, p.width, p.height, {},
-                  box.left, box.top, box.right, box.bottom, {}};
-    const size_t n = size_t(p.width) * p.height;
-    const bool sameCursor = !n || (lastCursor.length == 8 * n &&
-        !std::memcmp(lastCursor.contents, p.mask, n * 4) &&
-        !std::memcmp(static_cast<const unsigned *>(lastCursor.contents) + n, p.color, n * 4));
-    if (revision && revision == lastRevision && p.x == lastLayout.left && p.y == lastLayout.top &&
-        p.width == lastLayout.width && p.height == lastLayout.height && sameCursor) {
+    if (f.resident && !source) return Fallback;
+    const N98Display::TextureKey key(f, revision);
+    const auto cursorBytes = p.Bytes();
+    const bool sameCursor = !cursorBytes || p.Matches(lastCursor.contents, lastCursor.length);
+    if (key.Reuses(previous, sameCursor)) {
+        lastTexture = key;
 #ifdef NEO98_DEVICE_TESTING
         ++MobileProfile::unchanged;
 #endif
         return Unchanged;
     }
-    // Invalidate the cache before any possible fallback or CPU publication.
-    lastRevision = 0;
     NSUInteger offset = 0;
     id<MTLBuffer> input = nil;
     if (!source) {
@@ -175,15 +172,6 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
             if (!input) return Fallback;
             if (f.screen) screen = {s.bits, length, offset, input};
         }
-        if (s.depth == 8) {
-            for (unsigned i = 0; i < 256; ++i) layout.palette[i] = s.colors ? s.colors[i] : i * 0x010101;
-            if (box.right > box.left) {
-                unsigned colors[256];
-                Win98DisplayModes::DefaultPalette(colors);
-                // GDI reserves the first ten and the last ten palette slots.
-                for (unsigned i = 0; i < 20; ++i) layout.system[i] = colors[i < 10 ? i : i + (256 - 20)];
-            }
-        }
     }
     auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
         width:s.width height:s.height mipmapped:NO];
@@ -193,10 +181,9 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
     if (!target) return Fallback;
     if (!sameCursor) {
         // Never overwrite a buffer an earlier GPU frame may still reference.
-        auto next = [device newBufferWithLength:8 * n options:MTLResourceStorageModeShared];
+        auto next = [device newBufferWithLength:cursorBytes options:MTLResourceStorageModeShared];
         if (!next) return Fallback;
-        std::memcpy(next.contents, p.mask, n * 4);
-        std::memcpy(static_cast<unsigned *>(next.contents) + n, p.color, n * 4);
+        p.Write(next.contents);
         lastCursor = next;
     }
     auto command = [queue commandBuffer];
@@ -205,9 +192,10 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
     command.label = source ? @"Neo98 GPU display" : @"Neo98 shared screen";
     [encoder setComputePipelineState:source ? texturePipeline : ramPipeline];
     [encoder setTexture:target atIndex:0];
+    const N98Display::Layout layout(f);
     [encoder setBytes:&layout length:sizeof layout atIndex:0];
     const unsigned zero = 0;
-    if (n) [encoder setBuffer:lastCursor offset:0 atIndex:1];
+    if (cursorBytes) [encoder setBuffer:lastCursor offset:0 atIndex:1];
     else [encoder setBytes:&zero length:sizeof zero atIndex:1];
     if (source) [encoder setTexture:source atIndex:1];
     else [encoder setBuffer:input offset:offset atIndex:2];
@@ -226,9 +214,10 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
     if (source) ++MobileProfile::resident;
     else ++MobileProfile::shared;
 #endif
-    lastRevision = revision;
-    lastLayout = layout;
-    if (source && complete) return Submitted;
+    if (source && complete) {
+        lastTexture = key;
+        return Submitted;
+    }
     // Windows may now overwrite or release these CPU pages. Do not resume
     // the guest until the pass is finished. No CPU pixel copy is involved.
     {
@@ -237,7 +226,10 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
 #endif
         [command waitUntilCompleted];
     }
-    if (command.status == MTLCommandBufferStatusCompleted) return Ready;
+    if (command.status == MTLCommandBufferStatusCompleted) {
+        lastTexture = key;
+        return Ready;
+    }
     failed = true;
     return Fallback;
 }

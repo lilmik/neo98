@@ -2,7 +2,7 @@
 #import <Foundation/Foundation.h>
 #include "Mobile.h"
 #ifdef NEO98_VERIFY_TEXTURE_LOCKS
-#include "MobileProfile.h"
+#include "../../mobile/runtime/MobileProfile.h"
 #endif
 #include <cstdio>
 #include <cstring>
@@ -16,7 +16,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 #else
     const char *program = "C:\\N98BLT.EXE";
 #endif
-    if (neo98_start(argv[2], program, 800, 600) && neo98_enable_metal_display()) {
+    if (neo98_start(argv[2], program, 800, 600) && neo98_enable_display()) {
         do @autoreleasepool {
             status = neo98_pump();
             if (status == 1 && neo98_idle()) usleep(1000);

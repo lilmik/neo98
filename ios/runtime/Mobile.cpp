@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "Mobile.h"
-#include "MetalDisplay.h"
+#include "../../mobile/runtime/Outputs.h"
 #include "win_image.h"
 // Access the same host entry points as tools/neo98_host.cpp.
 #define private public
@@ -14,9 +14,7 @@
 #include "host_windows_data.h"
 #include "host_chinese_font.h"
 #include "host_dos_vm.h"
-#include "host_metal.h"
 #include "host_net.h"
-#include "gpu_backend.h"
 #include "sound.h"
 #include "registry_file.h"
 #include "HardwareKeyboard.h"
@@ -40,11 +38,6 @@ void neo98_profile_begin(const char *path) {
 }
 #endif
 
-#if TARGET_OS_IOS
-void InstallMobileAudio();
-void PauseMobileAudio(bool);
-#endif
-
 // Live drive and registry persistence work independently of the macOS
 // debugger's optional whole-process save states.
 namespace MachineState {
@@ -54,7 +47,6 @@ void Region(const char *, void *, unsigned long long) {}
 namespace {
 using App = X86::Application;
 std::unique_ptr<App> guestSession;
-Gpu::Backend *gpu;
 std::vector<unsigned char> exe, font;
 std::string error, program;
 constexpr char explorer[] = "C:\\WINDOWS\\EXPLORER.EXE";
@@ -71,11 +63,6 @@ std::string mountedDrive;
 int pendingWidth, pendingHeight;
 bool awaitingRepaint;
 std::chrono::steady_clock::time_point repaintDeadline;
-struct Scanout {
-    uint8_t *output;
-    int pitch, width, height, sourcePitch;
-};
-Scanout *scanout = nullptr;
 bool tracing;
 void logLine(const char *line) {
     if (tracing && std::strncmp(line, "APP ", 4))
@@ -173,7 +160,7 @@ static int mountDrive(const char *drive) {
     // must still be live when an active session releases its USER handles.
     (void)App::SharedIcons();
     (void)App::SharedImageLists();
-    std::atexit([] { Sound::SetOutput({}); neo98_flush(); guestSession.reset(); HostDosVm::Uninstall(); });
+    std::atexit([] { n98_audio_uninstall(); neo98_flush(); guestSession.reset(); HostDosVm::Uninstall(); });
     return 1;
 }
 
@@ -218,21 +205,8 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     }
     if (!HostSystemFont::Load("C:\\WINDOWS\\FONTS\\VGAFIX.FON", font))
         return fail("Cannot load VGAFIX.FON.");
-    gpu = HostMetal::Install();
-    App::SetGpuBackend(gpu);
-    if (gpu) {
-        User::SetHostScanoutProvider(gpu, [](void *owner, const unsigned char *bits, bool read) {
-            auto *backend = static_cast<Gpu::Backend *>(owner);
-            if (!read) return backend->CanScanout(bits);
-            Gpu::Surface surface;
-            surface.bits = const_cast<unsigned char *>(bits);
-            backend->Sync(surface, false);
-            return true;
-        }, [](const unsigned char *bits, int w, int h) {
-            if (!scanout || scanout->width != w || scanout->height != h) return (const unsigned char *)nullptr;
-            return HostMetal::ScanoutRows(bits, w, h, scanout->sourcePitch, scanout->output, scanout->pitch);
-        }, MetalDisplay::ReleaseScreen);
-    }
+    auto outputs = N98Media::PlatformOutputs();
+    N98Media::StartVideo(outputs.display);
     App::SetHostDisplay(width, height, false);
     User::SetHostFrameFollowsMode(true);
     App::SetRefreshRate(60);
@@ -240,9 +214,7 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     App::SetCrashHook(nullptr, [](void *, App &, const char *reason) { logLine(reason); });
     User::ShowPointer(true);
     startClock();
-#if TARGET_OS_IOS
-    InstallMobileAudio();
-#endif
+    n98_audio_install(outputs.audio);
     volumeKeys = {};
     guestSession = std::make_unique<App>(tracing ? logLine : nullptr);
 #if TARGET_OS_SIMULATOR
@@ -284,13 +256,12 @@ int neo98_finish() {
         // Pump has unwound. End background tasks (including autostart DOS
         // processes) before their parent. The last task tears down USER/GDI.
         neo98_release_input();
-        Sound::SetOutput({});
-        if (gpu) gpu->Flush();
-        User::SetHostScanoutProvider(nullptr, nullptr);
+        n98_audio_uninstall();
+        N98Media::DetachVideo();
         App::TerminateChildren(0);
         guestSession->CloseSessionHandles();
         guestSession.reset();
-        if (gpu) HostMetal::EndSession();
+        N98Media::StopVideo();
     }
     HostDosVm::Uninstall();
     if (initialized) neo98_flush();
@@ -360,21 +331,7 @@ int neo98_pump() {
 #ifdef NEO98_DEVICE_TESTING
     if (MobileProfile::log) MobileProfile::sample(guestSession->HalPresents());
 #endif
-    // A timer or CPU slice can yield between adjacent Direct3D batches.
-    // Preserve the render encoder until presentation, an idle guest or
-    // the next display interval. Locks/readbacks also flush on demand.
-    if (gpu) {
-        using Clock = std::chrono::steady_clock;
-        static auto deadline = Clock::now();
-        static unsigned presented = 0;
-        const auto frame = App::PacedFrameSerial();
-        const auto now = Clock::now();
-        if (frame != presented || now >= deadline || !guestSession->SystemRunnable()) {
-            gpu->Flush();
-            presented = frame;
-            deadline = now + std::chrono::microseconds(16667);
-        }
-    }
+    N98Media::FlushVideoIfDue(*guestSession);
     if (state == App::Failed) {
         error = guestSession->Error();
         return -1;
@@ -411,90 +368,6 @@ int neo98_half_width() {
 }
 int neo98_idle() { return guestSession && !guestSession->SystemRunnable(); }
 unsigned neo98_idle_wait_us() { return guestSession ? guestSession->IdleWaitMicroseconds(6000) : 0; }
-unsigned neo98_frame_serial() {
-    int w, h; unsigned serial;
-    User::Overlay(w, h, serial);
-    return User::FrameSerial() + serial;
-}
-unsigned neo98_paced_serial() { return App::PacedFrameSerial(); }
-void neo98_extent(int *width, int *height) {
-    unsigned serial;
-    if (!User::Overlay(*width, *height, serial)) User::PixelsSize(*width, *height);
-}
-int neo98_enable_metal_display() {
-    const bool enabled = gpu && MetalDisplay::Prepare();
-    User::SetHostDirectPresentation(enabled);
-    return enabled;
-}
-int neo98_present_metal(CVPixelBufferRef target, void *context, Neo98FrameCompletion completion) {
-    if (User::PresentationBusy()) return MetalDisplay::Unchanged;
-#ifdef NEO98_DEVICE_TESTING
-    MobileProfile::Scope time(MobileProfile::display);
-#endif
-    MetalDisplay::Frame frame;
-    auto &s = frame.surface;
-    unsigned serial;
-    if (const auto *overlay = User::Overlay(s.width, s.height, serial)) {
-        s.bits = reinterpret_cast<const unsigned char *>(overlay);
-        s.stride = s.width * 4;
-    } else if (User::PresentationSurface()) {
-        User::ScreenMode(s.width, s.height, s.depth);
-        s.bits = User::ScanoutBits();
-        s.stride = User::ScanoutStride();
-        s.colors = User::ScreenColors();
-        Gdi::RECT dialog{};
-        if (User::IndexedSystemDialog(dialog))
-            frame.systemDialog = {dialog.left, dialog.top, dialog.right, dialog.bottom};
-        frame.screen = gpu && s.bits == User::ScreenBits() && s.stride == User::ScreenStride();
-        frame.resident = s.depth == 32 && gpu && gpu->CanScanout(s.bits);
-        if (gpu && !frame.resident) {
-            Gpu::Surface surface;
-            surface.bits = const_cast<unsigned char *>(s.bits);
-            gpu->Sync(surface, false);
-        }
-        if (User::PointerComposited() && User::PointerVisible()) {
-            auto *owner = static_cast<App *>(User::PointerOwner());
-            App::PointerPicture pointer;
-            if (!owner || !owner->ResolvePointer(User::PointerShape(), pointer) || !pointer.image)
-                return MetalDisplay::Fallback;
-            Gdi::POINT point{};
-            User::CursorPosition(&point);
-            frame.pointer = {point.x - int(pointer.hot_x), point.y - int(pointer.hot_y),
-                             pointer.image->width, pointer.image->height, pointer.image->mask, pointer.image->color};
-        }
-    } else {
-        // USER still owns composition for colour ramps and cursor trails.
-        User::PixelsSize(s.width, s.height);
-        s.bits = User::Pixels();
-        s.stride = s.width * 4;
-    }
-    return MetalDisplay::Present(frame, target, context, completion);
-}
-int neo98_copy_frame(uint8_t *output, int outputPitch, int width, int height) {
-    int w, h; unsigned serial;
-    const auto *overlay = User::Overlay(w, h, serial);
-    if (!overlay) User::PixelsSize(w, h);
-    if (!output || w != width || h != height || w < 1 || h < 1 || w > 4096 || h > 4096 ||
-        outputPitch < 4 * w || (outputPitch & 3)) return 0;
-    Scanout target{output, outputPitch, width, height, width * 4};
-#ifdef NEO98_DEVICE_TESTING
-    MobileProfile::Scope time(MobileProfile::copy);
-    ++MobileProfile::copies;
-#endif
-    scanout = &target;
-    const auto *source = overlay ? reinterpret_cast<const unsigned char *>(overlay) : User::PresentationPixels();
-    scanout = nullptr;
-    const int sourcePitch = target.sourcePitch;
-    if (!source || sourcePitch < 4 * w || (sourcePitch & 3)) return 0;
-    // Windows XRGB permits zeroes in the unused byte. Flutter blends BGRA
-    // textures, so make it opaque during the single copy to the IOSurface.
-    for (int y = 0; y < height; ++y) {
-        const auto *src = reinterpret_cast<const uint32_t *>(source + size_t(y) * sourcePitch);
-        auto *dst = reinterpret_cast<uint32_t *>(output + size_t(y) * outputPitch);
-        for (int x = 0; x < width; ++x) dst[x] = src[x] | 0xff000000u;
-    }
-    return 1;
-}
 void neo98_pointer(int x, int y, unsigned buttons) {
     placePointer = false;
     hostButtons = buttons;
@@ -613,9 +486,7 @@ void neo98_pause(int paused) {
     if (paused) neo98_release_input();
     App::PauseMachine(paused != 0);
     HostDosVm::Pause(paused != 0);
-#if TARGET_OS_IOS
-    PauseMobileAudio(paused != 0);
-#endif
+    n98_audio_pause(paused != 0);
 }
 void neo98_flush() {
     if (!mounted) return;
@@ -624,6 +495,9 @@ void neo98_flush() {
 }
 
 #if TARGET_OS_SIMULATOR || defined(NEO98_DEVICE_TESTING)
+int neo98_test_audio() {
+    return n98_audio_start() ? int(n98_audio_callbacks()) : -1;
+}
 const char *neo98_test_window() {
     static std::string description;
     auto h = User::GetForegroundWindow();

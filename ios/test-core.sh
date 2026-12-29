@@ -59,6 +59,12 @@ if [ -n "${NEO98_TEST_DRIVE:-}" ]; then
     mv "$out/test_font_widths" "$out/test_font_original"
     build_display_test test_font_widths
     build_display_test test_display_session
+    # Link an alternate provider into the same guest without the Apple
+    # screen, GPU or speaker adapters.
+    xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -DNEO98_RUNTIME_CONTENT \
+        -DNEO98_NO_REGISTRY_IMAGE mobile/runtime/tests/test_outputs.cpp \
+        build/ios/macosx/libNeo98Core.a -lz \
+        -o "$out/test_outputs"
     python3 - "$NEO98_TEST_DRIVE" "$out/test_display_session" <<'PY'
 from pathlib import Path
 import os
@@ -93,6 +99,10 @@ for ref, row in zip(original, mobile):
     if ref != row:
         raise SystemExit(f'Win98 TrueType mismatch in {ref[:55]!r} vs {row[:55]!r}')
 print(f'Win98 TrueType matched {tables} tables, {tables * 256} widths and {len(mobile)-tables} glyph images')
+
+with tempfile.TemporaryDirectory(prefix='outputs-', dir=test.parent) as tmp:
+    subprocess.run([test.with_name('test_outputs'), '--disposable-copy', copy_drive(tmp)],
+                   check=True, cwd=tmp, timeout=90)
 
 with tempfile.TemporaryDirectory(prefix='display-', dir=test.parent) as tmp:
     drive = copy_drive(tmp)

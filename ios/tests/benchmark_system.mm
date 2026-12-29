@@ -158,7 +158,7 @@ int main(int argc, char **argv) {
         rows = [NSMutableArray array];
         for (boot = 1; boot <= 2; ++boot) {
             begin();
-            if (!neo98_start(argv[2], nullptr, 1180, 820) || !neo98_enable_metal_display()) {
+            if (!neo98_start(argv[2], nullptr, 1180, 820) || !neo98_enable_display()) {
                 std::fprintf(stderr, "Cannot start Win98: %s\n", neo98_error());
                 return 4;
             }

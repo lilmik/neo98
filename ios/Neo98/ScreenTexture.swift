@@ -48,8 +48,7 @@ final class ScreenTexture: NSObject, FlutterTexture, @unchecked Sendable {
         let finish: (Bool, String) -> Void
         init(_ finish: @escaping (Bool, String) -> Void) { self.finish = finish }
     }
-    private var metal = false
-    func configure() { metal = neo98_enable_metal_display() != 0 }
+    func configure() { _ = neo98_enable_display() }
 
     func present(_ deliver: @escaping (Delivery) -> Void) {
         var w: Int32 = 0, h: Int32 = 0
@@ -81,26 +80,18 @@ final class ScreenTexture: NSObject, FlutterTexture, @unchecked Sendable {
             mutex.unlock()
             deliver(.frame(size))
         }
-        if metal {
-            let retained = Unmanaged.passRetained(pending)
-            let result = neo98_present_metal(next, retained.toOpaque()) { context, success in
-                guard let context else { return }
-                Unmanaged<Pending>.fromOpaque(context).takeRetainedValue().finish(success != 0, "metal-texture")
-            }
-            if result == 2 { return }
-            retained.release()
-            if result == 1 { return pending.finish(true, "metal-shared") }
-            if result == 0 { return deliver(.unchanged) }
+        let retained = Unmanaged.passRetained(pending)
+        let result = neo98_present(Unmanaged.passUnretained(next).toOpaque(), retained.toOpaque()) { context, success in
+            guard let context else { return }
+            Unmanaged<Pending>.fromOpaque(context).takeRetainedValue().finish(success != 0, "metal-texture")
         }
-        // No Metal device or a frame whose memory cannot be shared safely.
-        guard CVPixelBufferLockBaseAddress(next, []) == kCVReturnSuccess else { return deliver(.retry) }
-        guard let dest = CVPixelBufferGetBaseAddress(next) else {
-            CVPixelBufferUnlockBaseAddress(next, [])
-            return deliver(.retry)
+        if Int(result) == N98DisplaySubmitted { return }
+        retained.release()
+        switch Int(result) {
+        case N98DisplayReady: pending.finish(true, "metal-shared")
+        case N98DisplayCopied: pending.finish(true, "cpu")
+        case N98DisplayUnchanged: deliver(.unchanged)
+        default: deliver(.retry)
         }
-        let copied = neo98_copy_frame(dest.assumingMemoryBound(to: UInt8.self),
-                                      Int32(CVPixelBufferGetBytesPerRow(next)), w, h)
-        CVPixelBufferUnlockBaseAddress(next, [])
-        pending.finish(copied == 1, "cpu")
     }
 }

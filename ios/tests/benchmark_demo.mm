@@ -3,6 +3,7 @@
 #import <CoreImage/CoreImage.h>
 #import <Foundation/Foundation.h>
 #include "Mobile.h"
+#import <CoreVideo/CoreVideo.h>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -29,8 +30,8 @@ struct Frame {
                 return false;
         }
         // No Flutter consumer here. Wait for the GPU before reusing this surface.
-        const int result = neo98_present_metal(buffer, nullptr, nullptr);
-        return result == 0 || result == 1;
+        const int result = neo98_present(buffer, nullptr, nullptr);
+        return result == N98DisplayUnchanged || result == N98DisplayReady;
     }
 
     bool save() {
@@ -48,7 +49,7 @@ struct Frame {
 };
 
 bool run() {
-    if (!neo98_enable_metal_display()) return false;
+    if (!neo98_enable_display()) return false;
     Frame frame;
     unsigned last = ~0u, paced = 0;
     double next = 0;

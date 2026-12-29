@@ -81,7 +81,7 @@ Neo98 的 [DrawPrimitives2](../src/x86_ddhal.cpp) 已经接收成批命令。应
 
 ## 读懂开发版数据
 
-[开发版采样](runtime/MobileProfile.h)在诊断构建中启用。[统计脚本](ipad_demo.py)去掉初始阶段，保留原始累计计数和按呈现次数归一化的指标。旧日志缺少新字段时保持缺失。
+[开发版采样](../mobile/runtime/MobileProfile.h)在诊断构建中启用。[统计脚本](ipad_demo.py)去掉初始阶段，保留原始累计计数和按呈现次数归一化的指标。旧日志缺少新字段时保持缺失。
 
 | 字段 | 解释 |
 | --- | --- |

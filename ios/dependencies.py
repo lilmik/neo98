@@ -459,6 +459,7 @@ def prepare(compile_one, cpp, out):
     for name in ('ioapi.c', 'unzip.c'):
         compile_one(mini/name, 'zlib', ['-DMINIZIP_FOPEN_NO_64', '-DNOUNCRYPT', '-std=gnu11'])
     for source in sorted((ROOT/'mobile/core').glob('*.cpp')):
-        compile_one(source, 'shared', ['-std=c++17', '-I'+str(mini)])
+        compile_one(source, 'shared', ['-std=c++17', '-DNEO98_RUNTIME_CONTENT', '-I'+str(mini)])
+    compile_one(ROOT/'mobile/runtime/Video.cpp', 'shared', cpp)
     for source in sorted((HERE/'runtime').glob('*.cpp')):
         compile_one(source, 'mobile', cpp + includes + ['-DNEO98_WITH_CHS_FONTS', '-I'+str(mini)])

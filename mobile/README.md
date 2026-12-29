@@ -25,7 +25,9 @@ cmake --build build/mobile-core --parallel
 ctest --test-dir build/mobile-core --output-on-failure
 ```
 
-这四组测试无需 Xcode、Flutter、Windows 文件或 GPU。测试用可控时钟、模拟的 Windows 后端和程序生成的小 ZIP 检验调用顺序、输入与文件行为。运行完整系统还需要实现 [Runtime.h](core/Runtime.h) 的底层入口和平台纹理、音频输出。
+七组测试都可以在没有 Flutter、Windows 文件、GPU 或扬声器的环境中运行。图形测试用内存中的目标验证异步和同步交付、复用、回退与重试。音频测试将 [Win98 混音器](../src/sound_mixer.cpp) 的实际输出与平台回调逐样本对照。测试中的替代设备不会访问麦克风或播放声音。
+
+`neo98_mobile_video` 编译 Windows 显示适配代码并依赖 `neo98_mobile_core`。运行完整系统还要链接配套的 Windows 引擎、[Runtime.h](core/Runtime.h) 其余入口和目标平台的输出后端。
 
 ## 平台接口与调用顺序
 
@@ -36,12 +38,31 @@ ctest --test-dir build/mobile-core --output-on-failure
 | [Host](core/Host.h) | 挂载限制、启动与恢复、程序路径、输入参数、帧信息变更和启动代次 | 系统标识、Flutter 消息解码、前后台通知、偏好存储 |
 | [Input](core/Input.h) | 按键归属、快捷键、失焦释放、锁定条件、相对移动和滚轮累积 | 提供 USB HID 码、修饰键、设备事件和系统实际授予的锁定状态 |
 | [Session](core/Session.h) | 输入合并、同键分帧、文本排队、休眠唤醒、音量、刷盘、翻页和帧重试 | 提供单独的系统线程、平台纹理、主线程回调 |
+| [Display](core/Display.h) | 屏幕、翻页缓冲、调色板、指针、呈现状态和 CPU 回退 | 渲染器、原生目标、GPU 同步、可写映射、Flutter 纹理池 |
+| [Audio](core/Audio.h) | 混音回调、互斥和静音、启动与排空、DirectSound 缓冲周期 | 打开和暂停设备、分配缓冲、拉取 PCM、关闭设备 |
 | [Package](core/Package.h) | ZIP 扫描、路径与清单检查、分块解压、摘要比对、时间权限、取消清理和系统列表排序 | 授权访问、私有目录、JSON 和 Unicode 编解码、增量 SHA-256 与取消通知 |
 
 1. 在界面线程创建一个 `N98Host`。用 `n98_host_start` 区分启动和恢复，启动时注册本机确实存在的程序。每次开机使用新的 `N98Session`，保留本次启动的 `generation`，忽略其他代次的异步通知。
 2. 在同一条 Windows 线程调用 `n98_session_start`、`n98_session_step` 和 `n98_session_idle`。其他线程只向队列提交输入、暂停或释放请求，不直接进入来宾。移动事件合并时保留初始按键位置，后台也保留最新桌面尺寸。
 3. 每个 `present` 请求都要调用一次 `n98_session_frame_done`。异步纹理在界面收到通知后确认，未变的画面直接确认，临时无可用缓冲时请求重试。等待工作线程和异步提交结束后再销毁会话。
 4. 导入在后台依次执行 `scan`、读取清单、`extract`、更新暂存目录内的注册表路径与机器元数据、`commit`。始终调用 `n98_package_close` 清理未提交数据。回调上下文需要存活到关闭完成。
+
+## 图形和音频后端
+
+每个平台提供一个 [`N98Media::PlatformOutputs()`](runtime/Outputs.h)，分别选择图形和音频设备。可对照 [Apple 实现](../ios/runtime/AppleMedia.cpp) 和[无图形框架的替代实现](runtime/tests/test_outputs.cpp)。两者用同一个 Windows 运行层。Flutter 仍然接收纹理 ID，Dart 消息通道不传图像或音频数据。
+
+### 图形
+
+1. [Video.cpp](runtime/Video.cpp) 将 `Install()` 返回的 [`Gpu::Backend`](../src/gpu_backend.h) 交给 Direct3D HAL 与 OpenGL，连续绘制沿用原来的命令批次。翻页、来宾空闲、显示周期到期或应用读取显存时才按需提交。没有渲染器时使用软件显示。
+2. 在 Windows 线程调用 `neo98_enable_display()`，之后将平台持有的原生目标交给 `neo98_present()`。[`N98Display::Backend`](core/DisplayBackend.h) 实现呈现与同步。[Frame](core/DisplayFrame.h) 提供源地址、行距、色深、系统对话框、光标和纹理驻留信息。只有标有 `screen` 的映射可缓存到 `ReleaseScreen`。可变内存、调色板和指针图像在本次调用结束后即可被改写。
+3. 对于 `resident` 帧，在渲染队列有序读取 GPU 图像，或显式同步后读取。纹理查找失败要返回 `Fallback`，由共用层锁定输出、同步源画面并写入不透明 BGRA。CPU 路径必须遵守两端行距，允许同一缓冲原位处理。输出暂不可用时保留上一帧并重试。
+4. 返回 `Submitted` 时保留原生目标，完成回调恰好调用一次，可能早于提交函数返回。其他状态均不调用回调。没有回调时必须同步完成。关闭时先解除 USER 屏幕映射，再关闭来宾句柄、解除渲染器、等待 GPU 完成并清除所有来宾引用。相同设备可保留已编译管线。
+
+安卓或鸿蒙的 Vulkan 适配可从 [Vulkan 渲染器](../tools/host_vulkan.cpp) 中复用绘制逻辑。[桌面呈现代码](../tools/vulkan_present.h) 依赖 X11 和 Linux 缓冲接口，需要为移动平台提供原生图像、同步和 Flutter 纹理交付。编译引擎时保留 `NEO98_MOBILE`，以启用移动版表面管理和纹理更新优化。
+
+### 音频
+
+`N98AudioBackend` 在安装时声明回调周期和缓冲数。平台接收 `N98AudioStream` 后，从音频线程调用 `pull`，将 44,100 Hz 双声道交错的有符号 16 位 PCM 直接混入设备缓冲。每次可请求 1 到 `period` 帧，设备需要其他采样率时在平台侧转换。竞争时输出静音，不推进来宾播放位置。回调返回 false 时丢弃该缓冲。停止或打开失败时，`stop` 要等回调退出后再释放上下文。零初始化后端使用混音器的静音时钟。
 
 ## Flutter 通道
 
@@ -90,5 +111,5 @@ ctest --test-dir build/mobile-core --output-on-failure
 
 1. 为目标系统准备 Flutter 宿主、文件选择器、应用私有目录、显示尺寸和生命周期处理。导入时先在临时目录校验文件，最后原子迁移。原始 ZIP 保持不变。
 2. 将共用运行层和 Windows 引擎交叉编译到目标架构。对接 [Runtime.h](core/Runtime.h)，按目标平台配置 x86 执行后端和系统线程。Apple 专用入口保留在 [Mobile.h](../ios/runtime/Mobile.h)。
-3. 实现目标图形、纹理和音频输出。可评估复用仓库 Linux 端的 Vulkan 后端。iOS 的 Metal、CVPixelBuffer 和 AudioQueue 由 Apple 宿主提供。宿主保证在 Flutter 读取完上一帧之前不复写那块缓冲区。
+3. 按[图形和音频后端](#图形和音频后端)接入原生设备。宿主保证在 Flutter 读取完上一帧之前不复写那块缓冲区。
 4. 用真机验证触摸坐标与画面比例、软键盘和中文输入法、硬件键盘、后台恢复和性能。鸿蒙还需先在所选 Flutter 引擎上核对双向通道与外接纹理能力。完成这些检查前，不能据界面测试判断目标系统已经可运行。

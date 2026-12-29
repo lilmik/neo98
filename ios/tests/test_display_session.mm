@@ -3,6 +3,7 @@
 // The harness deliberately reads the CPU copy only as an independent reference.
 #import <Foundation/Foundation.h>
 #include "Mobile.h"
+#import <CoreVideo/CoreVideo.h>
 #include "user.h"
 #include "x86_app.h"
 #include <cassert>
@@ -55,7 +56,7 @@ void waitFor(const char *name, double settle = 0.6, unsigned flips = 0) {
         }
 }
 
-void compare(const char *label) {
+void compare(const char *label, bool cpu = false) {
     int w = 0, h = 0;
     neo98_extent(&w, &h);
     assert(w > 0 && h > 0);
@@ -63,12 +64,21 @@ void compare(const char *label) {
     NSDictionary *spec =
         @{(id)kCVPixelBufferMetalCompatibilityKey : @YES,
           (id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
-    assert(CVPixelBufferCreate(nullptr, w, h, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)spec,
-                               &pb) == kCVReturnSuccess);
+    std::vector<uint32_t> backing;
+    if (cpu) {
+        // Without an IOSurface, the same Apple provider must lock, write and
+        // unlock this target. Guard its padding even for GPU-resident frames.
+        backing.resize(size_t(w + 8) * h, 0xbadca11u);
+        assert(CVPixelBufferCreateWithBytes(nullptr, w, h, kCVPixelFormatType_32BGRA, backing.data(),
+                                           (w + 8) * 4, nullptr, nullptr, nullptr, &pb) == kCVReturnSuccess);
+    } else {
+        assert(CVPixelBufferCreate(nullptr, w, h, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)spec,
+                                   &pb) == kCVReturnSuccess);
+    }
     // Ask for synchronous completion so both paths see the same machine state.
-    int status = neo98_present_metal(pb, nullptr, nullptr);
-    std::printf("%s (%s) %dx%d Metal=%d", label, foreground().c_str(), w, h, status);
-    assert(status == 1);
+    int status = neo98_present(pb, nullptr, nullptr);
+    std::printf("%s (%s) %dx%d output=%d", label, foreground().c_str(), w, h, status);
+    assert(status == (cpu ? N98DisplayCopied : N98DisplayReady));
     std::vector<unsigned> ref(size_t(w) * h);
     assert(neo98_copy_frame(reinterpret_cast<unsigned char *>(ref.data()), w * 4, w, h) == 1);
     assert(CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess);
@@ -82,6 +92,9 @@ void compare(const char *label) {
                 std::fprintf(stderr, " first diff at %d,%d: %08x vs %08x\n", x, y, color, ref[y * w + x]);
             changed += color != base[h / 2 * stride + w / 2];
         }
+    if (cpu)
+        for (int y = 0; y < h; ++y)
+            for (int x = w; x < w + 8; ++x) assert(backing[y * (w + 8) + x] == 0xbadca11u);
     CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
     CVPixelBufferRelease(pb);
     std::printf(" differing=%u nonuniform=%u\n", mismatches, changed);
@@ -99,7 +112,7 @@ void *runBoot(void *data) {
         const int width = portrait ? 820 : 1180, height = portrait ? 615 : 820;
         const int nextWidth = portrait ? 1180 : 820, nextHeight = portrait ? 820 : 615;
         assert(neo98_start(boot.drive, nullptr, width, height));
-        assert(neo98_enable_metal_display());
+        assert(neo98_enable_display());
         waitFor("Progman", 1.2);
         int w, h;
         neo98_extent(&w, &h);
@@ -124,6 +137,7 @@ void *runBoot(void *data) {
             neo98_extent(&w, &h);
             assert(w == 640 && h == 480);
             compare("game rotated");
+            compare("game fallback", true);
             neo98_key(27, 0);
         }
         waitFor(nullptr);
@@ -190,13 +204,14 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "Need a disposable Windows installation. %s\n", neo98_error());
             return 1;
         }
-        assert(neo98_enable_metal_display());
+        assert(neo98_enable_display());
         waitFor(nullptr, 1.5);
         Gdi::POINT initial{};
         User::CursorPosition(&initial);
         assert(User::PointerVisible() && User::PointerComposited());
         assert(initial.x == 590 && initial.y == 410 && !User::PhysicalMouseButtons());
         compare("desktop");
+        compare("desktop fallback", true);
         neo98_trackpad(100, 80, 0);
         waitFor(nullptr, .15);
         compare("pointer");

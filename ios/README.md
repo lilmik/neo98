@@ -154,6 +154,12 @@ python3 ios/benchmark_graphics.py --drive /path/to/system/C --out build/ios/resu
 - [DirectDraw](tests/benchmark_ddraw.c)在原系统内通过 `BltFast` 复制 32 × 32 和 255 × 191 的图像，对照普通复制和源色键复制。每组预热 3 次，统计 128 次调用的平均微秒数，含客体代码和驱动调用。Surface 创建、锁定、像素校验和屏幕呈现均在这段计时之外。
 - 运行结果在 `summary.json`，带每次样本和中位数。计时请关闭 Metal API 验证并避开编译与并行的界面测试。诊断版采样和指标解释见[性能排查](PERFORMANCE.md)。单项数据不能直接换算成游戏 FPS。
 
+### 平台输出
+
+[AppleMedia.cpp](runtime/AppleMedia.cpp) 实现[移动端输出接口](../mobile/README.md#图形和音频后端)，将 Metal、CoreVideo 和 AudioQueue 接到共用运行层。GPU 绘制继续通过原有的 [Metal 后端](../tools/host_metal.mm)。[ScreenTexture.swift](Neo98/ScreenTexture.swift) 负责分配和发布纹理，调用共用的 `neo98_present`，由 C++ 决定是否需要回退。
+
+[Audio.mm](runtime/Audio.mm) 保留 Ambient 音频类别，预分配 3 个 512 帧的缓冲区。[Audio.cpp](../mobile/core/Audio.cpp) 使用原有混音器，直接填充设备缓冲。遇到锁竞争时回调输出静音，暂停和恢复沿用已打开的设备。静音与音量键只影响 Win98 混音器。
+
 ### 显示和内存
 
 [MetalDisplay.mm](runtime/MetalDisplay.mm) 为桌面、DOS、应用和游戏提供同一条显示路径。已经在 Metal 中的图像直接取自渲染纹理。软件绘制的图像通过共享的内存页读取，支持调色板和 8、16、24、32 位色。Metal 处理颜色转换、鼠标的 AND/XOR 掩码以及不透明输出，写入 Flutter 使用的 IOSurface。

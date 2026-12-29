@@ -1,99 +1,61 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The same PCM mixer that drives waveOut, DirectSound and the DOS box on
-// desktop. AudioQueue owns the output buffers. No microphone is opened.
+// AudioQueue owns the output buffers. No microphone is opened.
 #import <AVFAudio/AVFAudio.h>
 #import <AudioToolbox/AudioToolbox.h>
-#include "sound.h"
-#include "Mobile.h"
-#include <atomic>
+#include "AppleAudio.h"
 #include <cstring>
-#include <mutex>
 
 namespace {
-constexpr UInt32 frames = 512;
-constexpr UInt32 frameBytes = Sound::OutputChannels * sizeof(short);
-
 struct Speaker {
-    std::recursive_mutex mutex;
     AudioQueueRef queue = nullptr;
-    std::atomic<bool> stopping{false};
-    std::atomic<unsigned> callbacks{0};
+    N98AudioStream stream{};
 
     static void Fill(void *owner, AudioQueueRef output, AudioQueueBufferRef block) {
+        const auto &s = static_cast<Speaker *>(owner)->stream;
+        if (!s.pull(s.context, static_cast<short *>(block->mAudioData), s.period)) return;
+        block->mAudioDataByteSize = s.period * s.channels * sizeof(short);
+        AudioQueueEnqueueBuffer(output, block, 0, nullptr);
+    }
+
+    static bool Start(void *owner, N98AudioStream stream) {
         auto &self = *static_cast<Speaker *>(owner);
-        if (self.stopping.load()) return;
-        if (self.mutex.try_lock()) {
-            Sound::Shared().Render(static_cast<short *>(block->mAudioData), frames);
-            self.mutex.unlock();
-            ++self.callbacks;
-        } else {
-            // Never make an audio callback wait for the Windows thread.
-            std::memset(block->mAudioData, 0, frames * frameBytes);
-        }
-        block->mAudioDataByteSize = frames * frameBytes;
-        if (!self.stopping.load()) AudioQueueEnqueueBuffer(output, block, 0, nullptr);
-    }
-
-    void Stop() {
-        if (!queue) return;
-        stopping = true;
-        AudioQueueDispose(queue, true);
-        queue = nullptr;
-    }
-
-    bool Start() {
-        if (queue) return true;
         // Ambient mixes with the user's other audio and honors silent mode.
         if (![AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryAmbient error:nil]) return false;
+        self.stream = stream;
         AudioStreamBasicDescription pcm{};
-        pcm.mSampleRate = Sound::OutputRate;
+        pcm.mSampleRate = stream.rate;
         pcm.mFormatID = kAudioFormatLinearPCM;
         pcm.mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked;
-        pcm.mBytesPerPacket = pcm.mBytesPerFrame = frameBytes;
+        pcm.mBytesPerPacket = pcm.mBytesPerFrame = stream.channels * sizeof(short);
         pcm.mFramesPerPacket = 1;
-        pcm.mChannelsPerFrame = Sound::OutputChannels;
+        pcm.mChannelsPerFrame = stream.channels;
         pcm.mBitsPerChannel = 16;
-        stopping = false;
-        if (AudioQueueNewOutput(&pcm, Fill, this, nullptr, nullptr, 0, &queue) != noErr) return false;
-        for (unsigned i = 0; i < 3; ++i) {
+        if (AudioQueueNewOutput(&pcm, Fill, owner, nullptr, nullptr, 0, &self.queue) != noErr) return false;
+        const UInt32 size = stream.period * pcm.mBytesPerFrame;
+        for (unsigned i = 0; i < stream.buffers; ++i) {
             AudioQueueBufferRef block = nullptr;
-            if (AudioQueueAllocateBuffer(queue, frames * frameBytes, &block) != noErr) {
-                Stop();
-                return false;
-            }
-            std::memset(block->mAudioData, 0, frames * frameBytes);
-            block->mAudioDataByteSize = frames * frameBytes;
-            if (AudioQueueEnqueueBuffer(queue, block, 0, nullptr) != noErr) {
-                Stop();
-                return false;
-            }
+            if (AudioQueueAllocateBuffer(self.queue, size, &block) != noErr) return false;
+            std::memset(block->mAudioData, 0, size);
+            block->mAudioDataByteSize = size;
+            if (AudioQueueEnqueueBuffer(self.queue, block, 0, nullptr) != noErr) return false;
         }
-        if (AudioQueueStart(queue, nullptr) == noErr) return true;
-        Stop();
-        return false;
+        return AudioQueueStart(self.queue, nullptr) == noErr;
+    }
+
+    static void Stop(void *owner) {
+        auto &self = *static_cast<Speaker *>(owner);
+        if (self.queue) AudioQueueDispose(self.queue, true);
+        self.queue = nullptr;
+    }
+
+    static void Pause(void *owner, bool paused) {
+        const auto queue = static_cast<Speaker *>(owner)->queue;
+        if (paused) AudioQueuePause(queue);
+        else AudioQueueStart(queue, nullptr);
     }
 } speaker;
 } // namespace
 
-void InstallMobileAudio() {
-    Sound::Output device;
-    device.owner = &speaker;
-    device.Start = [](void *) { return speaker.Start(); };
-    device.Stop = [](void *) { speaker.Stop(); };
-    device.Lock = [](void *) { speaker.mutex.lock(); };
-    device.Unlock = [](void *) { speaker.mutex.unlock(); };
-    device.block = frames;
-    Sound::SetOutput(device);
+N98AudioBackend n98_apple_audio() {
+    return {&speaker, 512, 3, Speaker::Start, Speaker::Stop, Speaker::Pause};
 }
-
-void PauseMobileAudio(bool paused) {
-    if (!speaker.queue) return;
-    if (paused) AudioQueuePause(speaker.queue);
-    else AudioQueueStart(speaker.queue, nullptr);
-}
-
-#if TARGET_OS_SIMULATOR || defined(NEO98_DEVICE_TESTING)
-int neo98_test_audio() {
-    return Sound::Shared().StartOutput() ? int(speaker.callbacks.load()) : -1;
-}
-#endif

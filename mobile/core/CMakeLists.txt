@@ -26,20 +26,30 @@ else()
 endif()
 
 # The host links the implementation of Runtime.h and its display adapter.
-add_library(neo98_mobile_core STATIC Archive.cpp Host.cpp Input.cpp Package.cpp Session.cpp)
+add_library(neo98_mobile_core STATIC Archive.cpp Audio.cpp Display.cpp Host.cpp Input.cpp Package.cpp Session.cpp)
 target_compile_features(neo98_mobile_core PUBLIC cxx_std_17)
+target_compile_definitions(neo98_mobile_core PUBLIC NEO98_RUNTIME_CONTENT)
 target_include_directories(neo98_mobile_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(neo98_mobile_core PRIVATE n98_zip_reader ZLIB::ZLIB Threads::Threads)
 set_target_properties(neo98_mobile_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Optional Win98 integration. The application supplies the guest engine and
+# the platform implementation of N98Media::PlatformOutputs.
+add_library(neo98_mobile_video STATIC ../runtime/Video.cpp)
+target_include_directories(neo98_mobile_video PRIVATE ../../src)
+target_compile_definitions(neo98_mobile_video PRIVATE NEO98_MOBILE NEO98_NO_REGISTRY_IMAGE)
+target_link_libraries(neo98_mobile_video PUBLIC neo98_mobile_core)
+set_target_properties(neo98_mobile_video PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(CTest)
     if(BUILD_TESTING)
-        foreach(test host input package session)
+        foreach(test audio display display_frame host input package session)
             add_executable(test_${test} tests/test_${test}.cpp)
             target_compile_options(test_${test} PRIVATE -UNDEBUG)
             target_link_libraries(test_${test} PRIVATE neo98_mobile_core ZLIB::ZLIB Threads::Threads)
             add_test(NAME ${test} COMMAND test_${test})
         endforeach()
+        target_sources(test_audio PRIVATE ../../src/sound_mixer.cpp)
     endif()
 endif()

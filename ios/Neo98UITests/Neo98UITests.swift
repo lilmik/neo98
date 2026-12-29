@@ -386,10 +386,18 @@ final class Neo98UITests: XCTestCase {
         element("desktop.key.18").tap()
         element("desktop.key.115").tap()
         waitForWindow("#32770", settle: 0.7)
+        // Explorer remembers the last action, including a DOS reboot.
+        // Start every keyboard sequence on the first radio button in this
+        // 820 x 615 fixture, independent of the installed system's history.
+        let fields = (display.value as? String)?.components(separatedBy: "|") ?? []
+        guard fields.count >= 3, let x = Double(fields[1]), let y = Double(fields[2]) else {
+            return XCTFail("Missing shutdown dialog position")
+        }
+        display.coordinate(withNormalizedOffset: CGVector(dx: (x + 67) / 820, dy: (y + 65) / 615)).tap()
     }
 
     func testPowerOnAfterShutdown() {
-        halfWidthDesktop()
+        halfWidthDesktop(disposable: true)
         shutdownDialog()
         capture("ShutdownDialog")
         element("desktop.key.13").tap()
@@ -618,7 +626,7 @@ final class Neo98UITests: XCTestCase {
             waitForWindow("Progman", settle: 2)
         }
 
-        halfWidthDesktop()
+        halfWidthDesktop(disposable: true)
         openProgram("desktop.dos")
         directories("DOS", shot: "ChineseDosWindow")
         shutdownDialog()

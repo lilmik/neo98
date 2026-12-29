@@ -57,12 +57,12 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
             group = 'system-profile'
             src = instrument_source(src, out/group)
         instrument = profile_demo and src.name in (
-            'Mobile.cpp', 'MetalDisplay.mm', 'host_metal.mm', 'x86_cpu_unicorn.cpp')
+            'Mobile.cpp', 'Video.cpp', 'MetalDisplay.mm', 'host_metal.mm', 'x86_cpu_unicorn.cpp')
         if instrument:
             group = 'profile'
         if instrument or (device_tests and (src.parent == HERE/'runtime' or
-                                            src.name in ('host_metal.mm', 'x86_cpu_unicorn.cpp'))):
-            options = [*options, '-DNEO98_DEVICE_TESTING=1', '-I' + str(HERE/'runtime')]
+                                            src.name in ('Video.cpp', 'host_metal.mm', 'x86_cpu_unicorn.cpp'))):
+            options = [*options, '-DNEO98_DEVICE_TESTING=1', '-I' + str(ROOT/'mobile/runtime')]
         # libtool discards directory names in the archive. Preserve each
         # group's identity so e.g. the two cpu.c files have distinct symbols
         # in Xcode's debug map.
