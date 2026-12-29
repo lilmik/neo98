@@ -24,7 +24,9 @@ def xcrun(sdk, *args):
     return subprocess.check_output(['xcrun', '--sdk', sdk, *args], text=True).strip()
 
 
-def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False, tci_lab=False, tci_arm64=False):
+def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False,
+          tci_lab=False, tci_arm64=False, tci_paths=False):
+    tci_arm64 = tci_arm64 or tci_paths
     tci_lab = tci_lab or tci_arm64
     if tci_lab and (core_only or profile_demo or profile_system):
         raise ValueError('The TCI lab requires an uninstrumented full core')
@@ -77,7 +79,7 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
         objects.append(obj)
         cc = 'clang++' if src.suffix in ('.cpp', '.mm') else 'clang'
         flags = shlex.join(common + options).replace('$', '$$')
-        if tci_lab and group == 'x86' and src.name in ('tci.c', 'tcg.c'):
+        if tci_lab and group == 'x86' and src.name in ('tci.c', 'tcg.c', 'tcg-op.c', 'translate.c'):
             lab_inputs[src.name] = (src, obj, flags)
         ninja.extend([f'build {obj}: compile {escape(src)}', f'  cc = /usr/bin/{cc}', f'  flags = {flags}'])
 
@@ -102,7 +104,7 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
     ninja += [f'build {library}: archive ' + ' '.join(objects), f'default {library}']
     if tci_lab:
         from tci_variants import archives
-        ninja += archives(out, lab_inputs, objects, profile=sdk == 'macosx', arm64=tci_arm64)
+        ninja += archives(out, lab_inputs, objects, profile=sdk == 'macosx', arm64=tci_arm64, paths=tci_paths)
     Path('build.ninja').write_text('\n'.join(ninja) + '\n')
     subprocess.run(['ninja', '-j', str(jobs), '-k', '8'], check=True)
 
@@ -115,7 +117,9 @@ if __name__ == '__main__':
     parser.add_argument('--profile-demo', action='store_true', help='separate macOS demo measurement library')
     parser.add_argument('--profile-system', action='store_true', help='separate macOS system measurement library')
     lab = parser.add_mutually_exclusive_group()
+    lab.add_argument('--tci-paths', action='store_true', help='compare REP and indirect chaining on ASM_REGS')
     lab.add_argument('--tci-arm64', action='store_true', help='compare precompiled ARM64 dispatch and resident registers')
     lab.add_argument('--tci-lab', action='store_true', help='also build isolated non-JIT experiment libraries')
     args = parser.parse_args()
-    build(args.sdk, args.jobs, args.core_only, args.profile_demo, args.profile_system, args.tci_lab, args.tci_arm64)
+    build(args.sdk, args.jobs, args.core_only, args.profile_demo, args.profile_system,
+          args.tci_lab, args.tci_arm64, args.tci_paths)

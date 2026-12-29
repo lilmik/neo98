@@ -12,9 +12,10 @@
 
 using namespace X86;
 namespace {
-constexpr unsigned Code = 0x10000, Data = 0x20000;
-using Page = std::array<unsigned short, 2048>;
-static_assert(sizeof(Page) == 4096);
+constexpr unsigned Code = 0x10000, Data = 0x20000, Page = 4096;
+constexpr unsigned Span = 2 * Page; // REP source, then equally sized destination
+using Image = std::array<unsigned short, Span>;
+static_assert(sizeof(Image) == 2 * Span);
 
 // inc eax / dec ecx / jnz
 constexpr unsigned char branch[] = {0x40, 0x49, 0x75, 0xfc};
@@ -43,10 +44,39 @@ constexpr unsigned char x87[] = {
     0xdb, 0x1a,             // fistp dword [edx]
 };
 
+// Reset the string registers for every transfer. The byte operations copy
+// or fill a short row, the dword operations span two complete guest pages.
+template<unsigned char Op>
+constexpr unsigned char repeated[] = {
+    0xfc,                           // cld
+    0x89, 0xd6,                     // loop: mov esi, edx
+    0x8d, 0xba, 0, 0x20, 0, 0,      // lea edi, [edx + 8192]
+    0x89, 0xe9,                     // mov ecx, ebp
+    0x40,                           // inc eax (vary fill data)
+    0xf3, Op,                       // rep movsb/movsd/stosb/stosd
+    0x4b, 0x75, 0xf0,               // dec ebx / jnz loop
+};
+static_assert(Span == 8192);
+constexpr unsigned char callRet[] = {
+    0xe8, 5, 0, 0, 0,               // loop: call outer
+    0x49, 0x75, 0xf8,               // dec ecx / jnz loop
+    0xeb, 10,                       // jmp end
+    0xe8, 2, 0, 0, 0,               // outer: call inner
+    0x43, 0xc3,                     // inc ebx / ret
+    0x01, 0xc8, 0xc3,               // inner: add eax, ecx / ret
+};
+constexpr unsigned char indirect[] = {
+    0x87, 0xfe, 0xff, 0xe6,         // loop: xchg esi, edi / jmp esi
+    0x01, 0xc8, 0xeb, 1,            // first: add eax, ecx / jmp next
+    0x43,                           // second: inc ebx
+    0x49, 0x75, 0xf4,               // next: dec ecx / jnz loop
+};
+
 struct Work {
     const char *name;
     const unsigned char *program;
     unsigned bytes, iterations;
+    unsigned elements = 0;
 };
 constexpr Work workloads[] = {
     {"branch", branch, sizeof branch, 1000000},
@@ -54,6 +84,12 @@ constexpr Work workloads[] = {
     {"alu", alu, sizeof alu, 750000},
     {"pixels", pixels, sizeof pixels, 400000},
     {"x87", x87, sizeof x87, 450000},
+    {"movsb", repeated<0xa4>, sizeof repeated<0xa4>, 16384, 64},
+    {"movsd", repeated<0xa5>, sizeof repeated<0xa5>, 512, Span / 4},
+    {"stosb", repeated<0xaa>, sizeof repeated<0xaa>, 16384, 64},
+    {"stosd", repeated<0xab>, sizeof repeated<0xab>, 512, Span / 4},
+    {"call_ret", callRet, sizeof callRet, 100000},
+    {"indirect", indirect, sizeof indirect, 300000},
 };
 
 void check(unsigned status) {
@@ -64,19 +100,34 @@ void check(unsigned status) {
 }
 
 void run(Cpu &cpu, const Work &work, unsigned pc, unsigned count, bool timed) {
-    Page expected{};
+    Image expected{};
+    const unsigned bytes = work.elements ? sizeof expected : Page;
+    if (work.elements) {
+        expected.fill(0xdead);
+        for (unsigned i = 0; i < Span / 2; ++i)
+            expected[i] = static_cast<unsigned short>(i * 173 + 31);
+        check(cpu.Set(Reg::Ebp, work.elements));
+    }
+    if (work.program == callRet) check(cpu.Set(Reg::Esp, Data + Page));
+    if (work.program == indirect) {
+        check(cpu.Set(Reg::Esi, pc + 8));
+        check(cpu.Set(Reg::Edi, pc + 4));
+    }
     if (work.program == pixels) {
         // 16-bit source with transparent gaps, followed by the destination.
         expected.fill(0xffff);
         for (unsigned i = 0; i < 1024; ++i)
             expected[i] = i % 5 ? static_cast<unsigned short>(i * 173 + 31) : 0;
     }
-    check(cpu.Write(Data, expected.data(), sizeof expected));
-    check(cpu.Set(Reg::Eax, 0));
-    check(cpu.Set(Reg::Ebx, 0));
+    check(cpu.Write(Data, expected.data(), bytes));
+    constexpr unsigned fillSeed = 0x12345678;
+    check(cpu.Set(Reg::Eax, work.elements ? fillSeed : 0));
+    check(cpu.Set(Reg::Ebx, work.elements ? count : 0));
     check(cpu.Set(Reg::Ecx, count));
     check(cpu.Set(Reg::Edx, Data));
-    cpu.Budget(3 * count + 16);
+    // Also allow the scalar interpreter to consume one block per element.
+    const unsigned blocks = work.elements || work.program == callRet ? work.elements + 8 : 3;
+    cpu.Budget(blocks * count + 16);
     const auto wall = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     const auto start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
     const auto result = cpu.Run(pc, pc + work.bytes);
@@ -110,16 +161,48 @@ void run(Cpu &cpu, const Work &work, unsigned pc, unsigned count, bool timed) {
         check(cpu.Get(id, value));
         return value;
     };
-    Page actual;
-    check(cpu.Read(Data, actual.data(), sizeof actual));
-    if (actual != expected || reg(Reg::Eip) != pc + work.bytes || reg(Reg::Ecx) ||
+    bool registers = true;
+    if (work.elements) {
+        const bool fill = work.program == repeated<0xaa> || work.program == repeated<0xab>;
+        const bool dwords = work.program == repeated<0xa5> || work.program == repeated<0xab>;
+        const unsigned length = work.elements * (dwords ? 4 : 1);
+        auto dest = expected.data() + Span / 2;
+        a = fillSeed + count;
+        if (!fill) std::memcpy(dest, expected.data(), length);
+        else if (!dwords) std::memset(dest, a & 255, length);
+        else {
+            for (unsigned i = 0; i < work.elements; ++i)
+                std::memcpy(dest + i * 2, &a, 4);
+        }
+        registers = reg(Reg::Esi) == Data + (fill ? 0 : length) &&
+                    reg(Reg::Edi) == Data + Span + length;
+    }
+    if (work.program == callRet) {
+        a = static_cast<unsigned>((count + 1ULL) * count / 2);
+        b = count;
+        const unsigned returns[] = {pc + 15, pc + 5};
+        auto stack = reinterpret_cast<unsigned char *>(expected.data()) + Page;
+        std::memcpy(stack - sizeof returns, returns, sizeof returns);
+        registers = reg(Reg::Esp) == Data + Page;
+    }
+    if (work.program == indirect) {
+        // ECX counts down, so the first target adds count, count-2, ...
+        a = ((count + 1) / 2) * (count / 2 + 1);
+        b = count / 2;
+        registers = reg(Reg::Esi) == pc + (count % 2 ? 4 : 8) &&
+                    reg(Reg::Edi) == pc + (count % 2 ? 8 : 4);
+    }
+    Image actual;
+    check(cpu.Read(Data, actual.data(), bytes));
+    if (!registers || std::memcmp(actual.data(), expected.data(), bytes) ||
+        reg(Reg::Eip) != pc + work.bytes || reg(Reg::Ecx) ||
         reg(Reg::Eax) != a || reg(Reg::Ebx) != b || !(reg(Reg::Eflags) & 0x40)) {
         std::fprintf(stderr, "%s result mismatch after %u iterations\n", work.name, count);
         std::exit(1);
     }
     if (timed) {
         unsigned checksum = a ^ b;
-        for (unsigned word : actual) checksum = checksum * 31u + word;
+        for (unsigned i = 0; i < bytes / 2; ++i) checksum = checksum * 31u + actual[i];
         std::printf("{\"name\":\"%s\",\"iterations\":%u,\"cpu_ns\":%llu,\"wall_ns\":%llu,\"checksum\":%u}\n",
                     work.name, count, static_cast<unsigned long long>(threadNs),
                     static_cast<unsigned long long>(wallNs), checksum);
@@ -141,7 +224,7 @@ int main(int argc, char **argv) {
     check(CreateCpu(CpuBackend::Unicorn, engine));
     std::unique_ptr<Cpu> cpu(engine);
     check(cpu->Map(Code, 4096, Prot::All));
-    check(cpu->Map(Data, 4096, Prot::Read | Prot::Write));
+    check(cpu->Map(Data, sizeof(Image), Prot::Read | Prot::Write));
     bool counted = true;
     check(cpu->SetBudgetHook([](Cpu &, unsigned pc, void *) {
         std::fprintf(stderr, "Unexpected block budget stop at %x\n", pc);
@@ -154,7 +237,7 @@ int main(int argc, char **argv) {
     unsigned pc = Code;
     for (const auto &work : workloads) {
         check(cpu->Write(pc, work.program, work.bytes));
-        run(*cpu, work, pc, 4096, false);
+        run(*cpu, work, pc, work.elements ? 16 : 4096, false);
         run(*cpu, work, pc, work.iterations * scale, true);
         pc += 64;
     }

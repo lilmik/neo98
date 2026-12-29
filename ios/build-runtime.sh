@@ -6,5 +6,6 @@ cd "$PROJECT_DIR/.."
 case "${NEO98_TCI_VARIANT:-DEFAULT}" in
     DEFAULT) exec python3 ios/build_core.py "$PLATFORM_NAME" ;;
     COMBINED|ASM|REGS|ASM_REGS) exec python3 ios/build_core.py "$PLATFORM_NAME" --tci-arm64 ;;
+    REP|INDIRECT|PATHS) exec python3 ios/build_core.py "$PLATFORM_NAME" --tci-paths ;;
     *) echo "error: Unknown NEO98_TCI_VARIANT" >&2; exit 1 ;;
 esac

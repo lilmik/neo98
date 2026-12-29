@@ -197,27 +197,74 @@ def interpreter(code, fuse, thread):
 
 VARIANTS = ('tci', 'super', 'tcti', 'combined')
 ARM_VARIANTS = ('combined', 'asm', 'regs', 'asm-regs')
+PATH_VARIANTS = ('asm-regs', 'rep', 'indirect', 'paths')
 FUSED_LENGTHS = {'n98_load_addi_ext': 3, 'n98_add_ext': 2, 'n98_movi_store': 2}
 
 
-def archives(out, inputs, objects, profile, arm64=False):
+def rep_translate(code):
+    code = once(code, 'GEN_REPZ(movs)', '#include "tci_rep.h"\nGEN_REPZ(movs)')
+    for op, copy in [('movs', 'true'), ('stos', 'false')]:
+        call = f'            gen_repz_{op}(s, ot, pc_start - s->cs_base, s->pc - s->cs_base);'
+        code = once(code, call, f'            gen_neo98_rep(s, ot, {copy}, pc_start);\n' + call)
+    return code
+
+
+def archives(out, inputs, objects, profile, arm64=False, paths=False):
     """Keep the original archive intact. Replace only matching objects in copies."""
-    from dependencies import write
+    from dependencies import HERE, write
     rules = []
 
-    def compile_lab(name, source, contents):
+    def compile_lab(name, source, contents, extra=''):
         flags = inputs[source][2]
         src = f'tci-lab/{name}.c'
         write(out / src, contents)
-        rules.extend([f'build {src}.o: compile {src}', '  cc = /usr/bin/clang', f'  flags = {flags}'])
+        rules.extend([f'build {src}.o: compile {src}', '  cc = /usr/bin/clang', f'  flags = {extra}{flags}'])
         return src + '.o'
 
     tci, old_tci, _ = inputs['tci.c']
     tcg, old_tcg, _ = inputs['tcg.c']
+    def archive(name, replace):
+        library = f'tci-lab/libNeo98-{name}.a'
+        rules.extend([f'build {library}: archive ' + ' '.join(replace.get(obj, obj) for obj in objects),
+                      f'default {library}'])
+
     original = tci.read_text()
     emit = compile_lab('emit', 'tcg.c', emitter(tcg.read_text()))
     sources = {name: interpreter(original, name != 'tcti', name != 'super') for name in VARIANTS[1:]}
-    if arm64:
+    if paths:
+        from tci_arm64 import specialize
+        from tci_indirect import indirect, mark_indirect
+        base = specialize(sources['combined'], True, True)
+        chained = indirect(specialize(sources['combined'], True, True, chain=True))
+        translate, old_translate, _ = inputs['translate.c']
+        op, old_op, _ = inputs['tcg-op.c']
+        # Only the REP translator and emitter see this extra helper. All
+        # other translation units and the normal TCI archive stay unchanged.
+        write(out / 'tci-lab/rep-include/helper.h',
+              (translate.parent / 'helper.h').read_text() +
+              '\nDEF_HELPER_4(neo98_rep, void, env, i32, i32, i64)\n')
+        write(out / 'tci-lab/rep-include/tci_rep.h',
+              (HERE / 'runtime/tci_rep.h').read_text())
+        extra = '-Itci-lab/rep-include '
+        rep_emit = compile_lab('rep-emit', 'tcg.c', emitter(tcg.read_text()), extra)
+        translator = rep_translate(translate.read_text())
+        rep = compile_lab('rep-translate', 'translate.c', translator, extra)
+        jump = compile_lab('jump', 'tcg-op.c', mark_indirect(op.read_text()))
+        baseline = {old_tci: compile_lab('asm-regs', 'tci.c', base), old_tcg: emit}
+        strings = {old_translate: rep, old_tcg: rep_emit}
+        jumps = {old_tci: compile_lab('indirect', 'tci.c', chained), old_op: jump}
+        archive('asm-regs', baseline)
+        archive('rep', {**baseline, **strings})
+        archive('indirect', {**baseline, **jumps})
+        archive('paths', {**strings, **jumps})
+        if profile:
+            from tci_profile import instrument_paths
+            archive('paths-profile', {
+                old_tcg: rep_emit, old_op: jump,
+                old_tci: compile_lab('paths-profile', 'tci.c', instrument_paths(chained)),
+                old_translate: compile_lab('rep-profile', 'translate.c', translator, extra + '-DN98_PATH_PROFILE ')})
+        return rules
+    elif arm64:
         from tci_arm64 import specialize
         base = sources['combined']
         sources = {'combined': base, 'asm': specialize(base, True, False),
@@ -230,7 +277,5 @@ def archives(out, inputs, objects, profile, arm64=False):
         replace = {old_tci: compile_lab(name, 'tci.c', contents)}
         if name != 'profile':
             replace[old_tcg] = emit
-        library = f'tci-lab/libNeo98-{name}.a'
-        rules += [f'build {library}: archive ' + ' '.join(replace.get(obj, obj) for obj in objects),
-                  f'default {library}']
+        archive(name, replace)
     return rules

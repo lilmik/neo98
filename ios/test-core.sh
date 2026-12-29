@@ -14,13 +14,13 @@ xcrun swiftc -import-objc-header mobile/core/Input.h ios/Neo98/RelativeMouse.swi
 for source in mobile/core/tests/test_*.cpp \
               ios/tests/test_mobile_charset.cpp ios/tests/test_dos_dbcs.cpp ios/tests/test_ddraw_rows.cpp ios/tests/test_indexed_surface.cpp \
               ios/tests/test_hardware_keyboard.cpp ios/tests/test_volume_keys.cpp ios/tests/test_simulator_window.cpp ios/tests/test_simulator_canvas.cpp \
-              ios/tests/test_cpu_*.cpp \
+              ios/tests/test_cpu_*.cpp ios/tests/tci_paths.cpp \
               tools/test_cpu_nested_run.cpp tools/test_cpu_code_flush.cpp \
               tools/test_cpu_self_patch.cpp tools/test_cpu_mixed_page.cpp tools/test_cpu_bound.cpp \
               tools/test_cpu_segment_load.cpp tools/test_cpu_page_rights.cpp tools/test_host_surface_pixels.cpp
 do
     test_name=$(basename "$source" .cpp)
-    xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -Isrc -Itools "$source" \
+    xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -Isrc -Itools -Ibuild/ios/macosx/unicorn/include "$source" \
         build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/$test_name"
     "$out/$test_name"
 done

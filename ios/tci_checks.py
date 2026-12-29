@@ -15,6 +15,7 @@ SOURCES = (
     'ios/tests/test_cpu_budget.cpp',
     'ios/tests/test_cpu_exit.cpp',
     'ios/tests/test_cpu_memory.cpp',
+    'ios/tests/tci_paths.cpp',
     'tools/test_cpu_nested_run.cpp',
     'tools/test_cpu_code_flush.cpp',
     'tools/test_cpu_self_patch.cpp',
@@ -30,7 +31,8 @@ def verify(lab: Path, libraries: dict[str, Path]) -> list[str]:
     """Compile each test once, then link and check it against every backend."""
     out = lab / 'checks'
     out.mkdir(parents=True, exist_ok=True)
-    includes = shlex.join([f'-I{ROOT / d}' for d in ('src', 'tools')]).replace('$', '$$')
+    includes = shlex.join([f'-I{ROOT / d}' for d in (
+        'src', 'tools', 'build/ios/macosx/unicorn/include')]).replace('$', '$$')
     # Several tests execute guest code inside assert(), so keep assertions enabled.
     ninja = [
         'rule compile',

@@ -137,7 +137,7 @@ static unsigned n98_select(const uint8_t *p, const uint8_t *end)
 '''
 
 
-def hot_handlers():
+def hot_handlers(chain=False):
     # Each group is a complete small Cartesian product. The operand tuple
     # selects a precompiled routine, independent of the guest program and PC.
     groups = {}
@@ -169,6 +169,11 @@ def hot_handlers():
                 groups.setdefault('sum', []).append((7, f'h{d} = (uint32_t)(h{d} + h{e});'))
                 groups.setdefault('imm', []).append((15,
                     f'h{d} += n98_u64(tb_ptr + 3); h{e} = (uint32_t)h{d};'))
+    if chain:
+        for d in range(4):
+            groups.setdefault('exit', []).append(('chain', f'env->eip = h{d};'))
+            groups.setdefault('cc_exit', []).append(('chain',
+                f'env->eip = h{d}; h{d} = n98_u32(tb_ptr + 9); env->cc_op = h{d};'))
     slots = 256
     enums, table, handlers = [], [], []
     for group, items in groups.items():
@@ -177,7 +182,9 @@ def hot_handlers():
         for index, (skip, body) in enumerate(items):
             label = f'n98_hot_{group}_{index}'
             table.append(f'        [N98_{group} + {index}] = &&{label},')
-            if skip is None:
+            if skip == 'chain':
+                handlers.append(f'        {label}: {{ {body} goto n98_chain; }}')
+            elif skip is None:
                 handlers.append(f'        {label}: {{ {body} N98_NEXT(); }}')
             else:
                 handlers.append(f'        {label}: {{ N98_FETCH({skip}); {body} N98_JUMP({skip}); }}')
@@ -185,8 +192,8 @@ def hot_handlers():
     return enum, '\n'.join(table), '\n'.join(handlers)
 
 
-def cache_registers(code):
-    enum, table, handlers = hot_handlers()
+def cache_registers(code, chain=False):
+    enum, table, handlers = hot_handlers(chain)
     code = once(code, 'handlers[256] = {', 'handlers[N98_SLOTS] = {\n' + table)
     marker = '    tcg_target_ulong regs[TCG_TARGET_NB_REGS];'
     code = once(code, marker, marker + '\n' + '\n'.join(
@@ -209,7 +216,11 @@ def cache_registers(code):
             continue
         parts[i] = label[0] + '            N98_SPILL();\n' + part[label.end():].replace('N98_NEXT();', 'N98_RESUME();')
     code = code[:start] + handlers + '\n' + ''.join(parts) + code[end:]
-    return code, _CACHE + enum + _SELECT
+    select = _SELECT
+    if chain:
+        from tci_indirect import SELECT_EXIT
+        select = once(select, '    switch (op) {', SELECT_EXIT + '    switch (op) {')
+    return code, _CACHE + enum + select
 
 
 def assembly_memory(code):
@@ -233,14 +244,14 @@ def assembly_memory(code):
     return code
 
 
-def specialize(code, assembly, registers):
+def specialize(code, assembly, registers, chain=False):
     start = code.index('#define N98_NEXT() do {')
     end = code.index('__attribute__((noinline))', start)
     code = code[:start] + '/* ARM64 dispatch */\n' + code[end:]
     if assembly:
         code = assembly_memory(code)
     if registers:
-        code, cache = cache_registers(code)
+        code, cache = cache_registers(code, chain)
     else:
         cache = '#define N98_PIN() ((void)0)\n'
     dispatch = _ASM_DISPATCH if assembly else _C_DISPATCH

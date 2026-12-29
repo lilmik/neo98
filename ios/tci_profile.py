@@ -3,6 +3,34 @@
 import re
 
 
+def instrument_paths(code):
+    from tci_variants import once
+    marker = '#include "exec/tb-hash.h"'
+    return once(code, marker, marker + _PATH_COUNTERS)
+
+
+_PATH_COUNTERS = r'''
+#define N98_PATH_PROFILE
+static uint64_t n98_attempts, n98_chained;
+uint64_t n98_skipped, n98_copied, n98_filled;
+
+static void __attribute__((destructor)) n98_write_paths(void)
+{
+    const char *path = getenv("NEO98_TCI_PROFILE");
+    if (!path || !*path) return;
+    FILE *out = fopen(path, "w");
+    if (!out) return;
+#define N98_COUNT(x) __atomic_load_n(&(x), __ATOMIC_RELAXED)
+    fprintf(out, "{\"lookups\":%" PRIu64 ",\"chained\":%" PRIu64
+            ",\"skipped_blocks\":%" PRIu64 ",\"copied_bytes\":%" PRIu64
+            ",\"filled_bytes\":%" PRIu64 "}\n", N98_COUNT(n98_attempts),
+            N98_COUNT(n98_chained), N98_COUNT(n98_skipped),
+            N98_COUNT(n98_copied), N98_COUNT(n98_filled));
+    fclose(out);
+}
+'''
+
+
 def instrument(code: str, extra_ops=()) -> str:
     """Profile the patched interpreter, including its predicted successors."""
     counters = _COUNTERS
