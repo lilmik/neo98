@@ -5,11 +5,19 @@ set -eu
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export NEO98_CPU=unicorn
-python3 ios/build_core.py macosx -j 3
+case "${NEO98_TCI_VARIANT:-TUNED}" in
+    TUNED) python3 ios/build_core.py macosx -j 3 --tci-tuned
+           core=build/ios/macosx/tci-lab/libNeo98-tuned.a ;;
+    PATHS) python3 ios/build_core.py macosx -j 3 --tci-paths
+           core=build/ios/macosx/tci-lab/libNeo98-paths.a ;;
+    DEFAULT) python3 ios/build_core.py macosx -j 3
+             core=build/ios/macosx/libNeo98Core.a ;;
+    *) echo 'Use TUNED, PATHS or DEFAULT for test-core.sh' >&2; exit 1 ;;
+esac
 out=build/ios/tests
 mkdir -p "$out"
 xcrun swiftc -import-objc-header mobile/core/Input.h ios/Neo98/RelativeMouse.swift \
-    ios/tests/test_relative_mouse.swift build/ios/macosx/libNeo98Core.a -lc++ -o "$out/test_relative_mouse"
+    ios/tests/test_relative_mouse.swift "$core" -lc++ -o "$out/test_relative_mouse"
 "$out/test_relative_mouse"
 for source in mobile/core/tests/test_*.cpp \
               ios/tests/test_mobile_charset.cpp ios/tests/test_dos_dbcs.cpp ios/tests/test_ddraw_rows.cpp ios/tests/test_indexed_surface.cpp \
@@ -21,14 +29,14 @@ for source in mobile/core/tests/test_*.cpp \
 do
     test_name=$(basename "$source" .cpp)
     xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -Isrc -Itools -Ibuild/ios/macosx/unicorn/include "$source" \
-        build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/$test_name"
+        "$core" -lz -framework Foundation -framework Metal -o "$out/$test_name"
     "$out/$test_name"
 done
 for test_name in test_registry_index test_exclusive_input
 do
     xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -DNEO98_RUNTIME_CONTENT \
         -DNEO98_NO_REGISTRY_IMAGE -Isrc -Itools "ios/tests/$test_name.cpp" \
-        build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/$test_name"
+        "$core" -lz -framework Foundation -framework Metal -o "$out/$test_name"
     "$out/$test_name"
 done
 build_display_test() {
@@ -37,7 +45,7 @@ build_display_test() {
     shift
     xcrun clang++ -std=c++17 -fobjc-arc -O2 -Wl,-dead_strip -DNEO98_MOBILE -DNEO98_RUNTIME_CONTENT \
         -DNEO98_NO_REGISTRY_IMAGE -Isrc -Itools -Iios/runtime "$source_file" "$@" \
-        build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal \
+        "$core" -lz -framework Foundation -framework Metal \
         -framework CoreVideo -framework IOSurface -framework CoreGraphics -framework ImageIO -o "$target"
 }
 build_display_test test_metal_display
@@ -45,11 +53,11 @@ build_display_test test_metal_display
 build_display_test test_metal_dxt
 "$out/test_metal_dxt"
 xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -Isrc -Itools tools/test_d3d_compressed_cube_metal.cpp \
-    build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/test_mobile_cube"
+    "$core" -lz -framework Foundation -framework Metal -o "$out/test_mobile_cube"
 NEO98_METAL_DECODE_DXT=1 "$out/test_mobile_cube" > "$out/mobile-cube.log"
 tail -1 "$out/mobile-cube.log"
 xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -Isrc -Itools tools/test_metal_passes.cpp \
-    build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/test_mobile_passes"
+    "$core" -lz -framework Foundation -framework Metal -o "$out/test_mobile_passes"
 "$out/test_mobile_passes" merged
 
 # An installed system is optional. Mount a disposable copy, including its
@@ -63,7 +71,7 @@ if [ -n "${NEO98_TEST_DRIVE:-}" ]; then
     # screen, GPU or speaker adapters.
     xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -DNEO98_RUNTIME_CONTENT \
         -DNEO98_NO_REGISTRY_IMAGE mobile/runtime/tests/test_outputs.cpp \
-        build/ios/macosx/libNeo98Core.a -lz \
+        "$core" -lz \
         -o "$out/test_outputs"
     python3 - "$NEO98_TEST_DRIVE" "$out/test_display_session" <<'PY'
 from pathlib import Path

@@ -25,6 +25,9 @@ final class WindowsWorker: @unchecked Sendable {
         case reboot
         #if NEO98_DEVICE_TESTING
         case completedBenchmark
+        #if targetEnvironment(simulator)
+        case trialStart(TimeInterval)
+        #endif
         #endif
     }
 
@@ -149,6 +152,19 @@ final class WindowsWorker: @unchecked Sendable {
             let path = FileManager.default.temporaryDirectory.appendingPathComponent("3DMark.log").path
             neo98_mark_begin(path, ProcessInfo.processInfo.arguments.contains("--test-default") ? 0 : 1)
             afterPump = neo98_mark_tick
+        }
+        #endif
+        #if NEO98_DEVICE_TESTING && targetEnvironment(simulator)
+        if drive != machine.drive && inspect && program == "C:\\WINDOWS\\EXPLORER.EXE" &&
+           ProcessInfo.processInfo.arguments.contains("--test-browser-bench") {
+            do {
+                try Data(SimulatorTrial.page.utf8).write(to: drive.appendingPathComponent("N98CPU.HTM"),
+                                                        options: .withoutOverwriting)
+            } catch {
+                publish(.stopped("无法写入浏览器测试页"))
+                return
+            }
+            publish(.trialStart(ProcessInfo.processInfo.systemUptime))
         }
         #endif
         let started = autoreleasepool {

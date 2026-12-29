@@ -107,6 +107,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     deinit { n98_host_destroy(host) }
 
     #if NEO98_DEVICE_TESTING
+    #if targetEnvironment(simulator)
+    private var trial: SimulatorTrial?
+    #endif
     private let testRun = ProcessInfo.processInfo.environment["NEO98_TEST_RUN"].flatMap { value in
         UUID(uuidString: value) == nil ? nil : value
     }
@@ -392,6 +395,16 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             volume = ["level": Int(level), "muted": muted]
             channel.invokeMethod("volume", arguments: volume)
         #if NEO98_DEVICE_TESTING
+        #if targetEnvironment(simulator)
+        case .trialStart(let time):
+            if let run = testRun, let worker, Machine.installed().count == 1,
+               let path = programPath("retrozilla") {
+                trial = SimulatorTrial(run: run, worker: worker, start: time)
+                if let trial {
+                    Task { await trial.measure(path) }
+                }
+            }
+        #endif
         case .completedBenchmark:
             UIApplication.shared.isIdleTimerDisabled = false
             report("benchmark-ended")
@@ -400,6 +413,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         case .frame(let size, let description, let hint):
             engine.textureRegistry.textureFrameAvailable(textureID)
             #if NEO98_DEVICE_TESTING
+            #if targetEnvironment(simulator)
+            trial?.frame(size, description)
+            #endif
             if let start = demoStart, ready, size == CGSize(width: 1024, height: 768), demoFrames.count < 8192 {
                 demoFrames.append(ProcessInfo.processInfo.systemUptime - start)
             }
@@ -424,10 +440,14 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             syncSimulatorWindow()
             #endif
             #if NEO98_DEVICE_TESTING
+            #if targetEnvironment(simulator)
+            trial?.shell = true
+            #endif
             report("ready")
             if ProcessInfo.processInfo.arguments.contains("--test-programs") {
                 Task { await self.checkPrograms() }
-            } else if !ProcessInfo.processInfo.arguments.contains("--test-mark") {
+            } else if !ProcessInfo.processInfo.arguments.contains("--test-mark") &&
+                        !ProcessInfo.processInfo.arguments.contains("--test-browser-bench") {
                 testFrame(after: 3.0)
             }
             #endif

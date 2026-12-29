@@ -33,8 +33,8 @@ INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPo
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
 SWIFT_OBJC_BRIDGING_HEADER = Neo98/Bridge.h
-// Only explicit experimental builds link a different ARM64 interpreter.
-NEO98_TCI_VARIANT = DEFAULT
+// Keep DEFAULT as the explicit legacy TCI setting for existing build scripts.
+NEO98_TCI_VARIANT = TUNED
 NEO98_CORE_DEFAULT = libNeo98Core.a
 NEO98_CORE_COMBINED = tci-lab/libNeo98-combined.a
 NEO98_CORE_ASM = tci-lab/libNeo98-asm.a

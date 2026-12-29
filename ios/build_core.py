@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -110,6 +111,15 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
                           paths=tci_paths, tuned=tci_tuned)
     Path('build.ninja').write_text('\n'.join(ninja) + '\n')
     subprocess.run(['ninja', '-j', str(jobs), '-k', '8'], check=True)
+    if tci_tuned and sdk != 'macosx':
+        # All threaded targets are labels within one function. Bound the
+        # entire object text so a changed code layout fails at build time,
+        # before any signed 16-bit handler displacement can overflow.
+        sections = xcrun(sdk, 'size', '-m', 'tci-lab/tuned.c.o')
+        sizes = re.findall(r'Section \(__TEXT, __text\):\s*(\d+)', sections)
+        if len(sizes) != 1 or not 0 < int(sizes[0]) <= 32768:
+            raise RuntimeError('Cannot verify TUNED handler offsets. Check the compiler layout '
+                               'or build with NEO98_TCI_VARIANT=DEFAULT for legacy TCI.')
 
 
 if __name__ == '__main__':
