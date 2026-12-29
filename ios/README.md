@@ -150,6 +150,24 @@ Windows 程序通过 Winsock 和 WSOCK2.VXD 使用与 Mac 版共用的 [POSIX �
 
 解释器还对十种常见的相邻操作直接分派。例如，64 位寄存器加法后紧接着 32 位零扩展时，直接进入相应处理程序。每条操作仍按原顺序执行，保留访存、异常和指令预算语义。这项改动不生成可执行代码。
 
+### TCI 快速验证
+
+在 Apple 芯片 Mac 的仓库根目录运行。首次会构建移动核心和测试程序，后续由 Ninja 增量编译。日常检查只需要第一条命令，不需要 Windows、游戏、模拟器或真机。
+
+```sh
+python3 ios/benchmark_tci.py --quick
+python3 ios/benchmark_tci.py --rounds 12 --scale 3 --verify --profile
+python3 ios/benchmark_tci.py --drive /path/to/system/C
+```
+
+- `--quick` 对四个版本分别运行八项 CPU 回归和五个短程序。校验失败会返回非零状态。单轮计时受调频影响，只用于发现明显异常。
+- 第二条命令用于决定是否保留优化。四轮为一组轮换运行次序，比较同轮相同工作量的线程 CPU 时间。计数器在单独的程序中运行，固定使用一倍工作量。详见[实验方法](PERFORMANCE.md#tci-执行实验)和[测量记录](TEST-RESULTS.md#tci-对照结果)。
+- `--drive` 额外在每个版本的临时系统副本中执行下节的桌面与附件流程，需要可用的 Metal 设备。加 `--profile` 可单独统计桌面字节码。两者都不会更改原 C 盘。
+
+输出在 `build/ios/tci-lab/`。快速检查写入 `smoke.json`，正式对照写入 `results.json`，包含每轮 CPU 时间、墙钟时间、校验值和汇总。计数文件为 `profile.json` 和 `fusion-profile.json`。可选的系统测试写入 `system.json` 和 `system-profile.json`。再次执行同种测试会更新相应文件。
+
+在需要交叉编译时运行 `python3 ios/build_core.py iphoneos --tci-lab` 或 `python3 ios/build_core.py iphonesimulator --tci-lab`。实验库单独放在 `build/ios/<SDK>/tci-lab/`，文件名为 `libNeo98-super.a`、`libNeo98-tcti.a` 和 `libNeo98-combined.a`。现有 Xcode 工程继续链接默认的 `libNeo98Core.a`。
+
 ### 系统级性能测试
 
 可在 Apple 芯片 Mac 上分别测量移动版核心的运行耗时和字节码生成耗时。请使用已关机、已安装附件的 C 盘，指定尚不存在的输出目录。每次测试都复制 C 盘及同级注册表，依次启动两次 Windows。第一轮包含首次挂载，第二轮在本进程重新创建会话。每轮启动记事本两次，检查两次横竖屏往返，再启动计算器、画图和写字板。

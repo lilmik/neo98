@@ -33,6 +33,25 @@
 3. [Metal 编码](../tools/host_metal.mm)跟踪管线、深度模板、采样器、纹理、顶点缓冲和两个公共参数块。只跳过当前编码器里内容相同的设置。部分清除和 Glide 也会改写槽位，结束通道要清空记录。参考 [Flutter Impeller](https://github.com/flutter/flutter/blob/adc901062556672b4138e18a4dc62a4be8f4b3c2/engine/src/flutter/impeller/renderer/backend/metal/pass_bindings_cache_mtl.mm#L13-L117) 和 [Dolphin 的 Metal 状态管理](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/VideoBackends/Metal/MTLStateTracker.mm#L675-L760)。
 4. 给每张已上传纹理的源地址、各级 mip 和立方体各面建立反向索引。CPU 写入、GPU 回读或拷贝只查关联对象，释放内存时按区间清理。相同地址可能有多个使用者，句柄还需区分所属进程。[Dolphin](https://github.com/dolphin-emu/dolphin/blob/master/Source/Core/VideoCommon/TextureCacheBase.cpp#L2444-L2464) 和 [PPSSPP](https://github.com/hrydgard/ppsspp/blob/master/GPU/Common/TextureCacheCommon.cpp#L475-L484) 也用地址缩小搜索范围。索引本身占内存，频繁创建销毁纹理的场景要同时观察更新成本。
 
+## TCI 执行实验
+
+[UTM SE](https://github.com/utmapp/UTM) 也采用线程化解释器。这里的 TCTI 是基于 Neo98 当前 Unicorn 字节码的独立原型，线程化指连续跳转到预编译的处理程序，整个循环仍在同一线程执行。
+
+[一键复测](README.md#tci-快速验证) · [结果与限制](TEST-RESULTS.md#tci-对照结果) · [变体生成器](tci_variants.py)
+
+[字节码统计](tci_profile.py)记录动态执行次数。原有十条直接跳转会绕过主分派，这些跳转在命中处单独计数。分支、客户机内存访问、调用、退出和预算检查截断相邻序列。三元组表最多有 32,768 个槽，发生冲突而漏记的次数计入 `missing_triples`。二元组与三元组可能重叠，实际融合次数单独用带统计的融合版核对。
+
+| 版本 | 改动 |
+| --- | --- |
+| `tci` | 当前发布路径，保留已有的寄存器、访存、预算和分派优化。 |
+| `super` | 重定位结束后检查操作长度和寄存器依赖，匹配加载加立即数再零扩展、加法再零扩展、32 位立即数写入后存储。只标记首条指令，保留中间寄存器写回和后继入口。 |
+| `tcti` | 直接线程化原型。把每个两字节操作头替换成相对预编译处理程序的有符号偏移，执行时直接跳转。十条原有的预测路径按偏移比较，字节码占用不增加。 |
+| `combined` | 先匹配静态组合，再编码处理程序的偏移。 |
+
+实验沿用已打补丁的移动核心。客户机内存访问、内存访问后的退出检查、辅助函数、异常 PC 和块跳转槽保持原有位置。所有处理程序都在构建时编译，运行时只更新数据。偏移仅在当前进程中有效，不能保存到系统包。原型要求 ARM64 Release 构建，处理程序间的相对偏移必须能用有符号 16 位表示。越界会终止实验以免误报结果，正式启用前需要添加安全回退。
+
+[五个短程序](tests/benchmark_tci_quick.cpp)在同一个 CPU 实例中依次执行，各自先热身 4,096 次。只对一次 `Run` 计时，寄存器、零标志位和整页内存核对在计时区外。吞吐变化按同轮对照耗时除以候选耗时再减一。综合值先在每一轮对五个比值取几何平均，再跨轮取中位数。短程序侧重缓存命中后的执行，不含完整系统的冷启动、窗口绘制和显示等待。
+
 ## 仍值得验证的方案
 
 ### 1. 按资源同步 CPU 和 GPU

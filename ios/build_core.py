@@ -24,7 +24,9 @@ def xcrun(sdk, *args):
     return subprocess.check_output(['xcrun', '--sdk', sdk, *args], text=True).strip()
 
 
-def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False):
+def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False, tci_lab=False):
+    if tci_lab and (core_only or profile_demo or profile_system):
+        raise ValueError('The TCI lab requires an uninstrumented full core')
     if (profile_demo or profile_system) and (sdk != 'macosx' or core_only or (profile_demo and profile_system)):
         raise ValueError('Choose one profiler and the full macosx mobile runtime')
     out = OUT / sdk
@@ -48,6 +50,7 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
     def escape(path):
         return str(path).replace('$', '$$').replace(' ', '$ ').replace(':', '$:')
     objects = []
+    lab_inputs = {}
     device_tests = sdk in ('iphoneos', 'iphonesimulator') and os.getenv('NEO98_DEVICE_TESTS') == 'YES'
     def compile_one(src, group, options):
         if profile_system and group == 'x86' and src.name in ('translate-all.c', 'tci.c'):
@@ -71,6 +74,8 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
         objects.append(obj)
         cc = 'clang++' if src.suffix in ('.cpp', '.mm') else 'clang'
         flags = shlex.join(common + options).replace('$', '$$')
+        if tci_lab and group == 'x86' and src.name in ('tci.c', 'tcg.c'):
+            lab_inputs[src.name] = (src, obj, flags)
         ninja.extend([f'build {obj}: compile {escape(src)}', f'  cc = /usr/bin/{cc}', f'  flags = {flags}'])
 
     compile_one(ROOT/'src/fiber_aarch64.S', 'runtime', [])
@@ -92,6 +97,9 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
     if profile_system:
         library = 'libNeo98System.a'
     ninja += [f'build {library}: archive ' + ' '.join(objects), f'default {library}']
+    if tci_lab:
+        from tci_variants import archives
+        ninja += archives(out, lab_inputs, objects, profile=sdk == 'macosx')
     Path('build.ninja').write_text('\n'.join(ninja) + '\n')
     subprocess.run(['ninja', '-j', str(jobs), '-k', '8'], check=True)
 
@@ -103,5 +111,6 @@ if __name__ == '__main__':
     parser.add_argument('--core-only', action='store_true')
     parser.add_argument('--profile-demo', action='store_true', help='separate macOS demo measurement library')
     parser.add_argument('--profile-system', action='store_true', help='separate macOS system measurement library')
+    parser.add_argument('--tci-lab', action='store_true', help='also build isolated non-JIT experiment libraries')
     args = parser.parse_args()
-    build(args.sdk, args.jobs, args.core_only, args.profile_demo, args.profile_system)
+    build(args.sdk, args.jobs, args.core_only, args.profile_demo, args.profile_system, args.tci_lab)
