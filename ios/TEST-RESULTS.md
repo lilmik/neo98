@@ -2,6 +2,15 @@
 
 2026 年 12 月 29 日 · [构建指南](README.md) · [性能排查](PERFORMANCE.md) · [真机安装与复测](DEVICE.md)
 
+## 12 月 29 日 · 模拟器长按左键
+
+Device Hub 只连接模拟触屏时，Mac 左键会以手指事件到达 Flutter。旧版 Windows 画面在 500 毫秒后把静止的单点按压转换为右键。现在模拟器将这种输入保持为左键，直到松开或取消。带鼠标按键的输入仍直接使用原始按键。实体 iPad 的手指手势保持原样。
+
+- 在原 iPadOS 18 模拟器上运行 [testSimulatedMouseButtons](Neo98UITests/Neo98UITests.swift)。Win98 桌面空白处按住 0.9 秒后仍在桌面，点竖屏触控板的右键才出现菜单，按 Esc 返回桌面。测试通过。
+- 接着在 Device Hub 开启 **Simulate Trackpad or Mouse**，确认接入了鼠标设备，系统使用绝对坐标，应用锁定偏好为 `Unlocked`。这个检查没有模拟远程客户端的实体按键。
+- Flutter 静态分析及 37 项测试通过。包括左键按住后拖动、按压取消、切换分辨率时释放按钮、双指缩放、右键只触发一次。需要模拟实体 iPad 手势的触屏测试显式使用 `--test-touchscreen`。
+- 模拟器 Debug 和未签名真机 Release 均构建通过。只更新了模拟器。
+
 ## 12 月 29 日 · 模拟器指针保护
 
 在 iPadOS 18 模拟器上，普通点击没有触发 Neo98 的捕获请求。UIKit 记录的锁定偏好为 `Unlocked`，系统使用绝对坐标。该偏好与场景的 [实际锁定状态](https://developer.apple.com/videos/play/wwdc2020/10094/?time=505) 是两个值。仅凭这些记录无法判断远程桌面或 Device Hub 是否停止转发移动事件。

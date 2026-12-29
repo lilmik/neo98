@@ -75,9 +75,10 @@ final class Neo98UITests: XCTestCase {
         display.coordinate(withNormalizedOffset: CGVector(dx: x / 800, dy: y / 600))
     }
 
-    private func launchDesktop(disposable: Bool = false) {
+    private func launchDesktop(disposable: Bool = false, touchscreen: Bool = false) {
         app.launchArguments = ["--test-inspect", "--test-classic", "--test-start"]
         if disposable { app.launchArguments.append("--test-copy") }
+        if touchscreen { app.launchArguments.append("--test-touchscreen") }
         app.launch()
         waitForWindow("Progman")
     }
@@ -633,7 +634,7 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testMines() throws {
-        launchDesktop()
+        launchDesktop(touchscreen: true)
         openProgram("desktop.mines", group: "games")
         wait(display, for: "Minesweeper") { item in
             guard let title = item.value as? String else { return false }
@@ -833,8 +834,25 @@ final class Neo98UITests: XCTestCase {
         checkProgram("outlook", group: "office", names: ["Outlook", "配置文件"], timeout: 60)
     }
 
-    func testContextMenu() {
+    #if targetEnvironment(simulator)
+    func testSimulatedMouseButtons() {
         launchDesktop()
+        XCUIDevice.shared.orientation = .portrait
+        let right = element("desktop.mouse2")
+        wait(right, for: "explicit right button") { $0.isHittable }
+        waitForWindow("Progman", settle: 4)
+        // Device Hub's default Mac click arrives as a finger contact.
+        point(500, 290).press(forDuration: 0.9)
+        waitForWindow("Progman", settle: 0.6)
+        right.tap()
+        waitForWindow("#32768", settle: 0.3)
+        element("desktop.key.27").tap()
+        waitForWindow("Progman")
+    }
+    #endif
+
+    func testContextMenu() {
+        launchDesktop(touchscreen: true)
         // Progman exists before Explorer finishes its first logon.
         wait(element("desktop.programs"), for: "running shell") { $0.isEnabled }
         waitForWindow("Progman", settle: 4)

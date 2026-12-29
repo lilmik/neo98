@@ -155,6 +155,7 @@ class RuntimeModel extends ChangeNotifier {
   String active = '', window = '', stopped = '', error = '';
   bool halfWidth = false;
   bool supportsPointerLock = true;
+  bool touchAsMouse = false;
   bool capturing = false, pointerLocked = false;
   bool portrait = false;
   bool loaded = false,
@@ -256,6 +257,9 @@ class RuntimeModel extends ChangeNotifier {
     ready = data['ready'] == true;
     stopped = data['stopped'] as String? ?? '';
     _flags = (data['test'] as List? ?? []).cast<String>();
+    // Touchscreen UI tests exercise the physical iPad gesture policy.
+    touchAsMouse =
+        data['touchAsMouse'] == true && !_flags.contains('--test-touchscreen');
     if (_flags.contains('--test-classic')) resolution = Resolution.classic;
     if (_flags.contains('--test-default')) resolution = Resolution.standard;
     if (_flags.contains('--test-native')) resolution = Resolution.native;

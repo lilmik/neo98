@@ -39,6 +39,8 @@ flutter test --reporter expanded
 
 完整状态中，`machines` 是 `id, title, language, bytes` 记录列表，`panel` 是按长、短边排列的屏幕物理像素，`resolution` 是设置键。`active` 是当前挂载的系统 ID，空字符串表示尚未挂载。`programs` 只列出当前系统中存在的程序 ID。`texture` 是平台注册的整数纹理 ID，未注册时为 −1。`width` 和 `height` 是实际画面像素。`paused`、`ready`、`halfWidth` 为布尔值，`stopped` 是结束原因字符串，`window` 供测试探针使用。
 
+宿主把鼠标点击模拟为触屏事件时，完整状态可设置 `touchAsMouse: true`。Windows 画面内的单点按住会保持左键，松开或取消时释放。普通触屏宿主默认保留手指长按右键。该设置与指针锁定能力相互独立，带有鼠标按键掩码的鼠标事件始终按原按键处理。
+
 50% 档在 iPad 上根据方向调整桌面。横屏使用面板长、短边的一半，竖屏宽度取短边的一半并按 4∶3 取整。画面贴在状态栏下方，占满可用宽度。触摸坐标始终取自当前已发布的图像尺寸。固定档和基准测试维持启动尺寸。
 
 [竖屏键盘与触控板](lib/portrait_controls.dart) 和触摸屏共用同一会话。系统库按机器的 `elementalArts` 字段提供可选的游戏入口。`startupProgram` 标识当前会话直接启动的程序。显示路径由宿主统一选择。

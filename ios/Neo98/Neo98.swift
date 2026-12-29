@@ -188,6 +188,11 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             "ready": ready, "paused": paused, "stopped": stopped ?? "", "window": frameDescription ?? "",
             "halfWidth": halfWidth, "supportsPointerLock": GuestWindow.supportsPointerLock
         ]
+        #if targetEnvironment(simulator)
+        // Device Hub can present a Mac click as a direct finger contact.
+        // This is independent of whether the host allows pointer locking.
+        info["touchAsMouse"] = true
+        #endif
         #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
         info["test"] = ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--test-") }
         #endif

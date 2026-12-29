@@ -610,6 +610,8 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     // The selected desktop defines the monitor. Games may switch scanout
     // modes, but that must never resize the toolbar, keys or trackpad.
     final output = model.desktopSize;
+    final gestures =
+        model.touchAsMouse ? '按住左键拖动    Shift + F10 打开菜单' : '轻点左键    长按右键';
     return AnnotatedRegion<SystemUiOverlayStyle>(
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
@@ -704,7 +706,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                         child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                                '${Resolution.dimensions(output)}    ·    轻点左键    长按右键    双指缩放与平移',
+                                '${Resolution.dimensions(output)}    ·    $gestures    双指缩放与平移',
                                 style: const TextStyle(
                                     color: Color(0xffbdd1d6), fontSize: 12)))),
                 ]);
@@ -800,7 +802,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
   Offset _offset = Offset.zero, _anchor = Offset.zero, _start = Offset.zero;
   bool _drag = false, _multi = false, _right = false;
   int? _mouse;
-  Timer? _longPress, _release;
+  Timer? _hold, _release;
   Offset? _pressed;
 
   Rect get _fitted {
@@ -853,18 +855,25 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (_mouse != null) return;
     _up();
     _touches[e.pointer] = e.localPosition;
-    _longPress?.cancel();
+    _hold?.cancel();
     if (_touches.length == 1) {
       _start = e.localPosition;
       _drag = _right = _multi = false;
       if (!rect.contains(_start)) return;
       _send(_start, 0);
-      _longPress = Timer(const Duration(milliseconds: 500), () {
-        if (_touches.length == 1 && !_drag && !_multi) {
+      if (widget.model.touchAsMouse) {
+        // Defer only until this touch packet is complete. A simulated
+        // two-finger pinch can then cancel the press before Windows sees it.
+        _hold = Timer(Duration.zero, () {
+          _drag = true;
+          _send(_start, 1);
+        });
+      } else {
+        _hold = Timer(const Duration(milliseconds: 500), () {
           _right = true;
           _click(_start, 2);
-        }
-      });
+        });
+      }
     } else if (_touches.length == 2) {
       _multi = true;
       final p = _touches.values.toList();
@@ -897,7 +906,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
     }
     if (_right || !rect.contains(_start)) return;
     if (!_drag && (e.localPosition - _start).distance > 5) {
-      _longPress?.cancel();
+      _hold?.cancel();
       _drag = true;
       _send(_start, 1);
     }
@@ -914,7 +923,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
       return;
     }
     if (_touches.remove(e.pointer) == null) return;
-    _longPress?.cancel();
+    _hold?.cancel();
     if (_multi || _right) return;
     if (_drag) {
       _send(e.localPosition, 0);
@@ -925,7 +934,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
 
   @override
   void dispose() {
-    _longPress?.cancel();
+    _hold?.cancel();
     _up();
     super.dispose();
   }
@@ -939,7 +948,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
         }
         if (_area != constraints.biggest || _picture != widget.model.frame) {
           // Never complete a tap at an unrelated location after a mode switch.
-          _longPress?.cancel();
+          _hold?.cancel();
           _release?.cancel();
           _touches.clear();
           _mouse = null;

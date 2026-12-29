@@ -740,10 +740,114 @@ void main() {
   });
 
   testWidgets(
+      'simulated finger holds and drags stay left until the button is released',
+      (t) async {
+    final fake = FakePort();
+    fake.state['supportsPointerLock'] = false;
+    fake.state['touchAsMouse'] = true;
+    final port = await show(t, desktop: true, fake: fake);
+    expect(find.textContaining('长按右键'), findsNothing);
+    final center = t.getCenter(find.byType(Texture));
+    final press = await t.startGesture(center);
+    await t.pump(const Duration(milliseconds: 20));
+    expect(port.args('pointer').last, [400, 300, 1]);
+    await t.pump(const Duration(milliseconds: 900));
+    expect(port.args('pointer'), [
+      [400, 300, 0],
+      [400, 300, 1]
+    ]);
+    await press.moveBy(const Offset(40, 20));
+    final drag = port.args('pointer').last as List;
+    expect(drag[0], greaterThan(400));
+    expect(drag[1], greaterThan(300));
+    expect(drag.last, 1);
+    await press.up();
+    await t.pump(const Duration(seconds: 1));
+    expect(port.args('pointer').last, [drag[0], drag[1], 0]);
+    final cancel = await t.startGesture(center);
+    await t.pump(const Duration(milliseconds: 650));
+    await cancel.cancel();
+    await t.pump(const Duration(seconds: 1));
+    expect((port.args('pointer').last as List).last, 0);
+    expect(port.args('pointer').map((e) => (e as List).last),
+        [0, 1, 1, 0, 0, 1, 0]);
+    expect(port.args('capture'), isEmpty);
+  });
+
+  testWidgets(
+      'a display mode change releases a simulated hold without a later click',
+      (t) async {
+    final fake = FakePort();
+    fake.state['touchAsMouse'] = true;
+    final port = await show(t, desktop: true, fake: fake);
+    final contact = await t.startGesture(t.getCenter(find.byType(Texture)));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('pointer').last, [400, 300, 1]);
+    await port.callback!('frame', {'width': 640, 'height': 480});
+    await t.pump();
+    expect(port.args('trackpad'), [
+      [0, 0, 0]
+    ]);
+    await contact.up();
+    await t.pump(const Duration(seconds: 1));
+    expect(port.args('pointer'), [
+      [400, 300, 0],
+      [400, 300, 1]
+    ]);
+  });
+
+  testWidgets('touchscreen fixtures retain physical iPad long press behavior',
+      (t) async {
+    final fake = FakePort();
+    fake.state['supportsPointerLock'] = false;
+    fake.state['touchAsMouse'] = true;
+    fake.state['test'] = ['--test-touchscreen'];
+    final port = await show(t, desktop: true, fake: fake);
+    expect(find.textContaining('长按右键'), findsOneWidget);
+    await t.longPressAt(t.getCenter(find.byType(Texture)));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('pointer').map((e) => (e as List).last), [0, 2, 0]);
+    expect(port.args('capture'), isEmpty);
+  });
+
+  testWidgets(
+      'simulated pinch does not click and a real right click fires once',
+      (t) async {
+    final fake = FakePort();
+    fake.state['touchAsMouse'] = true;
+    final port = await show(t, desktop: true, fake: fake);
+    final picture = find.byType(Texture);
+    final center = t.getCenter(picture), width = t.getSize(picture).width;
+    final a = await t.startGesture(center - const Offset(50, 0), pointer: 1);
+    final b = await t.startGesture(center + const Offset(50, 0), pointer: 2);
+    await a.moveBy(const Offset(-50, 0));
+    await b.moveBy(const Offset(50, 0));
+    await t.pump(const Duration(seconds: 1));
+    expect(t.getSize(picture).width, closeTo(width * 2, .01));
+    await a.up();
+    await b.up();
+    expect(port.args('pointer').map((e) => (e as List).last), everyElement(0));
+    final mouse = await t.createGesture(
+        kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await mouse.addPointer(location: center);
+    final start = port.args('pointer').length;
+    await mouse.down(center);
+    await t.pump(const Duration(seconds: 1));
+    await mouse.up();
+    await t.pump(const Duration(milliseconds: 200));
+    expect(port.args('pointer').sublist(start), [
+      [400, 300, 2],
+      [400, 300, 0]
+    ]);
+    await mouse.removePointer();
+  });
+
+  testWidgets(
       'simulator captures only the keyboard and never suppresses the mouse',
       (t) async {
     final fake = FakePort();
     fake.state['supportsPointerLock'] = false;
+    fake.state['touchAsMouse'] = true;
     final port = await show(t, desktop: true, fake: fake);
     final center = t.getCenter(find.byType(Texture));
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
