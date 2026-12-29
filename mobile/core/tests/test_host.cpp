@@ -103,6 +103,30 @@ int main() {
     assert(send("key", {37, 0}) && queue.kind == N98SessionGameKey);
     assert(send("key", {37, 1}) && queue.kind == N98SessionKey && queue.flags == 1);
     n98_host_destroy(host);
+
+    // D is a machine-local sibling. It can supply games, never implicitly
+    // replace an application under WINDOWS, and never follow a drive link.
+    const auto c = drive / "C", d = drive / "D";
+    fs::create_directories(c / "Elemarts");
+    fs::create_directory_symlink(drive, d);
+    assert(!n98_has_elemental_arts(c.c_str()));
+    fs::remove(d);
+    fs::create_directories(d / "EKD");
+    fs::create_directories(d / "WINDOWS");
+    std::ofstream(d / "WINDOWS/CALC.EXE") << "calc";
+    std::ofstream(d / "EKD/REKO3.COM") << "dos";
+    fs::rename(drive / "Elemarts", d / "Elemarts");
+    assert(n98_has_elemental_arts(c.c_str()));
+    host = n98_host_create();
+    assert(n98_host_start(host, "B", c.c_str(), 820, 615, "elemarts") == N98BootNew);
+    assert(string_view(n98_host_boot_path(host)) == R"(D:\Elemarts\FT.exe)");
+    assert(n98_host_add_program(host, "elemarts", "Elemarts/FT.exe"));
+    assert(string_view(n98_host_program_path(host, "elemarts")) == n98_host_boot_path(host));
+    assert(n98_host_add_program(host, "ekd", "D:/EKD/REKO3.COM"));
+    assert(string_view(n98_host_program_path(host, "ekd")) == R"(D:\EKD\REKO3.COM)");
+    for (auto path : {"WINDOWS/CALC.EXE", "D:/", "D://EKD/REKO3.COM", "D:/../D/EKD/REKO3.COM"})
+        assert(!n98_host_add_program(host, "bad", path));
+    n98_host_destroy(host);
     fs::remove_all(drive);
 
     int width, height;

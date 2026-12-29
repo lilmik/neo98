@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_ansi.h"
+#include "win98_text_profile.h"
 #include "dialog_template.h"
 namespace DialogResource
 {
@@ -39,7 +40,7 @@ struct Reader
         if (at > size)
             valid = false;
     }
-    unsigned String(char *out, unsigned capacity)
+    unsigned String(char *out, unsigned capacity, bool control = false)
     {
         if (!capacity)
         {
@@ -53,7 +54,7 @@ struct Reader
         unsigned n = 0;
         while (valid && word)
         {
-            const unsigned code = Win98Ansi::Active() ? Win98Ansi::dbcs.Narrow(word) : word < 256 ? word : '?';
+            const unsigned code = Win98Text::TemplateCode(word, control);
             if (!Win98Ansi::Append(out, capacity, n, code))
             {
                 valid = false;
@@ -133,7 +134,7 @@ bool Template::Parse(const unsigned char *data, unsigned length)
         item.height = r.Signed();
         item.id = extended_template ? r.Long() : r.Word();
         item.class_id = r.String(item.klass, sizeof item.klass);
-        item.title_id = r.String(item.title, sizeof item.title);
+        item.title_id = r.String(item.title, sizeof item.title, true);
         unsigned extra = r.Word();
         if (extra)
         {

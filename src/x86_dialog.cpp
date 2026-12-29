@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dialog_template.h"
+#include "win98_text_profile.h"
 #include "win98_indirect_dialog.h"
 #include "win98_dialog_dispatch.h"
 #include "x86_app.h"
@@ -8,6 +9,34 @@
 #include <string.h>
 namespace X86
 {
+// Localized labels can be wider than the Japanese dialog units. Use only
+// unused space to the right of a single-line SS_LEFT, keeping the original
+// layout if the label would run into another control or the dialog edge.
+static void FitControlLabels(DialogResource::Template &dialog, unsigned dc, int xunit, int yunit)
+{
+    for (unsigned i = 0; i < dialog.count; ++i)
+    {
+        auto &item = dialog.items[i];
+        if (item.class_id != 0x82 || (item.style & 0x1f) || !(item.style & 0x10000000) ||
+            item.title_id || !*item.title || strpbrk(item.title, "\r\n&")) continue;
+        Gdi::SIZE size{};
+        Gdi::GetTextExtentPoint32A(dc, item.title, strlen(item.title), &size);
+        if (size.cx <= Win98Dialog::Scale(item.width, xunit, 4) ||
+            size.cy > Win98Dialog::Scale(item.height, yunit, 8)) continue;
+        int edge = dialog.width;
+        for (unsigned j = 0; j < dialog.count; ++j)
+        {
+            const auto &other = dialog.items[j];
+            if (other.x > item.x && other.x < edge && other.y < item.y + item.height &&
+                other.y + other.height > item.y) edge = other.x;
+        }
+        // Round up to the first DLU that covers the measured pixel width.
+        const int width = (size.cx * 4 - 2 + xunit - 1) / xunit;
+        if (Win98Dialog::Scale(item.x, xunit, 4) + Win98Dialog::Scale(width, xunit, 4) <=
+            Win98Dialog::Scale(edge, xunit, 4)) item.width = width;
+    }
+}
+
 unsigned Application::IndirectDialogApi(ApiName name, const unsigned *a)
 {
     const bool modal = API_IS(name,"DialogBoxIndirectParamA");
@@ -283,9 +312,11 @@ unsigned Application::CreateDialogTemplate(const unsigned char *data, unsigned l
     Gdi::TEXTMETRICA metrics = {};
     Gdi::GetTextExtentPoint32A(dc, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 52, &extent);
     Gdi::GetTextMetricsA(dc, &metrics);
+    unsigned xunit = (extent.cx / 26 + 1) / 2, yunit = metrics.tmHeight;
+    if (Win98Text::active == Win98Text::Profile::Big5WithSjis && xunit && yunit)
+        FitControlLabels(*definition, dc, xunit, yunit);
     Gdi::SelectObject(dc, old);
     User::ReleaseDC(0, dc);
-    unsigned xunit = (extent.cx / 26 + 1) / 2, yunit = metrics.tmHeight;
     if (!xunit || !yunit)
     {
         delete definition;

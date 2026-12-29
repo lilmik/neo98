@@ -2,6 +2,7 @@
 #include "dib_text.h"
 #include "dib_dbcs.h"
 #include "win98_ansi.h"
+#include "win98_text_profile.h"
 #ifdef NEO98_RUNTIME_CONTENT
 #include "gdi_font_catalog.h"
 #else
@@ -214,9 +215,9 @@ bool HasMappedText(const unsigned char *text, unsigned n, const Font &font, unsi
     return false;
 }
 unsigned MixedText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip, const unsigned char *text,
-                   int count, const Font &font, DrawMode &dm, const short *dx, const Rect *opaque, unsigned options, unsigned charset)
+                   int count, const Font &font, DrawMode &dm, const short *dx, const Rect *opaque, unsigned options,
+                   unsigned charset, unsigned page)
 {
-    const unsigned page = Win98Ansi::CharsetPage(charset);
     const auto &table = *Win98Ansi::Page(page);
     const bool draw = count > 0;
     const unsigned n = unsigned(draw ? count : -count);
@@ -241,7 +242,7 @@ unsigned MixedText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip, const
                 const int origin = x + pen;
                 if (Intersect(area, bounded, {origin, y, origin + cell, y + height})) {
                     DibDbcs::Glyph glyph;
-                    const auto unicode = table.Wide(bytes == 1 ? text[i] : Win98Ansi::Code(text + i));
+                    const auto unicode = Win98Text::Glyph(page, table, bytes == 1 ? text[i] : Win98Ansi::Code(text + i));
                     const bool mapped = DibDbcs::rasterize(unicode, height, glyph);
                     for (int row = area.top; row < area.bottom; ++row)
                         for (int col = area.left; col < area.right; ++col) {
@@ -290,9 +291,9 @@ unsigned ExtTextOut(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
     if(options&0x10)
         return font.outline&&outline_text?outline_text(bitmap,x,y,clip,text,count,font,dm,dx,opaque,options):0x80000000u;
     if (charset == 1) charset = font.data[0x55];
-    const unsigned page = Win98Ansi::CharsetPage(charset);
+    const unsigned page = Win98Text::RunPage(charset, text, unsigned(count < 0 ? -count : count));
     if (HasMappedText(text, unsigned(count < 0 ? -count : count), font, page))
-        return MixedText(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options, charset);
+        return MixedText(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options, charset, page);
     if (count < 0) return Measure(font, text, -count, dm, dx);
     if (font.outline)
         return outline_text ? outline_text(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options) : 0x80000000;

@@ -209,11 +209,9 @@ END
 """
 
 
-def shortcut(target, folder, comment, depth=5):
-    """A Windows 98 shell link (.lnk) to a program on C:, in the form of a
-    link that names its target by path only: the header, the link info with
-    the local path and the volume, a comment, the path relative to the link
-    and the working folder. SHELL32 finds the item list from the path."""
+def shortcut(target, folder, comment, depth=5, *, item_list=b''):
+    """Create a Win98 shell link. For cross-volume links, supply a shell
+    item list and omit the relative path with depth=None."""
     def text(value):
         data = value.encode('cp1252')
         return struct.pack('<H', len(data)) + data
@@ -222,14 +220,19 @@ def shortcut(target, folder, comment, depth=5):
     info_header = 28
     info = struct.pack('<IIIIIII', info_header + len(volume) + len(base) + 1, info_header, 1, info_header,
                        info_header + len(volume), 0, info_header + len(volume) + len(base)) + volume + base + b'\0'
-    flags = 0x02 | 0x04 | 0x08 | 0x10  # HasLinkInfo, HasName, HasRelativePath, HasWorkingDir
+    flags = 0x02 | 0x04 | 0x10  # HasLinkInfo, HasName, HasWorkingDir
+    ids = relative = b''
+    if item_list:
+        flags |= 0x01  # HasLinkTargetIDList
+        ids = struct.pack('<H', len(item_list)) + item_list
+    if depth is not None:
+        flags |= 0x08  # HasRelativePath
+        relative = text('..\\' * depth + target[3:])
     # Size, CLSID_ShellLink, flags, attributes of the target, three times,
     # file size, icon index, SW_SHOWNORMAL, hot key and reserved words.
     header = struct.pack('<I16sIIQQQIIIHHII', 0x4c, bytes.fromhex('0114020000000000c000000000000046'), flags, 0x20,
                          0, 0, 0, 0, 0, 1, 0, 0, 0, 0)
-    # From C:\WINDOWS\Start Menu\Programs\Accessories\Multimedia: five folders up.
-    relative = '..\\' * depth + target[3:]
-    return header + info + text(comment) + text(relative) + text(folder) + struct.pack('<I', 0)
+    return header + ids + info + text(comment) + relative + text(folder) + struct.pack('<I', 0)
 
 
 def camera_program(out, env):

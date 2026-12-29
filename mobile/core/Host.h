@@ -37,6 +37,8 @@ void n98_host_stop(N98Host *host);
 N98BootAction n98_host_start(N98Host *host, const char *id, const char *drive,
                              intptr_t width, intptr_t height, const char *startup);
 int n98_has_elemental_arts(const char *drive);
+// Catalog paths are relative to C unless prefixed with D:/. Elemental
+// Arts uses the complete installation on D or a legacy installation on C.
 bool n98_host_add_program(N98Host *host, const char *id, const char *relative);
 size_t n98_host_program_count(const N98Host *host);
 // Returned UTF-8 strings belong to the host. Copy them before mutating it.

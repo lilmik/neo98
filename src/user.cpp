@@ -2,6 +2,7 @@
 #include "win98_draw_text_gdi.h"
 #include "user.h"
 #include "win98_ansi.h"
+#include "win98_text_profile.h"
 #include "win98_mouse_acceleration.h"
 #include <new>
 #include "gdi_truetype.h"
@@ -336,6 +337,7 @@ HWND foreground = 0;
 struct ProcessContext {
     unsigned pid=0,owner=0,version=0x400;void*context=nullptr;unsigned flags=0;
     ProcessContext *next=nullptr;
+    Win98Text::Profile text = Win98Text::Profile::System;
 };
 ProcessContext *processes=nullptr;
 unsigned process_count=0;
@@ -2511,7 +2513,7 @@ void* ProcessContextOf(unsigned pid){auto*p=Process(pid);return p?p->context:nul
 unsigned ProcessContexts(void**contexts,unsigned capacity){unsigned n=0;for(auto*p=processes;p;p=p->next)if(p->context){if(n<capacity)contexts[n]=p->context;++n;}return n;}
 // a registering process gets flags 5, bit 4 is the one-time
 // permission to take the foreground.
-bool AttachProcess(unsigned pid,void*context)
+bool AttachProcess(unsigned pid,void*context,const char *image)
 {
     if(!pid||Process(pid))return false;
     auto *p=new(std::nothrow) ProcessContext;
@@ -2522,10 +2524,19 @@ bool AttachProcess(unsigned pid,void*context)
     const unsigned owner=class_store.LocalAllocate(0x40,32);
     if(!owner){delete p;return false;}
     *p={pid,owner,0x400,context,5};
+    p->text = Win98Text::ForImage(image);
     auto **tail=&processes;while(*tail)tail=&(*tail)->next;
     *tail=p;++process_count;return true;
 }
-void BindTask(unsigned pid,unsigned tid){if(pid&&!Process(pid)){pid=0;tid=0;}active_process=pid;active_thread=tid;auto*p=Process(pid);class_store.current_owner=p?p->owner:0x1800;if(p)settings.expected=p->version;}
+void BindTask(unsigned pid,unsigned tid)
+{
+    auto *p = Process(pid);
+    if (pid && !p) { pid=0; tid=0; }
+    active_process=pid; active_thread=tid;
+    Win98Text::active = p ? p->text : Win98Text::Profile::System;
+    class_store.current_owner=p?p->owner:0x1800;
+    if(p)settings.expected=p->version;
+}
 // Windows 98 destroys all windows belonging to a thread's queue when that
 // queue ends. Process windows therefore disappear at exit rather than waiting
 // for later teardown.

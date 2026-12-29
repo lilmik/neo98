@@ -4023,7 +4023,7 @@ bool Application::Start(const void *exe, unsigned length, const unsigned char *f
         Fail("Native USER initialization failed");
         return false;
     }
-    if(!User::AttachProcess(process_id,this)){Fail("Desktop process capacity exhausted");return false;}
+    if(!User::AttachProcess(process_id,this,executable_path)){Fail("Desktop process capacity exhausted");return false;}
     user_initialized = true;User::BindTask(process_id,threads[0].id);
     // The first thread of a process has its queue from the start, as the
     // task Windows 9x makes for every process does: its first message read

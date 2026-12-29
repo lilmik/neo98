@@ -17,7 +17,7 @@ class Library extends StatelessWidget {
         context: context,
         builder: (ctx) => AlertDialog(
               title: const Text('移除这套系统？'),
-              content: Text('“${item.title}” 的本地文件和修改将被删除，原来的 ZIP 文件会保留。'),
+              content: Text('将删除“${item.title}”的全部本地文件，包括 C 盘、附加的 D 盘和游戏存档。原来的 ZIP 文件会保留。'),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(ctx, false),

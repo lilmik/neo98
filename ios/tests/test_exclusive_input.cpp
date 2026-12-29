@@ -4,6 +4,7 @@
 #include "gdi.h"
 #include "gdi_font_catalog.h"
 #include "user.h"
+#include "win98_text_profile.h"
 #include "user_settings.h"
 #include <cassert>
 #include <cstdio>
@@ -156,7 +157,7 @@ int main()
     start();
     DesktopState desktop;
     int game;
-    assert(AttachProcess(1, &desktop) && AttachProcess(2, &game));
+    assert(AttachProcess(1, &desktop) && AttachProcess(2, &game, R"(D:\Elemarts\FT.exe)"));
     const auto desk = create(1, "Desk", 820, 615);
     const auto screenDC = GetDC(0);
     assert(screenDC);
@@ -165,6 +166,7 @@ int main()
     CaptureKey(32, 0, false, 57, false);
 
     const auto play = create(2, "Play", 640, 400);
+    assert(Win98Text::active == Win98Text::Profile::Big5WithSjis);
     SetFocus(play);
     SetExclusiveMode(true);
     assert(SetScreenMode(640, 400, 8));
@@ -173,6 +175,7 @@ int main()
     ConfinePointer(x, y);
     assert(x == 639 && y == 399);
     BindTask(1, 11);
+    assert(Win98Text::active == Win98Text::Profile::System);
     SetFocus(desk);
     CaptureOperation(1, desk);
     const auto deskDC = GetDC(desk);

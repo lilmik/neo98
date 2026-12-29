@@ -349,6 +349,23 @@ void main() {
     expect(port.args('program'), ['excel']);
   });
 
+  testWidgets('the games menu opens titles installed on the data drive',
+      (t) async {
+    final port = FakePort();
+    port.state['programs'] = ['ekd', 'shin', 'elemarts'];
+    await show(t, fake: port, desktop: true);
+    await t.tap(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('游戏'));
+    await t.pumpAndSettle();
+    expect(find.text('魔法少年'), findsOneWidget);
+    expect(find.text('蜡笔小新'), findsOneWidget);
+    expect(find.text('扫雷'), findsNothing);
+    await t.tap(find.text('三国志英杰传（DOS）'));
+    await t.pumpAndSettle();
+    expect(port.args('program'), ['ekd']);
+  });
+
   testWidgets('status-bar tap cannot close a new iPad sheet', (t) async {
     t.view.padding = const FakeViewPadding(top: 32);
     addTearDown(t.view.resetPadding);

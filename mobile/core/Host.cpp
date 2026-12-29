@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "Host.h"
+#include "DrivePaths.h"
 #include "Runtime.h"
 #include <algorithm>
 #include <filesystem>
@@ -10,8 +11,9 @@
 
 struct N98Host {
     N98HostState state{};
-    std::string mounted, drive, startup, description;
-    bool hasGame = false, hasDescription = false;
+    std::string mounted, drive, data, startup, description;
+    char gameDrive = 0;
+    bool hasDescription = false;
     std::vector<std::pair<std::string, std::string>> programs;
 
     N98Host() { state.foreground = true; }
@@ -26,11 +28,19 @@ static bool present(const char *drive, const char *relative) {
     return std::filesystem::exists(std::filesystem::path(drive) / relative, error);
 }
 
-int n98_has_elemental_arts(const char *drive) {
+static bool completeGame(const char *drive) {
     if (!drive || !*drive) return 0;
     for (auto file : {"Elemarts/FT.exe", "Elemarts/game00.dat", "Elemarts/game01.dat", "Elemarts/Arts.dat"})
         if (!present(drive, file)) return 0;
     return 1;
+}
+
+static char gameDrive(const char *system, const std::string &data) {
+    return completeGame(data.c_str()) ? 'D' : completeGame(system) ? 'C' : 0;
+}
+
+int n98_has_elemental_arts(const char *drive) {
+    return gameDrive(drive, N98Drives::Data(drive)) != 0;
 }
 
 N98Host *n98_host_create() { return new N98Host; }
@@ -57,12 +67,14 @@ N98BootAction n98_host_start(N98Host *h, const char *id, const char *drive,
         h->state.paused = false;
         return N98BootResume;
     }
-    const bool game = n98_has_elemental_arts(drive);
+    auto data = N98Drives::Data(drive);
+    const char game = gameDrive(drive, data);
     if (*startup && !(std::string_view(startup) == "elemarts" && game)) return N98BootMissingProgram;
     h->mounted = id;
     h->drive = drive;
     h->startup = startup;
-    h->hasGame = game;
+    h->data = std::move(data);
+    h->gameDrive = game;
     h->programs.clear();
     h->description.clear();
     h->hasDescription = false;
@@ -73,18 +85,26 @@ N98BootAction n98_host_start(N98Host *h, const char *id, const char *drive,
 const char *n98_host_active(const N98Host *h) { return h->mounted.c_str(); }
 const char *n98_host_startup(const N98Host *h) { return h->startup.c_str(); }
 const char *n98_host_boot_path(const N98Host *h) {
-    return h->startup == "elemarts" ? R"(C:\Elemarts\FT.exe)" : R"(C:\WINDOWS\EXPLORER.EXE)";
+    if (h->startup != "elemarts") return R"(C:\WINDOWS\EXPLORER.EXE)";
+    return h->gameDrive == 'D' ? R"(D:\Elemarts\FT.exe)" : R"(C:\Elemarts\FT.exe)";
 }
 
 bool n98_host_add_program(N98Host *h, const char *id, const char *relative) {
     if (!h->state.running || !id || !*id || !relative || !*relative ||
-        (!h->hasGame && std::string_view(id) == "elemarts")) return false;
-    const std::string_view path(relative);
+        n98_host_program_path(h, id)) return false;
+    std::string_view path(relative);
+    bool data = path.substr(0, 3) == "D:/";
+    if (data) path.remove_prefix(3);
+    if (std::string_view(id) == "elemarts") {
+        if (!h->gameDrive || path != "Elemarts/FT.exe") return false;
+        data = h->gameDrive == 'D'; // Older imports can still contain the game on C.
+    }
+    if (path.empty() || (data && h->data.empty())) return false;
     if (path.front() == '/' || path.find_first_of("\\:") != path.npos) return false;
     for (const auto &part : std::filesystem::path(relative))
         if (part == "..") return false;
-    if (!present(h->drive.c_str(), relative) || n98_host_program_path(h, id)) return false;
-    std::string guest = "C:\\";
+    if (!present((data ? h->data : h->drive).c_str(), path.data())) return false;
+    std::string guest = data ? "D:\\" : "C:\\";
     guest += path;
     std::replace(guest.begin(), guest.end(), '/', '\\');
     h->programs.emplace_back(id, std::move(guest));

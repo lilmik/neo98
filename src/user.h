@@ -47,7 +47,7 @@ void SetSyncPaintPosted(HWND, bool);
 const char *ClassMenuName(unsigned token);
 unsigned ClassAccess(HWND,int index,unsigned value,unsigned flags);
 // Project-owned shared desktop process/task routing. PID0 is standalone native USER.
-bool AttachProcess(unsigned pid,void*context);
+bool AttachProcess(unsigned pid,void*context,const char *image=nullptr);
 unsigned ProcessContextCount();
 void* ProcessContextAt(unsigned index);
 void NoteHostPress(HWND h); // a start from the host counts as the last press, on this window

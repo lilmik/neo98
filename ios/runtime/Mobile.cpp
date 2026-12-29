@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "Mobile.h"
+#include "../../mobile/core/DrivePaths.h"
 #include "../../mobile/runtime/Outputs.h"
 #include "win_image.h"
 // Access the same host entry points as tools/neo98_host.cpp.
@@ -59,7 +60,7 @@ struct DosBoot {
 bool dosExited, placePointer;
 unsigned hostButtons;
 bool ended, mounted, initialized;
-std::string mountedDrive;
+std::string mountedDrive, mountedData;
 int pendingWidth, pendingHeight;
 bool awaitingRepaint;
 std::chrono::steady_clock::time_point repaintDeadline;
@@ -137,7 +138,9 @@ static int mountDrive(const char *drive) {
     Files::Configure(24576, 192u * 1024 * 1024);
     HostVolume::Options options{};
     options.drive_c = drive;
-    if (!HostVolume::Mount(options)) return fail("Cannot mount drive C.");
+    mountedData = N98Drives::Data(drive);
+    if (!mountedData.empty()) options.extra[options.count++] = {'D', mountedData.c_str()};
+    if (!HostVolume::Mount(options)) return fail("Cannot mount Windows drives.");
     mounted = true;
     mountedDrive = drive;
     {
@@ -170,7 +173,7 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
 #if TARGET_OS_SIMULATOR
     tracing = std::getenv("NEO98_MOBILE_TRACE") != nullptr;
 #endif
-    // A process has one mounted volume and registry. Its Win32 processes,
+    // A process has one mounted machine and registry. Its Win32 processes,
     // DOS machines, audio and input are recreated at every boot.
     if (mounted && (!initialized || !drive || mountedDrive != drive))
         return fail("切换系统前请重新打开 Neo98。");
@@ -189,10 +192,12 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     placePointer = program == explorer;
     pendingWidth = pendingHeight = 0;
     awaitingRepaint = false;
-    auto dosDrive = HostDosVm::WindowsDrive(mountedDrive.c_str());
+    HostDosVm::Drive dosDrives[2] = {HostDosVm::WindowsDrive(mountedDrive.c_str())};
     if (auto *layer = HostVolume::Layer('C'); layer && Volume::Mounted('C') == layer)
-        dosDrive = {'C', layer->BelowRoot().c_str(), false, layer->Root().c_str(), layer->Foreign()};
-    HostDosVm::Install(logLine, &dosDrive, 1);
+        dosDrives[0] = {'C', layer->BelowRoot().c_str(), false, layer->Root().c_str(), layer->Foreign()};
+    if (!mountedData.empty())
+        dosDrives[1] = {'D', mountedData.c_str(), false, nullptr, Volume::Mounted('D')};
+    HostDosVm::Install(logLine, dosDrives, mountedData.empty() ? 1 : 2);
     if (!bootDos) {
         Win98Wininit::Run(Files::System(), logLine);
         HostRegistry::SyncDirectXVersion();

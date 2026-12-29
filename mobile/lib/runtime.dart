@@ -130,6 +130,8 @@ class Program {
     Program('ie', 'Internet Explorer',
         'Program Files/Internet Explorer/IEXPLORE.EXE', 'web'),
     Program('elemarts', '魔法少年', 'Elemarts/FT.exe', 'games'),
+    Program('ekd', '三国志英杰传（DOS）', 'D:/EKD/REKO3.COM', 'games'),
+    Program('shin', '蜡笔小新', 'D:/CHANGOO/SHIN.exe', 'games'),
     Program('mines', '扫雷', 'WINDOWS/winmine.exe', 'games'),
     Program('sol', '纸牌', 'WINDOWS/sol.exe', 'games'),
     Program('freecell', '空当接龙', 'WINDOWS/freecell.exe', 'games'),
