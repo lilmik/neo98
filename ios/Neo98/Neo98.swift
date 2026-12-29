@@ -70,28 +70,41 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private let channel: FlutterMethodChannel
     private weak var window: GuestWindow?
     private var textureID: Int64 = -1
-    private var active: Machine?
+    private let host = n98_host_create()!
     private var worker: WindowsWorker?
     #if DEBUG && targetEnvironment(simulator)
     private lazy var simulatorWindow = SimulatorWindow(channel: channel)
     private func syncSimulatorWindow() {
         simulatorWindow?.window = window
-        simulatorWindow?.active = foreground && !paused && ready && worker != nil
+        simulatorWindow?.active = n98_host_interactive(host)
     }
     #endif
-    private var bootID = UUID()
     private var job: Task<Machine, Error>?
     private var pendingPicker: FlutterResult?
-    private var paused = false
-    private var foreground = true
-    private var ready = false
     private var stopped: String?
-    private var frameSize = CGSize.zero
-    private var frameDescription: String?
-    private var halfWidth = false
     private var volume: [String: Any] = [:]
-    private var programs: [String: String] = [:]
-    private var startupProgram = ""
+    private var bootID: UInt64 { n98_host_state(host).generation }
+    private var activeID: String { String(cString: n98_host_active(host)) }
+    private var startupProgram: String { String(cString: n98_host_startup(host)) }
+    private var paused: Bool { n98_host_state(host).paused }
+    private var foreground: Bool { n98_host_state(host).foreground }
+    private var ready: Bool { n98_host_state(host).ready }
+    private var frameSize: CGSize {
+        let status = n98_host_state(host)
+        return CGSize(width: Int(status.width), height: Int(status.height))
+    }
+    private var frameDescription: String? {
+        n98_host_description(host).map { String(cString: $0) }
+    }
+    private var programs: [String] {
+        (0..<n98_host_program_count(host)).compactMap {
+            n98_host_program_id(host, $0).map { String(cString: $0) }
+        }
+    }
+    private func programPath(_ id: String) -> String? {
+        n98_host_program_path(host, id).map { String(cString: $0) }
+    }
+    deinit { n98_host_destroy(host) }
 
     #if NEO98_DEVICE_TESTING
     private let testRun = ProcessInfo.processInfo.environment["NEO98_TEST_RUN"].flatMap { value in
@@ -121,9 +134,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         guard let run = testRun else { return }
         let panel = window?.windowScene?.screen.nativeBounds.size ?? .zero
         let fields: [String: Any] = [
-            "run": run, "phase": phase, "id": active?.id.uuidString ?? "",
+            "run": run, "phase": phase, "id": activeID,
             "testCopy": ProcessInfo.processInfo.arguments.contains("--test-copy"),
-            "programs": programs.keys.sorted(), "ready": ready, "systems": Machine.installed().count,
+            "programs": programs.sorted(), "ready": ready, "systems": Machine.installed().count,
             "displayPath": lastDisplayPath,
             "linearAlignment": MTLCreateSystemDefaultDevice()?.minimumLinearTextureAlignment(for: .bgra8Unorm) ?? 0,
             "panel": [Int(max(panel.width, panel.height)), Int(min(panel.width, panel.height))],
@@ -169,7 +182,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             self?.channel.invokeMethod("capture", arguments: ["enabled": enabled, "locked": locked])
         }
         window.openStartMenu = { [weak self] in
-            guard let self, self.foreground, self.ready, !self.paused else { return }
+            guard let self, n98_host_interactive(self.host) else { return }
             self.channel.invokeMethod("openStartMenu", arguments: nil)
         }
         window.observeDevices()
@@ -195,10 +208,10 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             },
             "panel": [Int(max(size.width, size.height)), Int(min(size.width, size.height))],
             "resolution": UserDefaults.standard.string(forKey: "display") ?? "",
-            "active": active?.id.uuidString ?? "", "programs": Array(programs.keys), "startupProgram": startupProgram,
+            "active": activeID, "programs": programs, "startupProgram": startupProgram,
             "texture": textureID, "width": Int(frameSize.width), "height": Int(frameSize.height),
             "ready": ready, "paused": paused, "stopped": stopped ?? "", "window": frameDescription ?? "",
-            "halfWidth": halfWidth, "supportsPointerLock": GuestWindow.supportsPointerLock,
+            "halfWidth": n98_host_state(host).half_width, "supportsPointerLock": GuestWindow.supportsPointerLock,
             "volume": volume
         ]
         #if targetEnvironment(simulator)
@@ -250,43 +263,37 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             controller.present(picker, animated: true)
         case "cancelImport": job?.cancel(); result(nil)
         case "remove":
-            guard let item = machine(call.arguments), item != active else { fail("无法移除当前系统。", result); return }
+            guard let item = machine(call.arguments), item.id.uuidString != activeID else { fail("无法移除当前系统。", result); return }
             do {
                 try FileManager.default.removeItem(at: item.folder)
                 result(state())
             } catch { fail(error.localizedDescription, result) }
         case "start":
-            guard let item = machine(args["id"]), job == nil, active == nil || active == item,
-                  let width = args["width"] as? Int, let height = args["height"] as? Int,
-                  (640...4096).contains(width), (480...4096).contains(height) else {
+            guard let item = machine(args["id"]), job == nil,
+                  let width = args["width"] as? Int, let height = args["height"] as? Int else {
                 fail("切换系统前请先保存工作并重新打开 Neo98。", result)
                 return
             }
-            if worker == nil {
-                let launch = args["program"] as? String ?? ""
-                guard launch.isEmpty || (launch == "elemarts" && item.hasElementalArts) else {
-                    fail("这套系统中没有找到游戏或游戏数据。", result)
-                    return
+            let launch = args["program"] as? String ?? ""
+            let action = n98_host_start(host, item.id.uuidString, item.drive.path, width, height, launch)
+            if action == N98BootInvalid {
+                fail("切换系统前请先保存工作并重新打开 Neo98。", result)
+                return
+            }
+            if action == N98BootMissingProgram {
+                fail("这套系统中没有找到游戏或游戏数据。", result)
+                return
+            }
+            if action == N98BootNew {
+                for (id, path) in args["programs"] as? [String: String] ?? [:] {
+                    _ = n98_host_add_program(host, id, path)
                 }
-                startupProgram = launch
-                programs = (args["programs"] as? [String: String] ?? [:]).filter { _, relative in
-                    !relative.hasPrefix("/") && !relative.contains("\\") && !relative.contains(":") &&
-                    !relative.split(separator: "/").contains("..") &&
-                    FileManager.default.fileExists(atPath: item.drive.appendingPathComponent(relative).path)
-                }
-                if !item.hasElementalArts { programs.removeValue(forKey: "elemarts") }
-                active = item
                 stopped = nil
-                ready = false
-                frameSize = .zero
-                frameDescription = nil
-                halfWidth = false
                 volume = [:]
                 #if NEO98_DEVICE_TESTING
                 lastDisplayPath = "pending"
                 #endif
-                let generation = UUID()
-                bootID = generation
+                let generation = bootID
                 let machine = WindowsWorker { [weak self] event in
                     guard let self, self.bootID == generation else { return }
                     self.receive(event)
@@ -294,7 +301,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 worker = machine
                 window?.worker = machine
                 textureID = engine.textureRegistry.register(machine.texture)
-                var path = launch == "elemarts" ? "C:\\Elemarts\\FT.exe" : "C:\\WINDOWS\\EXPLORER.EXE"
+                var path = String(cString: n98_host_boot_path(host))
                 #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
                 if ProcessInfo.processInfo.arguments.contains("--test-mark") {
                     path = "C:\\Program Files\\MadOnion.com\\3DMark2000\\3DMark2000.exe"
@@ -306,7 +313,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 if ProcessInfo.processInfo.arguments.contains("--test-demo"),
                    ProcessInfo.processInfo.arguments.contains("--test-copy"),
                    !ProcessInfo.processInfo.arguments.contains("--test-mark"),
-                   programs["demo3d"] != nil {
+                   programPath("demo3d") != nil {
                     path = "C:\\N98TEST\\DEMO3D.EXE"
                     // The worker stops the isolated demo after 35 seconds.
                     // Restore the idle timer on every terminal event below.
@@ -319,46 +326,36 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 #endif
                 machine.start(item, program: path, screen: CGSize(width: width, height: height))
             }
-            paused = false
-            worker?.setPaused(!foreground)
+            worker?.setPaused(n98_host_suspended(host))
             #if DEBUG && targetEnvironment(simulator)
             syncSimulatorWindow()
             #endif
             result(state())
-        case "resize":
-            if let size = call.arguments as? [Int], size.count == 2,
-               (640...4096).contains(size[0]), (480...4096).contains(size[1]) {
-                worker?.send(.resize(Int32(size[0]), Int32(size[1])))
+        case "resize", "hardware", "scroll", "pointer", "trackpad", "key":
+            if let worker, let values = call.arguments as? [Int] {
+                values.withUnsafeBufferPointer { buffer in
+                    _ = n98_host_input(host, worker.session, call.method, buffer.baseAddress, buffer.count,
+                                       window?.capturing == true, window?.locked == true)
+                }
             }
             result(nil)
         case "pause":
-            paused = (call.arguments as? Bool) ?? true
+            n98_host_pause(host, (call.arguments as? Bool) ?? true)
             if paused { window?.capture(false) }
-            worker?.setPaused(paused || !foreground)
+            worker?.setPaused(n98_host_suspended(host))
             #if DEBUG && targetEnvironment(simulator)
             syncSimulatorWindow()
             #endif
             result(nil)
         case "capture":
-            window?.capture(call.arguments as? Bool == true && foreground && ready && !paused)
+            window?.capture(call.arguments as? Bool == true && n98_host_interactive(host))
             result(["enabled": window?.capturing == true, "locked": window?.locked == true])
         case "releaseInput":
             worker?.releaseInput()
             result(nil)
-        case "hardware":
-            if window?.capturing != true, let v = call.arguments as? [Int], v.count == 2,
-               (4...255).contains(v[0]), (0...1).contains(v[1]) {
-                worker?.send(.hardware(UInt32(v[0]), v[1] != 0))
-            }
-            result(nil)
-        case "scroll":
-            if window?.locked != true, let v = call.arguments as? [Int], v.count == 2 {
-                worker?.send(.scroll(Int32(clamping: v[0]), Int32(clamping: v[1])))
-            }
-            result(nil)
         case "program":
-            if let id = call.arguments as? String, let path = programs[id] {
-                worker?.send(.launch("C:\\" + path.replacingOccurrences(of: "/", with: "\\")))
+            if let id = call.arguments as? String, let path = programPath(id) {
+                worker?.send(.launch(path))
             }
             result(nil)
         #if DEBUG && targetEnvironment(simulator)
@@ -368,25 +365,6 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             }
             result(nil)
         #endif
-        case "pointer":
-            if let v = call.arguments as? [Int], v.count == 3, (0...7).contains(v[2]) {
-                worker?.send(.pointer(Int32(clamping: v[0]), Int32(clamping: v[1]), UInt32(v[2])))
-            }
-            result(nil)
-        case "trackpad":
-            if let v = call.arguments as? [Int], v.count == 3, (0...3).contains(v[2]) {
-                worker?.send(.trackpad(Int32(clamping: v[0]), Int32(clamping: v[1]), UInt32(v[2])))
-            }
-            result(nil)
-        case "key":
-            if let v = call.arguments as? [Int], v.count == 2, (1...255).contains(v[0]) {
-                if startupProgram == "elemarts" && v[1] == 0 && [13, 27, 37, 38, 39, 40].contains(v[0]) {
-                    worker?.send(.gameKey(UInt32(v[0])))
-                } else {
-                    worker?.send(.key(UInt32(v[0]), UInt32(v[1] & 15)))
-                }
-            }
-            result(nil)
         case "text":
             if let text = call.arguments as? String { worker?.send(.text(text)) }
             result(nil)
@@ -400,9 +378,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     }
 
     func setForeground(_ active: Bool) {
-        foreground = active
+        n98_host_foreground(host, active)
         if !active { window?.capture(false) }
-        worker?.setPaused(!active || paused)
+        worker?.setPaused(n98_host_suspended(host))
         #if DEBUG && targetEnvironment(simulator)
         syncSimulatorWindow()
         #endif
@@ -426,11 +404,8 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 demoFrames.append(ProcessInfo.processInfo.systemUptime - start)
             }
             #endif
-            let changed = size != frameSize || description != frameDescription || hint != halfWidth
+            let changed = n98_host_frame(host, Int32(size.width), Int32(size.height), hint, description)
             if changed {
-                frameSize = size
-                frameDescription = description
-                halfWidth = hint
                 channel.invokeMethod("frame", arguments: ["width": Int(size.width), "height": Int(size.height),
                                                          "window": description ?? "", "halfWidth": hint] as [String: Any])
             }
@@ -444,7 +419,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             }
             #endif
         case .shell:
-            ready = true
+            n98_host_ready(host)
             #if DEBUG && targetEnvironment(simulator)
             syncSimulatorWindow()
             #endif
@@ -461,7 +436,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             window?.capture(false)
             window?.worker = nil
             // Ignore a last asynchronous Metal completion from the old boot.
-            bootID = UUID()
+            n98_host_stop(host)
             let restart: Bool
             if case .stopped(let reason) = event {
                 stopped = reason
@@ -473,11 +448,9 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             if textureID >= 0 { engine.textureRegistry.unregisterTexture(textureID) }
             textureID = -1
             worker = nil
-            ready = false
             #if DEBUG && targetEnvironment(simulator)
             syncSimulatorWindow()
             #endif
-            paused = false
             #if NEO98_DEVICE_TESTING
             UIApplication.shared.isIdleTimerDisabled = false
             finishDemoTiming()
@@ -563,8 +536,8 @@ private extension MobileHost {
         func open(_ id: String, _ klass: String, _ text: String? = nil) async throws {
             step = id
             record("running")
-            guard let file = programs[id] else { throw CheckError.program }
-            worker.send(.launch("C:\\" + file.replacingOccurrences(of: "/", with: "\\")))
+            guard let file = programPath(id) else { throw CheckError.program }
+            worker.send(.launch(file))
             try await expect(klass, text)
             try await delay(550)
             try await expect(klass, text)

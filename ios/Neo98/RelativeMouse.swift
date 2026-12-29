@@ -1,36 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// GameController deltas use a positive upward Y axis. Windows uses downward
-// screen coordinates. Preserve fractional motion at low trackpad speeds.
-struct RelativeMouse {
-    private(set) var buttons: UInt32 = 0
-    private var x: Float = 0, y: Float = 0
-    private var scrollX: Float = 0, scrollY: Float = 0
+// Adapt GameController's axis order to GuestInput and the shared C ABI.
+typealias RelativeMouse = N98RelativeMouse
 
+extension N98RelativeMouse {
     static func canLock(_ dx: Float, _ dy: Float, dragging: Bool) -> Bool {
-        !dragging && dx.isFinite && dy.isFinite && (dx != 0 || dy != 0)
+        n98_mouse_can_lock(dx, dy, dragging)
     }
 
     mutating func change(_ bit: Int, down: Bool) -> Bool {
-        let mask = UInt32(1) << bit
-        let previous = buttons
-        buttons = down ? buttons | mask : buttons & ~mask
-        return buttons != previous
-    }
-
-    private static func consume(_ offset: inout Float, _ delta: Float) -> Int32 {
-        guard delta.isFinite else { return 0 }
-        offset += min(32767, max(-32767, delta))
-        let whole = Int32(offset)
-        offset -= Float(whole)
-        return whole
+        n98_mouse_button(&self, UInt32(exactly: bit) ?? .max, down)
     }
 
     mutating func move(_ dx: Float, _ dy: Float) -> (Int32, Int32) {
-        (Self.consume(&x, dx), Self.consume(&y, -dy))
+        let delta = n98_mouse_move(&self, dx, dy)
+        return (delta.x, delta.y)
     }
 
     mutating func wheel(_ dx: Float, _ dy: Float) -> (Int32, Int32) {
-        (Self.consume(&scrollY, dy * 120), Self.consume(&scrollX, dx * 120))
+        let delta = n98_mouse_wheel(&self, dx, dy)
+        return (delta.y, delta.x)
     }
 }

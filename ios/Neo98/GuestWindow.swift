@@ -23,18 +23,16 @@ final class GuestViewController: FlutterViewController {
 final class GuestWindow: UIWindow {
     weak var worker: WindowsWorker?
     var captureChanged: ((Bool, Bool) -> Void)?
-    private(set) var capturing = false
-    private var held = Set<Int>()
     var openStartMenu: (() -> Void)?
-    private var startKey: UIKeyboardHIDUsage?
+    private var input = N98HostInput()
+    var capturing: Bool { input.capturing }
     #if targetEnvironment(simulator)
     static let supportsPointerLock = false
     var locked: Bool { false }
     #else
     static let supportsPointerLock = true
-    private(set) var locked = false
+    var locked: Bool { input.locked }
     private var mouse: GCMouseInput?
-    private var relative = RelativeMouse()
     private var controller: GuestViewController? { rootViewController as? GuestViewController }
     #endif
 
@@ -51,16 +49,17 @@ final class GuestWindow: UIWindow {
     }
 
     @objc private func lostFocus() {
-        startKey = nil
-        if capturing { capture(false) } else { worker?.releaseInput() }
+        let wasCapturing = capturing
+        n98_input_lose_focus(&input)
+        if wasCapturing { didChangeCapture() } else { worker?.releaseInput() }
     }
 
     func capture(_ enable: Bool) {
-        let next = enable && isKeyWindow && worker != nil
-        guard next != capturing else { return }
-        held.removeAll()
+        if n98_input_capture(&input, enable, isKeyWindow, worker != nil) { didChangeCapture() }
+    }
+
+    private func didChangeCapture() {
         worker?.releaseInput()
-        capturing = next
         #if !targetEnvironment(simulator)
         refreshMouse()
         #endif
@@ -100,20 +99,20 @@ final class GuestWindow: UIWindow {
                 }
                 return
             }
-            let (x, y) = self.relative.move(dx, dy)
-            if x != 0 || y != 0 { self.worker?.send(.trackpad(x, y, self.relative.buttons)) }
+            let (x, y) = self.input.mouse.move(dx, dy)
+            if x != 0 || y != 0 { self.worker?.send(.trackpad(x, y, self.input.mouse.buttons)) }
         }
         for (index, button) in [active.leftButton, active.rightButton, active.middleButton].enumerated() {
             button?.pressedChangedHandler = { [weak self, weak active] _, _, down in
                 guard let self, let active, self.mouse === active, self.locked else { return }
-                if self.relative.change(index, down: down) {
-                    self.worker?.send(.trackpad(0, 0, self.relative.buttons))
+                if self.input.mouse.change(index, down: down) {
+                    self.worker?.send(.trackpad(0, 0, self.input.mouse.buttons))
                 }
             }
         }
         active.scroll.valueChangedHandler = { [weak self, weak active] _, x, y in
             guard let self, let active, self.mouse === active, self.locked else { return }
-            let (vertical, horizontal) = self.relative.wheel(x, y)
+            let (vertical, horizontal) = self.input.mouse.wheel(x, y)
             if vertical != 0 || horizontal != 0 { self.worker?.send(.scroll(vertical, horizontal)) }
         }
     }
@@ -121,52 +120,57 @@ final class GuestWindow: UIWindow {
     // The system may deny or revoke a request, especially in a windowed
     // scene. Never deliver a click from both UIKit and GameController.
     private func updateLock() {
-        let next = capturing && mouse != nil && controller?.requestLock == true &&
-            windowScene?.pointerLockState?.isLocked == true
-        guard next != locked else { return }
-        if relative.buttons != 0 { worker?.send(.trackpad(0, 0, 0)) }
-        relative = RelativeMouse()
-        locked = next
+        let changed = n98_input_lock(&input, mouse != nil, controller?.requestLock == true,
+                                     windowScene?.pointerLockState?.isLocked == true)
+        guard changed != N98LockUnchanged else { return }
+        if changed == N98LockReleaseButtons { worker?.send(.trackpad(0, 0, 0)) }
         captureChanged?(capturing, locked)
     }
     #endif
 
-    // allPresses includes stationary modifiers. Forward the actual modifier
-    // transitions to their owner, consuming just the trigger and its release.
-    private func startShortcut(_ presses: UIPressesEvent) -> Bool {
-        var trigger: UIPress?
-        for press in presses.allPresses where press.phase != .stationary {
-            guard trigger == nil else {
-                // Never swallow a simultaneous unrelated key or strand a
-                // release if UIKit cancels multiple keys in one event.
-                if let startKey, presses.allPresses.contains(where: {
-                    $0.key?.keyCode == startKey && ($0.phase == .ended || $0.phase == .cancelled)
-                }) { self.startKey = nil }
-                return false
-            }
-            trigger = press
+    private static func hostKey(_ press: UIPress) -> N98HostKey {
+        var packet = N98HostKey()
+        switch press.phase {
+        case .began: packet.phase = N98KeyDown
+        case .ended, .cancelled: packet.phase = N98KeyUp
+        case .stationary: packet.phase = N98KeyStationary
+        default: packet.phase = N98KeyChanged
         }
-        guard let press = trigger, let key = press.key else { return false }
-        if key.keyCode == startKey {
-            if press.phase == .ended || press.phase == .cancelled { startKey = nil }
+        guard let key = press.key else { return packet }
+        packet.usage = UInt32(clamping: key.keyCode.rawValue)
+        let flags = key.modifierFlags
+        if flags.contains(.shift) { packet.modifiers |= UInt32(N98ModShift) }
+        if flags.contains(.control) { packet.modifiers |= UInt32(N98ModCtrl) }
+        if flags.contains(.alternate) { packet.modifiers |= UInt32(N98ModAlt) }
+        if flags.contains(.command) { packet.modifiers |= UInt32(N98ModSystem) }
+        return packet
+    }
+
+    private func route(_ event: UIPressesEvent, to worker: WindowsWorker) -> Bool {
+        let presses = event.allPresses
+        #if targetEnvironment(simulator)
+        // A remote Mac may reserve both the system key and Escape.
+        let alternateStart = true
+        #else
+        let alternateStart = false
+        #endif
+        return withUnsafeTemporaryAllocation(of: N98HostKey.self, capacity: presses.count) { keys in
+            for (i, press) in presses.enumerated() { keys[i] = Self.hostKey(press) }
+            switch n98_input_keys(&input, keys.baseAddress, keys.count, alternateStart) {
+            case N98KeysStart: openStartMenu?()
+            case N98KeysReleaseCapture: capture(false)
+            case N98KeysConsumed:
+                for key in keys where key.forward {
+                    worker.send(.hardware(key.usage, key.phase == N98KeyDown))
+                }
+            default: return false
+            }
             return true
         }
-        guard press.phase == .began, startKey == nil else { return false }
-        let flags = key.modifierFlags.intersection([.control, .alternate, .shift, .command])
-        var start = key.keyCode == .keyboardEscape && flags == .control
-        #if targetEnvironment(simulator)
-        // Remote desktops can consume both Win and Esc before Device Hub.
-        start = start || (key.keyCode == .keyboardW && flags == [.control, .alternate])
-        #endif
-        guard start else { return false }
-        startKey = key.keyCode
-        openStartMenu?()
-        return true
     }
 
     override func sendEvent(_ event: UIEvent) {
-        if isKeyWindow, worker != nil, let presses = event as? UIPressesEvent, startShortcut(presses) { return }
-        guard capturing, isKeyWindow, let worker else { return super.sendEvent(event) }
+        guard isKeyWindow, let worker else { return super.sendEvent(event) }
         #if !targetEnvironment(simulator)
         if locked {
             if event.type == .scroll { return }
@@ -174,28 +178,7 @@ final class GuestWindow: UIWindow {
                touches.allSatisfy({ $0.type == .indirectPointer }) { return }
         }
         #endif
-        guard let presses = event as? UIPressesEvent else { return super.sendEvent(event) }
-        var consumed = false
-        for press in presses.allPresses {
-            guard let key = press.key else { continue }
-            let usage = key.keyCode.rawValue
-            let down = press.phase == .began
-            let up = press.phase == .ended || press.phase == .cancelled
-            if down && key.keyCode == .keyboardG && key.modifierFlags.contains([.control, .alternate]) {
-                capture(false)
-                return
-            }
-            // Command combinations stay with iPadOS. Still release keys
-            // that Windows already owns if Command was pressed afterwards.
-            if usage == 0xe3 || usage == 0xe7 || (key.modifierFlags.contains(.command) && !held.contains(usage)) {
-                continue
-            }
-            guard (4...0x65).contains(usage) || (0xe0...0xe6).contains(usage) else { continue }
-            consumed = true
-            if (down && held.insert(usage).inserted) || (up && held.remove(usage) != nil) {
-                worker.send(.hardware(UInt32(usage), down))
-            }
-        }
-        if !consumed { super.sendEvent(event) }
+        if let presses = event as? UIPressesEvent, route(presses, to: worker) { return }
+        super.sendEvent(event)
     }
 }

@@ -7,7 +7,7 @@
 #include "unzip.h"
 
 // Store central-directory positions, not the contents of the C: drive.
-// Swift validates the manifest and supplies all destination paths.
+// Package.cpp validates the manifest and supplies all destination paths.
 struct N98Zip {
     unzFile file;
     std::vector<unz64_file_pos> positions;

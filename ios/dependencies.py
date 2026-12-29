@@ -458,5 +458,7 @@ def prepare(compile_one, cpp, out):
                         'zlib-1.3.1/contrib/minizip'], check=True)
     for name in ('ioapi.c', 'unzip.c'):
         compile_one(mini/name, 'zlib', ['-DMINIZIP_FOPEN_NO_64', '-DNOUNCRYPT', '-std=gnu11'])
+    for source in sorted((ROOT/'mobile/core').glob('*.cpp')):
+        compile_one(source, 'shared', ['-std=c++17', '-I'+str(mini)])
     for source in sorted((HERE/'runtime').glob('*.cpp')):
         compile_one(source, 'mobile', cpp + includes + ['-DNEO98_WITH_CHS_FONTS', '-I'+str(mini)])

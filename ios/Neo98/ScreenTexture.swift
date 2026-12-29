@@ -52,10 +52,8 @@ final class ScreenTexture: NSObject, FlutterTexture, @unchecked Sendable {
     func configure() { metal = neo98_enable_metal_display() != 0 }
 
     func present(_ deliver: @escaping (Delivery) -> Void) {
-        guard neo98_frame_ready() != 0 else { return deliver(.retry) }
         var w: Int32 = 0, h: Int32 = 0
-        neo98_extent(&w, &h)
-        guard (1...4096).contains(w), (1...4096).contains(h) else { return deliver(.retry) }
+        guard n98_frame_extent(&w, &h) else { return deliver(.retry) }
         let size = CGSize(width: Int(w), height: Int(h))
         if pool == nil || size != extent {
             let attributes: [String: Any] = [

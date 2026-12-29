@@ -1,6 +1,6 @@
 # Neo98 移动界面
 
-这一目录是独立的 Flutter 应用。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。当前能实际运行 Windows 程序的平台为 [iOS 和 iPadOS](../ios/README.md)。Android、鸿蒙尚未接入原生运行层。
+这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。当前能实际运行 Windows 程序的平台为 [iOS 和 iPadOS](../ios/README.md)。Android、鸿蒙尚未接入原生运行层。
 
 ## 本地验证
 
@@ -14,7 +14,36 @@ flutter test --reporter expanded
 
 [main.dart](lib/main.dart) 负责启动和主题。[library.dart](lib/library.dart) 展示系统库和显示设置。[desktop.dart](lib/desktop.dart) 将平台纹理放入 Flutter 布局，处理鼠标、触摸、缩放与文字输入。[runtime.dart](lib/runtime.dart) 定义运行状态、程序相对路径和平台接口。`mobile/ios/Flutter/AppFrameworkInfo.plist` 是 Flutter 构建输入，运行项目位于 [ios/Neo98.xcodeproj](../ios/Neo98.xcodeproj)。
 
-## 接入一个平台
+## 单独构建运行层
+
+在仓库根目录执行下列命令。需要 CMake、C++17、POSIX 文件接口、zlib 与 minizip。下面复用 iOS 构建已解包的 zlib 源码。若目标系统已安装 minizip 开发包，可省去 `-DNEO98_MINIZIP_SOURCE`。交叉编译可用 `add_subdirectory(mobile/core)` 引入静态库 `neo98_mobile_core`。
+
+```sh
+cmake -S mobile/core -B build/mobile-core \
+  -DNEO98_MINIZIP_SOURCE="$PWD/build/ios/iphonesimulator/zlib-1.3.1/contrib/minizip"
+cmake --build build/mobile-core --parallel
+ctest --test-dir build/mobile-core --output-on-failure
+```
+
+这四组测试无需 Xcode、Flutter、Windows 文件或 GPU。测试用可控时钟、模拟的 Windows 后端和程序生成的小 ZIP 检验调用顺序、输入与文件行为。运行完整系统还需要实现 [Runtime.h](core/Runtime.h) 的底层入口和平台纹理、音频输出。
+
+## 平台接口与调用顺序
+
+以下头文件使用 C ABI。iOS 直接链接同一份源码，Swift 通过 [Bridge.h](../ios/Neo98/Bridge.h) 调用。当前 Flutter 通道和画面传递方式保持不变。
+
+| 模块 | 共用逻辑 | 平台负责 |
+| --- | --- | --- |
+| [Host](core/Host.h) | 挂载限制、启动与恢复、程序路径、输入参数、帧信息变更和启动代次 | 系统标识、Flutter 消息解码、前后台通知、偏好存储 |
+| [Input](core/Input.h) | 按键归属、快捷键、失焦释放、锁定条件、相对移动和滚轮累积 | 提供 USB HID 码、修饰键、设备事件和系统实际授予的锁定状态 |
+| [Session](core/Session.h) | 输入合并、同键分帧、文本排队、休眠唤醒、音量、刷盘、翻页和帧重试 | 提供单独的系统线程、平台纹理、主线程回调 |
+| [Package](core/Package.h) | ZIP 扫描、路径与清单检查、分块解压、摘要比对、时间权限、取消清理和系统列表排序 | 授权访问、私有目录、JSON 和 Unicode 编解码、增量 SHA-256 与取消通知 |
+
+1. 在界面线程创建一个 `N98Host`。用 `n98_host_start` 区分启动和恢复，启动时注册本机确实存在的程序。每次开机使用新的 `N98Session`，保留本次启动的 `generation`，忽略其他代次的异步通知。
+2. 在同一条 Windows 线程调用 `n98_session_start`、`n98_session_step` 和 `n98_session_idle`。其他线程只向队列提交输入、暂停或释放请求，不直接进入来宾。移动事件合并时保留初始按键位置，后台也保留最新桌面尺寸。
+3. 每个 `present` 请求都要调用一次 `n98_session_frame_done`。异步纹理在界面收到通知后确认，未变的画面直接确认，临时无可用缓冲时请求重试。等待工作线程和异步提交结束后再销毁会话。
+4. 导入在后台依次执行 `scan`、读取清单、`extract`、更新暂存目录内的注册表路径与机器元数据、`commit`。始终调用 `n98_package_close` 清理未提交数据。回调上下文需要存活到关闭完成。
+
+## Flutter 通道
 
 宿主实现 `org.neo98/mobile` 双向 MethodChannel，采用 Flutter 默认的 StandardMethodCodec。要替换传输方式，可以把新的 `RuntimePort` 注入 `RuntimeModel`。界面不读取宿主文件，不调用 UIKit。Windows 画面由宿主注册成 Flutter 纹理，通道只传控制信息与元数据。
 
@@ -60,6 +89,6 @@ flutter test --reporter expanded
 ## 移植时需要验证的部分
 
 1. 为目标系统准备 Flutter 宿主、文件选择器、应用私有目录、显示尺寸和生命周期处理。导入时先在临时目录校验文件，最后原子迁移。原始 ZIP 保持不变。
-2. 交叉编译 C++ 运行层。将用户输入、C 盘、注册表和 Windows 调度绑定到同一个系统线程。现有入口见 [Mobile.h](../ios/runtime/Mobile.h)。头文件和构建脚本目前含 Apple 平台条件，移植时需要适配。
+2. 将共用运行层和 Windows 引擎交叉编译到目标架构。对接 [Runtime.h](core/Runtime.h)，按目标平台配置 x86 执行后端和系统线程。Apple 专用入口保留在 [Mobile.h](../ios/runtime/Mobile.h)。
 3. 实现目标图形、纹理和音频输出。可评估复用仓库 Linux 端的 Vulkan 后端。iOS 的 Metal、CVPixelBuffer 和 AudioQueue 由 Apple 宿主提供。宿主保证在 Flutter 读取完上一帧之前不复写那块缓冲区。
 4. 用真机验证触摸坐标与画面比例、软键盘和中文输入法、硬件键盘、后台恢复和性能。鸿蒙还需先在所选 Flutter 引擎上核对双向通道与外接纹理能力。完成这些检查前，不能据界面测试判断目标系统已经可运行。

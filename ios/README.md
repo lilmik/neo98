@@ -119,7 +119,7 @@ xcodebuild -project ios/Neo98.xcodeproj -scheme Neo98 -configuration Release \
 
 Windows 应用通过 Neo98 的 Win32、USER、GDI、文件系统和注册表接口运行。移动端启动时无需运行 Windows 安装器，也无需启动整台 QEMU PC。Windows 程序中的 x86 指令仍需执行。此版本使用静态链接的 Unicorn 配合 TCG 解释器处理 x86 代码，MS-DOS 使用关闭动态重编译的 DOSBox Pure。没有启用桌面版的 FEX 动态翻译。Flutter 在设备 Release 包使用 AOT，模拟器的 Flutter 调试引擎与 Windows 指令执行层彼此独立。
 
-[Session.swift](Neo98/Session.swift) 在同一个系统线程处理 Windows 调度、输入和画面提交。音频通过 AudioQueue 输出，应用使用环境音频类别，不录音。
+[移动端共用运行层](../mobile/README.md) 使用 C++17 和 C ABI。[Session.swift](Neo98/Session.swift) 创建独立的系统线程，调用 [Session.cpp](../mobile/core/Session.cpp) 调度 Windows、处理输入、暂停和帧节奏。Swift 负责把纹理交给 Flutter，在主线程通知界面，并适配 UIKit、GameController 和系统文件服务。音频通过 AudioQueue 输出，应用使用环境音频类别，不录音。
 
 Windows 程序通过 Winsock 和 WSOCK2.VXD 使用与 Mac 版共用的 [POSIX 网络后端](../tools/host_net.h)。域名解析和出站连接使用宿主网络，监听默认限于回环地址。访问局域网服务时，iPadOS 可能要求授权。RetroZilla 的内置首页可以离线显示，检查联网时应输入一个可访问的 HTTP 地址。旧浏览器能否打开 HTTPS 网站还取决于它自身的协议和证书支持。
 
@@ -164,7 +164,7 @@ python3 ios/benchmark_graphics.py --drive /path/to/system/C --out build/ios/resu
 - 自定义 gamma、鼠标轨迹等仍可由 USER 合成。无法安全共享内存或 Metal 不可用时保留 CPU 复制。程序主动锁定、读取显存时也仍需同步。
 - 支持 BC 采样的 GPU 直接使用压缩纹理。其他设备尝试[用 Metal 解码 DXT1 至 DXT5](../tools/host_metal_dxt.h)，包括立方体贴图和多级纹理。解码后的 RGBA 纹理占用额外显存，着色器初始化失败时不会向程序声明支持。
 
-在 Mac 上用 `sh ios/test-core.sh` 可以单独回归测试移动版 CPU 后端及画面转换。它不替代 iPad 的触控或图形测试。iPad 的测试方法和测量限制见[测试记录](TEST-RESULTS.md)。
+在 Mac 上用 `sh ios/test-core.sh` 回归测试共用 C++ 模块、Swift 鼠标适配、移动版 CPU 后端及画面转换。要独立验证共用模块，见 [CMake 测试](../mobile/README.md#单独构建运行层)。iPad 的触控、图形测试和测量限制见[测试记录](TEST-RESULTS.md)。
 
 如果有包含计算器、记事本、画图、写字板和 MS-DOS 的已安装系统，还可以从仓库根目录运行跨程序的逐像素对照。把 `NEO98_TEST_DRIVE` 指向已退出的系统的 C 盘目录。脚本会复制该目录和同级的 `C.registry` 到临时目录，结束后清理测试副本。
 
