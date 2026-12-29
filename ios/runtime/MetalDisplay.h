@@ -14,6 +14,7 @@ struct Frame {
     Pointer pointer{};
     bool resident = false;  // only a live 32-bit DirectDraw scanout
     bool screen = false;    // USER will call ReleaseScreen before freeing this allocation
+    struct { int left = 0, top = 0, right = 0, bottom = 0; } systemDialog;
 };
 using Completion = void (*)(void *, int);
 enum Result { Fallback = -1, Unchanged = 0, Ready = 1, Submitted = 2 };

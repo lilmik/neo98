@@ -8,11 +8,12 @@ int main() {
     struct Packet { UsbKeys::Key key; unsigned ascii; bool down; };
     std::vector<Packet> events;
     HardwareKeyboard keyboard;
+    static unsigned dialogs = 0;
     auto send = [&](UsbKeys::Key key, unsigned ascii, bool down) {
         events.push_back({key, ascii, down});
     };
     auto change = [&](unsigned usage, bool down) {
-        keyboard.change(usage, down, 0x409, true, false, send);
+        keyboard.change(usage, down, 0x409, true, false, send, [] { ++dialogs; });
     };
     change(0xe1, true);
     change(0x1a, true); // W
@@ -50,6 +51,29 @@ int main() {
     assert(events[0].key.vk == 0xa3 && events[0].key.extended);
     assert(events[1].key.vk == 'C' && !events[1].ascii);
     assert(events[2].key.vk == 0x61 && events[3].key.vk == 0x61 && !events[3].down);
+    keyboard.release(send);
+    events.clear();
+    change(0xe0, true);
+    change(0xe6, true);
+    change(0x4c, true);
+    change(0x4c, true);
+    change(0xe0, false);
+    change(0xe6, false);
+    change(0x4c, true);
+    change(0x4c, false);
+    assert(dialogs == 1 && events.size() == 4 && !keyboard.pressed(46));
+    change(0x4c, true);
+    change(0x4c, false);
+    assert(events.size() == 6 && events[4].key.vk == 46 && !events[5].down);
+    change(0xe4, true);
+    change(0xe2, true);
+    change(0x2a, true);  // Backspace
+    change(0x2a, false);
+    assert(dialogs == 1 && events[8].key.vk == 8);
+    change(0x4c, true);
+    keyboard.release(send);
+    change(0x4c, true);
+    assert(dialogs == 2 && keyboard.pressed(46));
     keyboard.release(send);
     std::puts("Physical keyboard chords, releases, duplicate suppression and repeated taps passed");
 }

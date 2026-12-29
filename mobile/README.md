@@ -31,7 +31,10 @@ flutter test --reporter expanded
 | `program` | 程序 ID | 按已验证的 ID 启动应用 |
 | `pointer` | `[x, y, buttons]` | Windows 像素坐标和鼠标键掩码，左键为 1，右键为 2，释放为 0 |
 | `trackpad` | `[dx, dy, buttons]` | 从 Windows 当前指针位置起算的相对位移。按键掩码同上，合并移动事件时累加位移，保留每次按下和释放 |
-| `key` | `[vk, flags]` | 虚拟键按下并释放，Shift、Ctrl、Alt 的掩码依次为 1、2、4 |
+| `key` | `[vk, flags]` | 虚拟键按下并释放，Shift、Ctrl、Alt、Win 的掩码依次为 1、2、4、8。宿主将 Ctrl+Alt+Del 和 Alt+Tab 交给 Win98 系统处理 |
+| `hardware` | `[usage, down]` | USB 键盘页的按键编号，1 按下，0 释放。捕获时改由原生窗口接收 |
+| `scroll` | `[vertical, horizontal]` | 垂直和水平滚轮增量 |
+| `capture`、`releaseInput` | 布尔值、无 | 前者请求或取消键鼠捕获，后者释放按下的键和鼠标按钮。指针锁定状态由宿主单独报告 |
 | `text` | String | 按顺序传递已提交的文字。换行由 Dart 拆为 `key(13)` |
 
 完整状态中，`machines` 是 `id, title, language, bytes` 记录列表，`panel` 是按长、短边排列的屏幕物理像素，`resolution` 是设置键。`active` 是当前挂载的系统 ID，空字符串表示尚未挂载。`programs` 只列出当前系统中存在的程序 ID。`texture` 是平台注册的整数纹理 ID，未注册时为 −1。`width` 和 `height` 是实际画面像素。`paused`、`ready`、`halfWidth` 为布尔值，`stopped` 是结束原因字符串，`window` 供测试探针使用。

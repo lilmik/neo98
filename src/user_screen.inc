@@ -317,10 +317,58 @@ bool ScreenModeActive()
 // callback's dwEnterExcl field. It belongs to the requesting process and ends
 // when that process exits.
 namespace { unsigned exclusive_process = 0; bool exclusive_mode = false; }
+unsigned short DisplayGeneration() { return display_generation; }
+static void ChangeInputOwner()
+{
+    ++display_generation;
+    press_owner = 0;
+    // Do not start a drag or repeat a held key on a different desktop.
+    // A fresh press re-arms it. Keep the toggle bits of the lock keys.
+    retired_buttons = mouse_buttons;
+    for (unsigned vk = 0; vk < 256; ++vk)
+    {
+        if (input.Down(vk))
+        {
+            retired_keys[vk] = true;
+            input.Transition(vk, false);
+        }
+        input.delivered[vk] &= 0x7f;
+    }
+    memset(input.asynchronous + 64, 0, sizeof input.asynchronous - 64);
+}
+unsigned SystemInputThread() { return system_input_thread; }
+// An exclusive 256-colour application may redefine all twenty static
+// slots. System UI still draws its brushes using the Windows slots. Map
+// them at presentation time only inside the dialog, leaving the game's
+// palette, framebuffer and saved background intact.
+bool IndexedSystemDialog(Gdi::RECT &bounds)
+{
+    if (!system_input_thread || screen_surface.depth != 8) return false;
+    const auto window = GetForegroundWindow();
+    if (WindowThread(window) != system_input_thread) return false;
+    const Gdi::RECT display{0, 0, screen_surface.width, screen_surface.height};
+    Gdi::RECT dialog{};
+    return GetWindowRect(window, &dialog) && Win98::IntersectRect(&bounds, &dialog, &display);
+}
+void SetSystemInputThread(unsigned thread)
+{
+    if (system_input_thread == thread) return;
+    system_input_thread = thread;
+    ChangeInputOwner();
+}
 void SetExclusiveMode(bool enter)
 {
+    const unsigned previous = IsolatedDisplayProcess();
     exclusive_mode = enter;
     exclusive_process = enter ? CurrentProcess() : 0;
+    if (previous == IsolatedDisplayProcess()) return;
+    // Even a same-size handoff changes every visible region. Do not
+    // restore saved menu pixels from the other desktop into this surface.
+    ChangeInputOwner();
+    for (auto &s : shown) if (s.saved) DropSaved(s);
+    GeometryChanged();
+    RefreshWindowDCs();
+    dirty = true;
 }
 bool ExclusiveMode() { return exclusive_mode; }
 unsigned ExclusiveProcess() { return exclusive_mode ? exclusive_process : 0; }
@@ -440,7 +488,7 @@ void DropScreenThread(unsigned process, unsigned thread)
 }
 void DropExclusiveMode(unsigned pid)
 {
-    if (exclusive_mode && exclusive_process == pid) { exclusive_mode = false; exclusive_process = 0; }
+    if (exclusive_mode && exclusive_process == pid) SetExclusiveMode(false);
     DropScreenThread(pid, 0);
 }
 bool DesktopModeSupported(int width, int height, int depth)
@@ -580,6 +628,19 @@ void PublishScreenBytes()
     const Modes::Surface source{bits, screen_surface.width, screen_surface.height,
                                 stride, screen_surface.depth, screen_surface.colors};
     Modes::Publish(source, published_frame, published_width, published_height, published_width * 4);
+    Gdi::RECT dialog{};
+    if (IndexedSystemDialog(dialog) && published_width == source.width && published_height == source.height)
+    {
+        unsigned colors[256];
+        Modes::DefaultPalette(colors);
+        for (int y = dialog.top; y < dialog.bottom; ++y)
+            for (int x = dialog.left; x < dialog.right; ++x)
+            {
+                const auto index = bits[y * stride + x];
+                if (index < 10 || index >= 246)
+                    memcpy(published_frame + 4 * (y * published_width + x), &colors[index], 4);
+            }
+    }
     ApplyGamma();
     // The new image has no pointer overlay. Draw the pointer again from the
     // mode surface; MovePointer therefore remains idempotent in application

@@ -723,6 +723,7 @@ bool PendingPopupInput();bool DispatchPopupInput();
 bool MenuItemRect(HWND,HMENU,unsigned,Gdi::RECT*);
 int MenuItemFromPoint(HWND,HMENU,int,int);
 unsigned PopupWindowForMenu(HMENU);
+bool TrackedPopupWindow(HWND);
 bool MenuIdleTarget(HWND &owner, HWND &popup);
 unsigned GetDoubleClickTime();
 void SetDoubleClickTime(unsigned);
@@ -746,6 +747,8 @@ struct InputPacket
     // The hot keys and the Windows key were looked at when the key happened
     // (User::KeyEventHotKeys); the routing does not look again.
     bool hot_keys_done = false;
+    // A queued event must not cross into a different exclusive display.
+    unsigned short display_generation = 0;
     unsigned host_window = 0;
     unsigned char state[256] = {};
 };
@@ -897,6 +900,22 @@ bool ScreenModeActive();   // An application mode is active; USER still paints v
 void SetExclusiveMode(bool enter);
 bool ExclusiveMode();
 unsigned ExclusiveProcess();   // Exclusive-mode process, or zero.
+// The mobile host presents a single exclusive surface. A regular desktop
+// (including the desktop host's separate native windows) has no such filter.
+inline unsigned IsolatedDisplayProcess()
+{
+#ifdef NEO98_MOBILE
+    return ExclusiveProcess();
+#else
+    return 0;
+#endif
+}
+// The Win98 Close Program thread runs while application threads are frozen.
+void SetSystemInputThread(unsigned thread);
+unsigned SystemInputThread();
+bool IndexedSystemDialog(Gdi::RECT &bounds);
+// Changes when exclusive clients or system UI take or release input.
+unsigned short DisplayGeneration();
 // Desktop mode comes from HKCC\Display\Settings. Any listed mode can be the
 // desktop; the host image follows its size. Other modes belong to
 // applications. SetDesktopMode updates the desktop selection without

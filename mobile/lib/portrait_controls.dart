@@ -11,11 +11,93 @@ const _accent = Color(0xff84e5d4);
 const _keyFace = Color(0xff344e56);
 const _controlFace = Color(0xff223d46);
 
+/// One tap delivers the whole chord, including releases, on the guest thread.
+/// The modifier bits are Shift, Ctrl, Alt and Win, in that order.
+class SystemShortcuts extends StatelessWidget {
+  const SystemShortcuts({super.key, required this.onSend});
+  final void Function(int key, int modifiers) onSend;
+
+  static const _items = [
+    ('Ctrl+Alt+Del', '关闭程序', 46, 6),
+    ('Alt+Tab', '切换窗口', 9, 4),
+    ('Ctrl+Esc', '开始菜单', 27, 2),
+    ('Win+R', '运行', 82, 8),
+    ('Win+E', '资源管理器', 69, 8),
+    ('Shift+F10', '右键菜单', 121, 1),
+    ('Alt+F4', '关闭窗口', 115, 4),
+  ];
+
+  Widget _button(String chord, String title, int key, int flags) {
+    void send() => onSend(key, flags);
+    return Expanded(
+      flex: key == 46 ? 13 : 10,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 3),
+        child: Semantics(
+          identifier: 'desktop.shortcut.$flags.$key',
+          button: true,
+          label: '$title，$chord',
+          excludeSemantics: true,
+          onTap: send,
+          child: TextButton(
+            // Commit on tap-up. A scroll past Alt+F4 must never close a window.
+            onPressed: send,
+            style: TextButton.styleFrom(
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              foregroundColor: Colors.white,
+              backgroundColor: _controlFace,
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(chord,
+                    style: const TextStyle(
+                        fontSize: 15,
+                        color: _accent,
+                        fontWeight: FontWeight.w600)),
+                Text(title,
+                    style: const TextStyle(
+                        fontSize: 12, color: Color(0xffd3e4e8))),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 62,
+        child: LayoutBuilder(builder: (context, box) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: math.max(700.0, box.maxWidth),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (chord, title, key, flags) in _items)
+                        _button(chord, title, key, flags),
+                    ]),
+              ),
+            ),
+          );
+        }),
+      );
+}
+
 /// The PC keyboard stays available without opening the system IME. All keys
 /// use the guest's US layout and normal scan codes, including DOS shortcuts.
 class PortraitControls extends StatefulWidget {
-  const PortraitControls({super.key, required this.model});
+  const PortraitControls(
+      {super.key, required this.model, this.shortcuts = false});
   final RuntimeModel model;
+  final bool shortcuts;
 
   @override
   State<PortraitControls> createState() => _PortraitControlsState();
@@ -25,6 +107,11 @@ class _PortraitControlsState extends State<PortraitControls> {
   int _modifiers = 0;
   bool _caps = false;
   bool get _shift => _modifiers & 1 != 0;
+
+  void _shortcut(int vk, int modifiers) {
+    if (_modifiers != 0) setState(() => _modifiers = 0);
+    widget.model.key(vk, modifiers);
+  }
 
   void _press(int vk) {
     if (vk == 20) {
@@ -81,7 +168,7 @@ class _PortraitControlsState extends State<PortraitControls> {
     final gap = narrow ? 3.0 : 8.0;
     // Both rows end at unit 150. The up and down keys occupy 120..135.
     const arrow = 15;
-    return Padding(
+    final keyboard = Padding(
       padding: EdgeInsets.fromLTRB(gap, 2, gap, gap),
       child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Expanded(
@@ -147,6 +234,10 @@ class _PortraitControlsState extends State<PortraitControls> {
         ),
       ]),
     );
+    return Column(children: [
+      if (widget.shortcuts) SystemShortcuts(onSend: _shortcut),
+      Expanded(child: keyboard),
+    ]);
   }
 }
 

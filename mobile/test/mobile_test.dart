@@ -540,6 +540,136 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('guest Enter and Space cannot activate a focused toolbar button',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    await port.callback!('frame', {'width': 640, 'height': 400});
+    await t.pump();
+    final pad = find.byKey(const ValueKey('trackpad'));
+    final initial = t.getRect(pad);
+    for (final icon in [
+      Icons.keyboard_alt_outlined,
+      Icons.fullscreen,
+      Icons.pause_rounded
+    ]) {
+      final button = Focus.of(t.element(find.byIcon(icon)));
+      button.requestFocus();
+      await t.pump();
+      expect(button.hasPrimaryFocus, isTrue);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(pad, findsOneWidget);
+      expect(t.getRect(pad), initial);
+      await t.sendKeyEvent(LogicalKeyboardKey.space);
+      await t.pumpAndSettle();
+      expect(pad, findsOneWidget);
+      expect(t.getRect(pad), initial);
+      expect(find.byType(EditableText), findsNothing);
+      expect(find.byTooltip('退出全屏'), findsNothing);
+    }
+    expect(port.args('pause'), isEmpty);
+    expect(port.args('hardware'), [
+      for (var i = 0; i < 3; ++i) ...[
+        [40, 1],
+        [40, 0],
+        [44, 1],
+        [44, 0],
+      ],
+    ]);
+    await t.tap(find.text('Enter'));
+    await t.pumpAndSettle();
+    expect(port.args('key').last, [13, 0]);
+    expect(t.getRect(pad), initial);
+  });
+
+  testWidgets(
+      'system shortcuts send exactly one guest chord and keep the viewport',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final viewport = find.byKey(const ValueKey('desktop.viewport'));
+    final bounds = t.getRect(viewport);
+    final toggle = find.byTooltip('系统快捷键');
+    await t.tap(find.text('Shift'));
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    expect(t.getRect(viewport), bounds);
+    expect(find.byKey(const ValueKey('trackpad')), findsOneWidget);
+    final cad = t.getCenter(find.text('Ctrl+Alt+Del'));
+    final finger = await t.startGesture(cad);
+    await t.pump(const Duration(seconds: 1));
+    expect(port.args('key'), isEmpty);
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(port.args('key'), [
+      [46, 6]
+    ]);
+    await t.tap(find.text('A'));
+    for (final label in [
+      'Alt+Tab',
+      'Ctrl+Esc',
+      'Win+R',
+      'Win+E',
+      'Shift+F10',
+      'Alt+F4'
+    ]) {
+      await t.tap(find.text(label));
+      await t.pump();
+    }
+    expect(port.args('key'), [
+      [46, 6],
+      [65, 0],
+      [9, 4],
+      [27, 2],
+      [82, 8],
+      [69, 8],
+      [121, 1],
+      [115, 4]
+    ]);
+    Focus.of(t.element(find.text('Alt+F4'))).requestFocus();
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    expect(port.args('key'), hasLength(8));
+    expect(port.args('hardware'), [
+      [40, 1],
+      [40, 0]
+    ]);
+    await port.callback!('frame', {'width': 640, 'height': 400});
+    await t.pumpAndSettle();
+    expect(t.getRect(viewport), bounds);
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    expect(find.text('Ctrl+Alt+Del'), findsNothing);
+    expect(t.getRect(viewport), bounds);
+  });
+
+  testWidgets(
+      'shortcut scrolling does not send a chord and pause hides shortcuts',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(390, 844));
+    await t.tap(find.byTooltip('系统快捷键'));
+    await t.pumpAndSettle();
+    await t.drag(find.text('Alt+Tab'), const Offset(-280, 0));
+    await t.pumpAndSettle();
+    expect(port.args('key'), isEmpty);
+    t.view.physicalSize = const Size(320, 568);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.byTooltip('系统快捷键').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('全屏').hitTestable(), findsOneWidget);
+    t.view.physicalSize = const Size(1180, 820);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Win+R'));
+    await t.pumpAndSettle();
+    expect(port.args('key'), [
+      [82, 8]
+    ]);
+    await t.tap(find.byTooltip('暂停'));
+    await t.pumpAndSettle();
+    expect(find.text('Ctrl+Alt+Del'), findsNothing);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('a hardware keyboard sends physical chords and real releases',
       (t) async {
     final port = await show(t, desktop: true);
@@ -576,6 +706,36 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     expect(port.args('hardware'), hasLength(11));
+  });
+
+  testWidgets(
+      'long primary mouse holds stay left and secondary clicks open once',
+      (t) async {
+    final port = await show(t, desktop: true);
+    final center = t.getCenter(find.byType(Texture));
+    for (final mask in [kPrimaryMouseButton, kSecondaryMouseButton]) {
+      final mouse =
+          await t.createGesture(kind: PointerDeviceKind.mouse, buttons: mask);
+      await mouse.addPointer(location: center);
+      final n = port.args('pointer').length;
+      await mouse.down(center);
+      await t.pump(const Duration(milliseconds: 900));
+      await mouse.up();
+      await t.pump(const Duration(milliseconds: 250));
+      expect(port.args('pointer').sublist(n), [
+        [400, 300, mask],
+        [400, 300, 0]
+      ]);
+      await mouse.removePointer();
+    }
+    final n = port.args('pointer').length;
+    await t.longPressAt(center);
+    await t.pump(const Duration(milliseconds: 200));
+    expect(port.args('pointer').sublist(n), [
+      [400, 300, 0],
+      [400, 300, 2],
+      [400, 300, 0]
+    ]);
   });
 
   testWidgets('an unlocked mouse keeps absolute drag and scroll positions',

@@ -116,8 +116,10 @@ void tapKey(unsigned vk, unsigned character, unsigned modifiers) {
     if (modifiers & 1) guestSession->RawKey(0xa0, 0, true, 0x2a);
     if (modifiers & 2) guestSession->RawKey(0xa2, 0, true, 0x1d);
     if (modifiers & 4) guestSession->RawKey(0xa4, 0, true, 0x38);
+    if (modifiers & 8) guestSession->RawKey(0x5b, 0, true, 0x5b, true);
     guestSession->RawKey(vk, character, true, mapped.scan, mapped.extended);
     guestSession->RawKey(vk, 0, false, mapped.scan, mapped.extended);
+    if (modifiers & 8) guestSession->RawKey(0x5b, 0, false, 0x5b, true);
     if (modifiers & 4) guestSession->RawKey(0xa4, 0, false, 0x38);
     if (modifiers & 2) guestSession->RawKey(0xa2, 0, false, 0x1d);
     if (modifiers & 1) guestSession->RawKey(0xa0, 0, false, 0x2a);
@@ -436,6 +438,9 @@ int neo98_present_metal(CVPixelBufferRef target, void *context, Neo98FrameComple
         s.bits = User::ScanoutBits();
         s.stride = User::ScanoutStride();
         s.colors = User::ScreenColors();
+        Gdi::RECT dialog{};
+        if (User::IndexedSystemDialog(dialog))
+            frame.systemDialog = {dialog.left, dialog.top, dialog.right, dialog.bottom};
         frame.screen = gpu && s.bits == User::ScreenBits() && s.stride == User::ScreenStride();
         frame.resident = s.depth == 32 && gpu && gpu->CanScanout(s.bits);
         if (gpu && !frame.resident) {
@@ -515,7 +520,7 @@ void neo98_hardware_key(unsigned usage, int down) {
     // where no repeat speed has yet been written to the registry.
     if (down) User::SystemSettings().typematic = true;
     hardware.change(usage, down != 0, User::KeyboardLanguage(), User::GetKeyState(0x90) & 1,
-                    User::GetKeyState(0x14) & 1, sendHardwareKey);
+                    User::GetKeyState(0x14) & 1, sendHardwareKey, App::RequestCtrlAltDelete);
 }
 int neo98_text_ready() {
     // Printable text from an IME is posted straight to the control. Hardware
@@ -531,10 +536,20 @@ int neo98_text_ready() {
 }
 void neo98_key(unsigned key, unsigned modifiers) {
     if (!guestSession) return;
+    // Win98 handles these above the foreground application's input queue.
+    // In particular never deliver an ordinary Delete to a selected file.
+    if (key == 46 && modifiers == 6) {
+        App::RequestCtrlAltDelete();
+        return;
+    }
+    if (key == 9 && (modifiers == 4 || modifiers == 5)) {
+        guestSession->RequestTaskSwitch((modifiers & 1) != 0);
+        return;
+    }
     // Fullscreen DirectDraw programs often poll DirectInput. A down/up
     // pair in the same pump is invisible to an unbuffered keyboard.
     if (!modifiers && (key == 13 || key == 27 || key == 32 || (key >= 37 && key <= 40)) &&
-        User::ExclusiveMode() && !dosWindow()) {
+        User::ExclusiveMode() && !User::SystemInputThread() && !dosWindow()) {
         neo98_game_key(key);
         return;
     }

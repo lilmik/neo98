@@ -367,11 +367,33 @@ void Application::DinputKey(unsigned scan, bool down)
     }
 }
 
+// A key may be released while all application queues are frozen. Release
+// the old DirectInput state before the system thread takes the devices, so
+// neither a polling game nor a buffered client resumes with a stuck chord.
+void Application::DinputReleaseForDialog()
+{
+    for (auto *process : session_processes)
+    {
+        if (!process || process->state == Failed || process->state == Exited) continue;
+        const auto &device = process->dinput_vxd;
+        if (device.keyboard_acquired && device.keyboard_state)
+        {
+            unsigned char keys[256]{};
+            process->Read(device.keyboard_state, keys, sizeof keys);
+            for (unsigned scan = 0; scan < sizeof keys; ++scan)
+                if (keys[scan] & 0x80) process->DinputKey(scan, false);
+        }
+        if (device.acquired) process->DinputMouse(0, 0, 0, 0);
+    }
+}
+
 bool Application::DinputKeyboard(unsigned scan, bool down)
 {
+    if (User::SystemInputThread()) return false;
     bool exclusive = false;
+    const unsigned owner = User::IsolatedDisplayProcess();
     for (auto *process : session_processes)
-        if (process)
+        if (process && (!owner || process->process_id == owner))
         {
             process->DinputKey(scan, down);
             exclusive |= process->dinput_vxd.keyboard_exclusive != 0;
@@ -383,11 +405,14 @@ bool Application::DinputKeyboard(unsigned scan, bool down)
 // movement to the one DINPUT.VXD of the machine.
 bool Application::DinputMouseExclusive()
 {
+    if (User::SystemInputThread()) return false;
     // DIOC Acquire/Unacquire already maintains this count from the original
     // VxD instance flags. The host must not infer this hold from cursor warps:
     // exclusive input deliberately leaves the Windows pointer stationary.
+    const unsigned owner = User::IsolatedDisplayProcess();
     for (auto *process : session_processes)
-        if (process && (process->state == Running || process->state == Idle) && process->dinput_vxd.exclusive)
+        if (process && (!owner || process->process_id == owner) &&
+            (process->state == Running || process->state == Idle) && process->dinput_vxd.exclusive)
             return true;
     return false;
 }
@@ -399,9 +424,11 @@ bool Application::DinputPointer(int x, int y, unsigned buttons, const Gdi::POINT
     const int dx = motion ? motion->x : have_last ? x - last_x : 0;
     const int dy = motion ? motion->y : have_last ? y - last_y : 0;
     last_x = x; last_y = y; have_last = true;
+    if (User::SystemInputThread()) return false;
     bool exclusive = false;
+    const unsigned owner = User::IsolatedDisplayProcess();
     for (auto *process : session_processes)
-        if (process)
+        if (process && (!owner || process->process_id == owner))
         {
             process->DinputMouse(dx, dy, 0, buttons);
             exclusive |= process->dinput_vxd.exclusive != 0;
@@ -412,9 +439,11 @@ bool Application::DinputPointer(int x, int y, unsigned buttons, const Gdi::POINT
 // `units` of the Z axis, 120 a notch.
 bool Application::DinputWheel(int units)
 {
+    if (User::SystemInputThread()) return false;
     bool exclusive = false;
+    const unsigned owner = User::IsolatedDisplayProcess();
     for (auto *process : session_processes)
-        if (process)
+        if (process && (!owner || process->process_id == owner))
         {
             process->DinputMouse(0, 0, units, User::PhysicalMouseButtons());
             exclusive |= process->dinput_vxd.exclusive != 0;

@@ -111,7 +111,11 @@ struct RectList
 // A window displayed on screen: visible and not minimized. PaintWindow does
 // not draw minimized icons.
 HWND host_hidden_window = 0;
-bool Shows(const Window &w) { return w.visible && !(w.style & 0x20000000) && &w != Find(host_hidden_window); }
+bool Shows(const Window &w)
+{
+    return w.visible && !(w.style & 0x20000000) && &w != Find(host_hidden_window) &&
+           (OnDisplay(w.process) || (system_input_thread && w.thread == system_input_thread));
+}
 bool ShowsTree(HWND h)
 {
     for (unsigned n = 0; h && h != Desktop && n < MaxWindows; ++n)
@@ -185,7 +189,7 @@ void WindowVisible(HWND h, const Gdi::RECT &area, bool children, RectList &out, 
     USER_PROFILE(UserVisible);
     out.Clear();
     const auto *self = Find(h);
-    if (!self || !ShowsTree(h)) return;
+    if (!self || !ShowsTree(h) || (h == Desktop && IsolatedDisplayProcess())) return;
     out.Append(area);
     int width = 0, height = 0;
     ScreenSize(width, height);

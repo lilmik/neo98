@@ -508,6 +508,7 @@ bool Application::TypematicKey(unsigned key, unsigned character, bool down, unsi
     typematic.character = character;
     typematic.scan = scan;
     typematic.extended = extended;
+    typematic.display_generation = User::DisplayGeneration();
     typematic.next = Now() + TypematicDelay(settings.keyboard);
     return false;
 }
@@ -518,7 +519,8 @@ void Application::TypematicPulse()
     if (!typematic.key || parent_process || typematic.sending)
         return;
     const auto &settings = User::SystemSettings();
-    if (!settings.typematic || !User::PhysicalKeyDown(typematic.key))
+    if (!settings.typematic || !User::PhysicalKeyDown(typematic.key) ||
+        typematic.display_generation != User::DisplayGeneration())
     {
         typematic.key = 0;
         return;

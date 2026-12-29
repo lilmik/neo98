@@ -22,6 +22,8 @@ struct Layout {
     int left, top;
     uint width, height;
     uint palette[256];
+    int x0, y0, x1, y1;
+    uint system[20];
 };
 inline float4 output_pixel(uint rgb, uint2 pos, constant Layout &s, device const uint *cursor)
 {
@@ -41,7 +43,13 @@ kernel void windows_surface(texture2d<float, access::write> out [[texture(0)]],
     if (pos.x >= out.get_width() || pos.y >= out.get_height()) return;
     device const uchar *p = bits + pos.y * s.stride + pos.x * (s.depth >> 3);
     uint rgb;
-    if (s.depth == 8) rgb = s.palette[p[0]];
+    if (s.depth == 8) {
+        const uint index = p[0];
+        rgb = s.palette[index];
+        if (s.x1 > 0 && (index < 10 || index >= 246) &&
+            int(pos.x) >= s.x0 && int(pos.x) < s.x1 && int(pos.y) >= s.y0 && int(pos.y) < s.y1)
+            rgb = s.system[index < 10 ? index : index - (256 - 20)];
+    }
     else if (s.depth == 16) {
         const uint v = uint(p[0]) | (uint(p[1]) << 8);
         const uint3 c = ((uint3(v >> 10, v >> 5, v) & 31u) * 255u + 15u) / 31u;
@@ -71,6 +79,8 @@ struct Layout {
     int left, top;
     unsigned width, height;
     unsigned palette[256];
+    int x0, y0, x1, y1;
+    unsigned system[20];
 };
 id<MTLComputePipelineState> ramPipeline, texturePipeline;
 bool sharedPages = false;
@@ -136,7 +146,9 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
     unsigned long long revision = 0;
     id<MTLTexture> source = f.resident && s.depth == 32 ?
         HostMetal::DisplayTexture(s.bits, s.width, s.height, revision) : nil;
-    Layout layout{unsigned(s.stride), unsigned(s.depth), p.x, p.y, p.width, p.height, {}};
+    const auto &box = f.systemDialog;
+    Layout layout{unsigned(s.stride), unsigned(s.depth), p.x, p.y, p.width, p.height, {},
+                  box.left, box.top, box.right, box.bottom, {}};
     const size_t n = size_t(p.width) * p.height;
     const bool sameCursor = !n || (lastCursor.length == 8 * n &&
         !std::memcmp(lastCursor.contents, p.mask, n * 4) &&
@@ -163,8 +175,15 @@ Result Present(const Frame &f, CVPixelBufferRef pixel, void *context, Completion
             if (!input) return Fallback;
             if (f.screen) screen = {s.bits, length, offset, input};
         }
-        if (s.depth == 8)
+        if (s.depth == 8) {
             for (unsigned i = 0; i < 256; ++i) layout.palette[i] = s.colors ? s.colors[i] : i * 0x010101;
+            if (box.right > box.left) {
+                unsigned colors[256];
+                Win98DisplayModes::DefaultPalette(colors);
+                // GDI reserves the first ten and the last ten palette slots.
+                for (unsigned i = 0; i < 20; ++i) layout.system[i] = colors[i < 10 ? i : i + (256 - 20)];
+            }
+        }
     }
     auto desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
         width:s.width height:s.height mipmapped:NO];

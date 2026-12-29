@@ -15,6 +15,9 @@ enum GuestInput {
 
     var keyboard: Bool {
         switch self {
+        // System requests must work even when the focused program stops
+        // consuming its text queue.
+        case .key(46, 6), .key(9, 4), .key(9, 5): return false
         case .text, .key: return true
         default: return false
         }

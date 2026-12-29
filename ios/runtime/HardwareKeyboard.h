@@ -8,6 +8,7 @@
 class HardwareKeyboard {
     UsbKeys::Key held[256]{};
     unsigned char byVirtualKey[256]{};
+    bool systemDelete = false;
 
     static UsbKeys::Key map(unsigned usage, unsigned language, bool numLock) {
         switch (usage) {
@@ -40,8 +41,22 @@ public:
     }
 
     template<class Send>
-    void change(unsigned usage, bool down, unsigned language, bool numLock, bool capsLock, Send send) {
+    void change(unsigned usage, bool down, unsigned language, bool numLock, bool capsLock,
+                Send send, void (*ctrlAltDelete)() = nullptr) {
+        // A hardware forward Delete uses the same system action as the
+        // shortcut strip. Consume repeats and the matching break even if
+        // the modifiers are released first. Backspace remains Backspace.
+        if (usage == 0x4c && systemDelete) {
+            if (!down) systemDelete = false;
+            return;
+        }
         if (usage >= 256 || bool(held[usage].vk) == down) return;
+        if (usage == 0x4c && down && ctrlAltDelete &&
+            (pressed(0xa2) || pressed(0xa3)) && (pressed(0xa4) || pressed(0xa5))) {
+            systemDelete = true;
+            ctrlAltDelete();
+            return;
+        }
         const auto key = down ? map(usage, language, numLock) : held[usage];
         if (!key.vk) return;
         held[usage] = down ? key : UsbKeys::Key{};
@@ -52,6 +67,7 @@ public:
 
     template<class Send>
     void release(Send send) {
+        systemDelete = false;
         // Release regular keys before modifiers.
         for (auto &key : held) {
             if (key.vk) {

@@ -319,6 +319,7 @@ class Application final : private Pe32::AddressSpace
     // A window of the guest the user picked on the Mac (Mission Control, the
     // window menu): it comes to the foreground on the same kind of thread.
     static void RequestForeground(unsigned hwnd);
+    void RequestTaskSwitch(bool backward);
     static void RequestWindowSize(unsigned hwnd, int width, int height);
     static void RequestCtrlAltDelete();
     static bool HostRequestPending();
@@ -1382,6 +1383,7 @@ private:
     {
         unsigned key = 0, character = 0, scan = 0;
         bool extended = false, sending = false;
+        unsigned short display_generation = 0;
         unsigned long long next = 0;
     };
     static Typematic typematic;
@@ -1726,6 +1728,7 @@ private:
     void DinputMouse(int dx, int dy, int dz, unsigned buttons);
     void DinputKey(unsigned scan, bool down);
     void DinputEvent(unsigned instance, unsigned offset, unsigned value, unsigned sequence, unsigned time);
+    static void DinputReleaseForDialog();
     static bool DinputKeyboard(unsigned scan, bool down);
     static bool DinputPointer(int x, int y, unsigned buttons, const Gdi::POINT *motion);
     static bool DinputMouseExclusive();

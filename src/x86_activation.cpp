@@ -192,6 +192,31 @@ struct Application::ActivationEnvironment final : Win98Focus::Environment
     }
     void Restore(unsigned h, unsigned, unsigned) override { User::PostMessage(h, 0x112, 0xf120, 0); }
 };
+// A single host Alt+Tab selects the next application in the guest's Z
+// order. Use USER's candidate rules and the taskbar's deferred activation,
+// including the restore path for a minimized window.
+void Application::RequestTaskSwitch(bool backward)
+{
+    const unsigned current = User::GetForegroundWindow();
+    if (!current || User::SystemInputThread()) return;
+    ActivationEnvironment env(*this);
+    const unsigned start = Win98Activation::Root(env, current);
+    unsigned h = start;
+    for (unsigned n = 0; n < User::WindowCapacity; ++n)
+    {
+        h = Win98Activation::Candidate(env, h, backward, 0);
+        if (!h || h == start) return;
+        if (h == User::RegisteredShellWindow() || (User::ExtendedStyle(h) & 0x80)) continue;
+        char name[64]{};
+        User::GetClassName(h, name, sizeof name);
+        if (!strcmp(name, "Shell_TrayWnd") || !strcmp(name, "Progman") || !strcmp(name, "WorkerA")) continue;
+        RequestForeground(h);
+        // ServeHostRequests runs at the next call into USER. The destination
+        // can already be asleep inside GetMessage with no timers running.
+        User::PostMessage(h, 0, 0, 0); // WM_NULL
+        return;
+    }
+}
 // A message of an activation for a window of another queue. Win98 does not
 // run the change of another queue from the caller: Windows 98 leaves it in that
 // queue, and the thread of the queue carries it out when it next reads its

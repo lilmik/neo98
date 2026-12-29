@@ -344,7 +344,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 if startupProgram == "elemarts" && v[1] == 0 && [13, 27, 37, 38, 39, 40].contains(v[0]) {
                     worker?.send(.gameKey(UInt32(v[0])))
                 } else {
-                    worker?.send(.key(UInt32(v[0]), UInt32(v[1] & 7)))
+                    worker?.send(.key(UInt32(v[0]), UInt32(v[1] & 15)))
                 }
             }
             result(nil)

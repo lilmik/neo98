@@ -549,7 +549,7 @@ bool FrameTrackMessage(const Message &m)
 // First refusal on raw input while a tracker owns the pointer.
 bool FrameTrackRouteInput(const InputPacket &p)
 {
-    if (track.kind == TrackNone) return false;
+    if (track.kind == TrackNone || !InputAllowed(track.window)) return false;
     if (p.kind == 1 || p.kind == 2) AcceptInputMetadata(p);
     if (p.kind == 1)
     {

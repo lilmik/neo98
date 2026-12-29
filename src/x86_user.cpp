@@ -541,6 +541,9 @@ unsigned Application::SystemParametersService(const unsigned *a)
 }
 unsigned Application::EraseBackground(unsigned hwnd, unsigned dc)
 {
+    // PaintPopupMenus reveals the frame and client together. Erasing the
+    // client with COLOR_MENU first flashes a full-size rectangle underneath.
+    if (User::TrackedPopupWindow(hwnd)) return 1;
     unsigned brush = User::Background(hwnd);
     if (!brush)
         return 0;

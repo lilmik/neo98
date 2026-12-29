@@ -152,6 +152,14 @@ bool ClipPointer(const Gdi::RECT *r, int *moved_x, int *moved_y)
 void ConfinePointer(int &x, int &y)
 {
     if (cursor_clipped) Win98Cursor::Confine(cursor_clip, x, y);
+#ifdef NEO98_MOBILE
+    // Relative input is unbounded. DirectInput already received the raw
+    // motion. USER must stay inside the current mode, including just after
+    // a change to a smaller mode with an old ClipCursor rectangle.
+    int width, height;
+    ScreenSize(width, height);
+    if (width > 0 && height > 0) Win98Cursor::Confine({0, 0, width, height}, x, y);
+#endif
 }
 bool PointerClip(Gdi::RECT *r)
 {

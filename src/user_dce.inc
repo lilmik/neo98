@@ -131,7 +131,8 @@ void FreeWindowDCs(Window &w)
 // client area with the window region, empty while the window is locked (USER
 // through SetDCOrg and the visrgn of the DCE) unless the DC was asked for
 // with DCX_LOCKWINDOWUPDATE.
-bool VisibleClip(HWND h, Window &w, Gdi::HDC dc, bool frame = false, bool through_lock = false, bool flags_clip = false)
+bool VisibleClip(HWND h, Window &w, Gdi::HDC dc, bool frame = false, bool through_lock = false,
+                 bool flags_clip = false, unsigned pid = CurrentProcess())
 {
     if (host_window_surfaces) Gdi::ResizeSurfaceDC(dc, HostBitmap(h));
     const auto at = Origin(w);
@@ -144,7 +145,9 @@ bool VisibleClip(HWND h, Window &w, Gdi::HDC dc, bool frame = false, bool throug
     // (measured: GetDC(NULL) answers the pixels drawn into it through
     // DCX_LOCKWINDOWUPDATE, tools/shell_walk_fixture.c).
     if (h == Desktop && frame) {
-        visible->Append(WindowScreenRect(w));
+        // GetDC(NULL) has no owning window. Use the process that acquired
+        // it, even when another task is now rebuilding the visible regions.
+        if (OnDisplay(pid)) visible->Append(WindowScreenRect(w));
     // WS_CLIPCHILDREN clips a DC of the client area that takes the style
     // (GetDC, BeginPaint, DCX_USESTYLE); a window DC (GetWindowDC,
     // DCX_WINDOW) draws over the children, as does GetDCEx without
@@ -162,17 +165,22 @@ bool VisibleClip(HWND h, Window &w, Gdi::HDC dc, bool frame = false, bool throug
 // A held DC whose window moved, changed size or got covered gets its visible
 // region again, as USER marks every DCE of such a window dirty and rebuilds
 // the visrgn on the next use. A paint lease keeps its update clip.
-void RefreshDC(HWND h, Window &w, Gdi::HDC dc, const RectRegion *paint_clip, bool frame = false, bool through_lock = false, bool flags_clip = false)
+void RefreshDC(HWND h, Window &w, Gdi::HDC dc, const RectRegion *paint_clip, bool frame = false,
+               bool through_lock = false, bool flags_clip = false, unsigned pid = CurrentProcess())
 {
     Gdi::ResetSystemClip(dc);
-    if (!VisibleClip(h, w, dc,frame,through_lock,flags_clip)) return;
+    if (!VisibleClip(h, w, dc, frame, through_lock, flags_clip, pid)) return;
     ApplyDCRegion(w,dc);
     if (paint_clip) Gdi::IntersectVisibleRegion(dc, paint_clip->rectangles, paint_clip->count);
 }
 void RefreshWindowDCs()
 {
     auto refresh = [](HWND h, Window &w) {
-        for (unsigned i = 0; i < w.leases; ++i) RefreshDC(h, w, w.lease[i].dc, w.lease[i].paint_clip,w.lease[i].frame,w.lease[i].through_lock,w.lease[i].flags_clip);
+        for (unsigned i = 0; i < w.leases; ++i)
+        {
+            const auto &lease = w.lease[i];
+            RefreshDC(h, w, lease.dc, lease.paint_clip, lease.frame, lease.through_lock, lease.flags_clip, lease.process);
+        }
         if ((w.class_style & OwnDC) && w.own_dc && !Held(w, w.own_dc)) RefreshDC(h, w, w.own_dc, nullptr);
         if (auto *e = ClassEntry(w)) if (e->target == h && !Held(w, e->dc)) RefreshDC(h, w, e->dc, nullptr);
     };
@@ -248,14 +256,19 @@ Gdi::HDC Acquire(HWND h, Window &w, bool paint, unsigned selection = ~0u, bool f
     if (locked_window || AnySaved()) Gdi::SetBoundsRect(dc, nullptr, 0x8007);
     if (!VisibleClip(h, w, dc,frame,through_lock,flags_clip) || !ApplyDCRegion(w,dc)) return 0;
     ApplyPaintClips(w,dc);
-    w.lease[w.leases++] = {dc, keep ? 0 : 1, paint, nullptr, false, frame, false, through_lock, flags_clip};
+    w.lease[w.leases++] = {dc, keep ? 0 : 1, paint, nullptr, false, frame, false, through_lock, flags_clip, CurrentProcess()};
     return dc;
 }
 bool SetDCRegionBody(HWND h,Gdi::HDC dc,unsigned region,bool intersect)
 {
     auto *w=Find(h);if(!w)return false;
     if(!OwnsDC(*w,dc))return false;
-    bool frame=false,through_lock=false,flags_clip=false;for(unsigned i=0;i<w->leases;++i)if(w->lease[i].dc==dc){frame=w->lease[i].frame;through_lock=w->lease[i].through_lock;flags_clip=w->lease[i].flags_clip;}
+    bool frame=false,through_lock=false,flags_clip=false;
+    unsigned pid=CurrentProcess();
+    for(unsigned i=0;i<w->leases;++i)if(w->lease[i].dc==dc){
+        const auto &lease=w->lease[i];
+        frame=lease.frame;through_lock=lease.through_lock;flags_clip=lease.flags_clip;pid=lease.process;
+    }
     auto *entry=DCRegion(dc);
     // Switching a class DC to another window resets the clip but does not
     // take ownership of, or delete, the former window's region.
@@ -268,7 +281,7 @@ bool SetDCRegionBody(HWND h,Gdi::HDC dc,unsigned region,bool intersect)
         if(next){next->next=dc_regions;dc_regions=next;}
     }
     Gdi::ResetSystemClip(dc);
-    return VisibleClip(h,*w,dc,frame,through_lock,flags_clip)&&ApplyDCRegion(*w,dc);
+    return VisibleClip(h,*w,dc,frame,through_lock,flags_clip,pid)&&ApplyDCRegion(*w,dc);
 }
 bool Release(Window &w, Gdi::HDC dc, bool paint)
 {

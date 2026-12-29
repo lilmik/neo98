@@ -33,8 +33,15 @@ static void verify(CVPixelBufferRef buffer, const Frame &f, unsigned solid = 0)
     const auto *pixels = static_cast<unsigned *>(CVPixelBufferGetBaseAddress(buffer));
     const size_t stride = CVPixelBufferGetBytesPerRow(buffer) / 4;
     const auto &p = f.pointer;
+    const auto &rect = f.systemDialog;
+    unsigned system[256];
+    Win98DisplayModes::DefaultPalette(system);
     for (int y = 0; y < f.surface.height; ++y) for (int x = 0; x < f.surface.width; ++x) {
         unsigned color = solid ? solid : Win98DisplayModes::Pixel(f.surface, x, y);
+        if (f.surface.depth == 8 && x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) {
+            const unsigned index = f.surface.bits[y * f.surface.stride + x];
+            if (index < 10 || index >= 246) color = system[index];
+        }
         const unsigned px = x - p.x, py = y - p.y;
         if (px < p.width && py < p.height) {
             const unsigned i = py * p.width + px;
@@ -77,6 +84,12 @@ int main() { @autoreleasepool {
     f.screen = true;
     f.surface = {bytes,w,h,stride,8,palette};
     f.pointer = {};
+    f.systemDialog = {10, 4, w - 3, h - 4};
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x)
+        bytes[y * stride + x] = (x + 17 * y) & 255;
+    assert(Present(f,a,nullptr,nullptr) == Ready);
+    verify(a,f);
+    f.systemDialog = {};
     for (unsigned i = 0; i < 12; ++i) {
         bytes[i] = i;
         palette[i] ^= 0x831472;

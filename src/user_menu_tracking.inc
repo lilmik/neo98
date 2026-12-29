@@ -7,6 +7,8 @@ struct PopupView {bool used=false;MT::Session*session=nullptr;MT::Popup popup;MG
  // the time it began; asked once, when its first picture is there.
  bool slide_checked=false;unsigned short slide=0;unsigned slide_start=0;};
 PopupView popup_views[16];MT::Session popup_sessions[8];unsigned popup_depth=0;
+bool popup_sliding = false;
+unsigned popup_slide_tick = 0;
 struct PopupInputNode {InputPacket packet;PopupInputNode*next=nullptr;};
 struct PopupInputQueue {PopupInputNode*head=nullptr,*tail=nullptr;};
 PopupInputQueue popup_inputs[8];
@@ -361,6 +363,7 @@ bool BarInputMessage(const Message&m){
 // whatever lies there.
 bool BarRouteInput(const InputPacket&p){
  if(!BarModeActive()||p.kind!=2||!(p.changed&p.buttons))return false;
+ if(!InputAllowed(bar_session.owner))return false;
  auto*w=Find(bar_session.owner);
  if(w&&(w->nonclient_flags&1)){const auto o=Origin(*w);for(unsigned j=0;j<w->menu_items&&j<BarCount();++j)if(Inside(w->menu_item[j],p.x-o.x,p.y-o.y)){bar_session.index=int(j);bar_session.keyboard=false;BarHighlight(int(j));BarExecute(false);return true;}}
  BarEnd();BarHighlight(BarNone);return false;
@@ -573,6 +576,7 @@ bool PopupHoverOpen(unsigned window){auto*v=PopupForWindow(window);if(!v||!Popup
  for(auto&child:popup_views)if(child.used&&child.parent==window)return true; // already open
  OpenPopupChild(*v,false);return true;}
 unsigned PopupWindowForMenu(HMENU h){auto*v=PopupForMenu(h);return v?v->popup.window:0;}
+bool TrackedPopupWindow(HWND h){return popup_depth && PopupForWindow(h);}
 bool MenuIdleTarget(HWND &owner,HWND &popup){
  if(PopupActive()){auto*p=PopupSession()->current;owner=p->owner;popup=p->window;return true;}
  if(BarModeActive()){owner=bar_session.owner;popup=0;return IsWindow(owner);}
@@ -581,7 +585,7 @@ bool MenuIdleTarget(HWND &owner,HWND &popup){
 bool MenuItemRect(HWND h,HMENU menu,unsigned index,Gdi::RECT*out){if(!out)return false;MG::Rect rect;bool result=MG::ItemRect(popup_geometry,h,menu,index,rect);*out={rect.left,rect.top,rect.right,rect.bottom};return result;}
 int MenuItemFromPoint(HWND h,HMENU menu,int x,int y){return MG::FromPoint(popup_geometry,h,menu,x,y);}
 void PopupWindowDestroyed(HWND h){auto*s=PopupSession();if(!s||!s->current||s->current->auxiliary&2)return;if(s->current->owner==h||s->current->window==h)MT::End(popup_environment);}
-void ResetPopupMenus(){menu_context=nullptr;menu_send=nullptr;menu_loop=nullptr;menu_thread=nullptr;menu_owner_context=nullptr;menu_measure=nullptr;menu_draw=nullptr;menu_owner_environment.uniform_height=0;for(auto&v:popup_views)if(v.used){unsigned h=v.popup.window;ReleasePopupPixels(v);v.used=false;User::DestroyWindow(h);}for(auto&s:popup_sessions){ClearPopupInput(&s);s={};}popup_depth=0;}
+void ResetPopupMenus(){menu_context=nullptr;menu_send=nullptr;menu_loop=nullptr;menu_thread=nullptr;menu_owner_context=nullptr;menu_measure=nullptr;menu_draw=nullptr;menu_owner_environment.uniform_height=0;for(auto&v:popup_views)if(v.used){unsigned h=v.popup.window;ReleasePopupPixels(v);v.used=false;User::DestroyWindow(h);}for(auto&s:popup_sessions){ClearPopupInput(&s);s={};}popup_depth=0;popup_sliding=false;}
 bool PopupInputMessage(const Message&m){if(BarModeActive())return BarInputMessage(m);auto*v=PopupTop();auto*s=PopupSession();if(!v||!s)return false;
  if(m.message==0x100||m.message==0x104){s->input_mode=1;if(s->flags&8){if(m.wparam!=0x70)return true;}auto*menu=FindMenu(v->popup.menu);if(!menu)return true;
   switch(m.wparam){case 0x26:case 0x28:popup_environment.CloseSubmenus(*s,v->popup);popup_environment.Select(v->popup,MG::Next(*menu,v->popup.selected,m.wparam==0x26?-1:1,0));return true;
@@ -608,6 +612,7 @@ bool PopupInputMessage(const Message&m){if(BarModeActive())return BarInputMessag
  return false;
 }
 bool PopupRouteInput(const InputPacket&p){auto*s=PopupSession();if(!s||!s->current||!(s->flags&4))return false;
+ if(!InputAllowed(s->current->owner))return false;
  // The application input collector runs on its main GUI thread; tracking
  // can belong to a worker. Preserve the packet until that menu loop runs.
  if(popup_environment.CurrentThread()!=s->thread){
@@ -708,6 +713,12 @@ bool PendingPopupPaint(){
 // off. Measured in Windows 98 SE under QEMU, frame by frame; Windows 95 has
 // no menu animation.
 constexpr unsigned PopupSlideTime=175;
+// Sliding exposes more of an already painted bitmap. Invalidating menu
+// content here would call WM_DRAWITEM again on every idle message pump.
+static bool PopupFrameDue()
+{
+    return popup_depth && popup_sliding && MessageClock() != popup_slide_tick;
+}
 void StartPopupSlide(PopupView&v){
  v.slide=0;
  if(!(settings.preferences&2)||!(v.popup.animation&0x3c00)||JournalPlaybackQuiet())return;
@@ -833,13 +844,15 @@ Gdi::SelectObject(dc,MetricFont(0x501));
  }return painted;
 }
 void PaintPopupMenus(){
- bool sliding=false;
+ popup_sliding=false;
  for(auto&v:popup_views)if(v.used&&v.pixels&&User::IsVisible(v.popup.window)){
+  if(!InputAllowed(v.popup.window))continue;
   const auto previous=screen;if(host_window_surfaces)screen=HostFrameDC(v.popup.window);
   const auto r=v.geometry.outer;const int saved=Gdi::SaveDC(screen);if(!saved){screen=previous;continue;}
   Gdi::IntersectClipRect(screen,r.left,r.top,r.right,r.bottom);
   const int width=v.pixel_width,height=v.pixel_height;
-  const unsigned elapsed=v.slide?MessageClock()-v.slide_start:PopupSlideTime;
+  if(v.slide)popup_slide_tick=MessageClock();
+  const unsigned elapsed=v.slide?popup_slide_tick-v.slide_start:PopupSlideTime;
   if(elapsed>=PopupSlideTime){v.slide=0;Gdi::CopySurface(screen,r.left,r.top,{v.pixels,width,height,width*4,32});}
   else{
    const int shown_x=(v.slide&0xc00)?int((long long)width*elapsed/PopupSlideTime):width;
@@ -849,13 +862,11 @@ void PaintPopupMenus(){
    if(shown_x>0&&shown_y>0)
     Gdi::CopySurface(screen,r.left+target_x,r.top+target_y,
                      {v.pixels+(size_t(source_y)*width+source_x)*4,shown_x,shown_y,width*4,32});
-   sliding=true;
+   popup_sliding=true;
   }
   Gdi::RestoreDC(screen,saved);
   screen=previous;
  }
- // The next frame goes on with the slide.
- if(sliding)dirty=true;
 }
 
 namespace {

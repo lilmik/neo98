@@ -306,6 +306,10 @@ void Application::StartCloseProgramRequest()
 void Application::CloseProgramDialog()
 {
     close_program_thread_id = ThreadId();
+#ifdef NEO98_MOBILE
+    DinputReleaseForDialog();
+    User::SetSystemInputThread(close_program_thread_id);
+#endif
     const unsigned previous = close_program_previous;
     const bool kept = current_thread && ThreadId() == close_program_system_thread &&
                       Register(Reg::Eip) == CloseProgramThread && PushHostFrame(HostCloseProgram, 0, previous);
@@ -341,6 +345,9 @@ void Application::CloseProgramDialog()
 }
 unsigned Application::FinishCloseProgramDialog(unsigned answer, unsigned previous)
 {
+#ifdef NEO98_MOBILE
+    User::SetSystemInputThread(0);
+#endif
     close_program_window = 0;
     close_program_active = false;
     close_program_system_thread = 0;

@@ -217,7 +217,7 @@ struct Window {
     RectRegion frame_update;
     bool internal_paint = false;
     unsigned leases = 0, lease_capacity = 0, class_style = 0;
-    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; bool through_lock = false; bool flags_clip = false; };
+    struct Lease { Gdi::HDC dc; int level; bool paint; RectRegion *paint_clip; bool caret_hidden; bool frame = false; bool screen_dc = false; bool through_lock = false; bool flags_clip = false; unsigned process = 0; };
     Lease *lease = nullptr;
 };
 using MenuItem=Win98Menu::Item;
@@ -868,6 +868,22 @@ static const bool trace_paint = false;
 void InvalidateOne(HWND h, const Gdi::RECT *rect, bool erase);
 #include "user_window_region.inc"
 #include "user_redraw_window.inc"
+// Drawing, pointer hit testing and input delivery must agree. A window
+// can still be WS_VISIBLE while its entire desktop is behind DirectDraw.
+static bool OnDisplay(unsigned pid)
+{
+    const unsigned owner = IsolatedDisplayProcess();
+    return !owner || pid == owner;
+}
+static unsigned short display_generation = 0;
+static unsigned system_input_thread = 0;
+static bool retired_keys[256]{};
+static unsigned retired_buttons = 0;
+static bool InputAllowed(HWND h)
+{
+    if (system_input_thread) return WindowThread(h) == system_input_thread;
+    return OnDisplay(WindowProcess(h));
+}
 #include "user_visible.inc"
 #include "user_dce.inc"
 
@@ -1401,11 +1417,29 @@ HWND HitWindow(HWND parent, int x, int y, unsigned depth = 0)
 }
 HWND InputWindow(const InputPacket &p)
 {
-    if (IsWindow(p.host_window)) {
+    if (IsWindow(p.host_window) && InputAllowed(p.host_window)) {
         if (const HWND child = HitWindow(p.host_window, p.x, p.y)) return child;
         return p.host_window;
     }
     return HitWindow(Desktop, p.x, p.y);
+}
+// Explorer may already own the foreground queue while the exclusive
+// primary is still being scanned out. Do not activate the hidden desktop
+// or redirect input to an unrelated application during that handoff.
+static HWND KeyboardWindow()
+{
+    if (system_input_thread) return InputAllowed(focus) ? focus : 0;
+    const unsigned owner = IsolatedDisplayProcess();
+    if (!owner || WindowProcess(focus) == owner) return focus;
+    if (WindowProcess(foreground) == owner && ShowsTree(foreground)) return foreground;
+    for (HWND h = desktop.first; h;)
+    {
+        const auto *w = Find(h);
+        if (!w) break;
+        if (w->process == owner && Shows(*w) && w->enabled && w->width > 0 && w->height > 0) return h;
+        h = w->next;
+    }
+    return 0;
 }
 // USER hands a mouse event to the queue of the window under the pointer or,
 // while a button stays down, to the queue of the window the first press went
@@ -1437,7 +1471,8 @@ HWND PointerCapture()
 HWND CaptureFor(const InputPacket &p)
 {
     const HWND queue_window = QueueWindow(p);
-    return QueueCapture(queue_window ? WindowThread(queue_window) : 0);
+    const HWND capture = QueueCapture(queue_window ? WindowThread(queue_window) : 0);
+    return capture && InputAllowed(capture) ? capture : 0;
 }
 // USER: the first press of a click (no button held, ds:154h
 // still empty) that goes to another queue than the one of the foreground
@@ -1453,7 +1488,7 @@ static HWND CaptureClickFor(const InputPacket &p)
     if (p.kind != 2 || !(p.changed & p.buttons) || (p.buttons ^ p.changed)) return 0;
     const unsigned owner = ForegroundQueue();
     const HWND capture = owner ? QueueCapture(owner) : 0;
-    if (!capture || (ThreadCaptureFlags(owner) & 0x800)) return 0;
+    if (!capture || (ThreadCaptureFlags(owner) & 0x800) || !InputAllowed(capture)) return 0;
     const HWND under = InputWindow(p);
     return under && WindowThread(under) == owner ? 0 : capture;
 }
@@ -2443,19 +2478,28 @@ void SetWheelToPointer(bool on) { wheel_to_pointer = on; }
 bool WheelToPointer() { return wheel_to_pointer; }
 static HWND WheelWindow(const InputPacket &p)
 {
+    if (system_input_thread) return KeyboardWindow();
     // An open menu takes the wheel and does nothing with it: the menu loop
     // of Win98 does not hand it on, and nothing scrolls behind a menu
 
     if (WheelMenuOpen()) return 0;
-    if (!wheel_to_pointer || QueueCapture(ForegroundQueue())) return focus;
+    if (!wheel_to_pointer || QueueCapture(ForegroundQueue())) return KeyboardWindow();
     const HWND under = HitWindow(Desktop, p.x, p.y);
-    if (!under || under == Desktop || !ReceivesInput(under) || !IsVisible(under)) return focus;
+    if (!under || under == Desktop || !ReceivesInput(under) || !IsVisible(under)) return KeyboardWindow();
     // Over a SCROLLBAR control the wheel is its parent's, which the bar
     // scrolls (DefWindowProc finds the bar, src/x86_activation.cpp).
     if (const Window *w = Find(under); w && w->common == 10 && w->parent && w->parent != Desktop) return w->parent;
     return under;
 }
-void* InputContext(const InputPacket&p){const HWND held=p.kind==2?CaptureFor(p):0;HWND h=p.kind==2?(held?held:InputWindow(p)):p.kind==3?WheelWindow(p):focus;auto*owner=Process(WindowProcess(h));return owner?owner->context:nullptr;}
+void *InputContext(const InputPacket &p)
+{
+    const HWND held = p.kind == 2 ? CaptureFor(p) : 0;
+    const HWND h = p.kind == 2 ? (held ? held : InputWindow(p)) :
+                   p.kind == 3 ? WheelWindow(p) : KeyboardWindow();
+    if (system_input_thread && !InputAllowed(h)) return nullptr;
+    auto *owner = Process(WindowProcess(h));
+    return owner ? owner->context : nullptr;
+}
 HWND PacketWindow(const InputPacket &p) { return InputWindow(p); }
 unsigned CurrentProcess(){return active_process;}unsigned CurrentThread(){return active_thread;}
 unsigned WindowProcess(HWND h){auto*w=Find(h);return w?w->process:0;}
@@ -2727,6 +2771,7 @@ bool Initialize()
 }
 void Shutdown()
 {
+    system_input_thread = 0;
     TouchReset();
     shell_fullscreen = false;
     host_hidden_window = 0;
@@ -2768,6 +2813,8 @@ void Shutdown()
     menu_window=0;shift_down=control_down=false;
 
     input = InputState{}; mouse_buttons = 0; mouse_x = mouse_y = 0;
+    memset(retired_keys, 0, sizeof retired_keys);
+    retired_buttons = 0;
     mouse_track_target=0;mouse_track_hit=0;
     for (auto &event : input_events) event = InputEvent{};
     while(menu_state.head)FreeMenuObject(menu_state.head);
@@ -3309,6 +3356,7 @@ struct ScreenOverlay
     Gdi::RECT rect{};
     unsigned first = 0, second = 0, capture = 0;
     int first_row = 0, split = 0, second_row = 0;
+    unsigned process = 0;
 } screen_overlay;
 ScreenPicture *Picture(unsigned id) { return id && id <= 4 && screen_pictures[id - 1].pixels ? &screen_pictures[id - 1] : nullptr; }
 void TakePicture(ScreenPicture &p, const Gdi::RECT &rect)
@@ -3321,7 +3369,7 @@ void TakePicture(ScreenPicture &p, const Gdi::RECT &rect)
 void PaintScreenOverlay()
 {
     auto &o = screen_overlay;
-    if (!o.active) return;
+    if (!o.active || !OnDisplay(o.process)) return;
     if (auto *p = Picture(o.capture)) { TakePicture(*p, o.rect); o.capture = 0; }
     auto *a = Picture(o.first), *b = Picture(o.second);
     const int width = o.rect.right - o.rect.left, height = o.rect.bottom - o.rect.top;
@@ -3380,7 +3428,7 @@ void FreeScreenPicture(unsigned id)
 void ShowScreenOverlay(const Gdi::RECT &rect, unsigned first, int first_row, int split, unsigned second,
                        int second_row, unsigned capture)
 {
-    screen_overlay = {true, rect, first, second, capture, first_row, split, second_row};
+    screen_overlay = {true, rect, first, second, capture, first_row, split, second_row, CurrentProcess()};
     dirty = true;
 }
 void EndScreenOverlay() { screen_overlay = ScreenOverlay{}; dirty = true; }
@@ -5670,6 +5718,7 @@ bool HotKeyInput(const InputPacket &p)
 bool KeyEventHotKeys(InputPacket &p)
 {
     if (p.kind != 1) return false;
+    if (p.display_generation != display_generation) return true;
     p.hot_keys_done = true;
     return ShellKeyInput(p) || HotKeyInput(p);
 }
@@ -6213,7 +6262,12 @@ unsigned DefaultMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
 }
 void SetModifiers(bool shift, bool control) { input.Transition(0x10,shift); input.Transition(0x11,control); }
 unsigned GetKeyState(unsigned key) { return input.Key(key); }
-unsigned GetAsyncKeyState(unsigned key) { return input.Async(key); }
+unsigned GetAsyncKeyState(unsigned key)
+{
+    // A hidden process must not consume the game's async pressed bit.
+    if (system_input_thread) return CurrentThread() == system_input_thread ? input.Async(key) : 0;
+    return CurrentProcess() && !OnDisplay(CurrentProcess()) ? 0 : input.Async(key);
+}
 // The swap flag lives at DS:74h of USER's input data. exchanges the
 // WORD it was given with it and stores the same WORD as SM_SWAPBUTTON (DS:30Ch
 // of USER's data); nothing normalizes it to 0 or 1.
@@ -6665,6 +6719,7 @@ namespace {
 // explicitly.
 bool SavesBits(HWND h, const Window &w)
 {
+    if (system_input_thread && w.thread == system_input_thread && !w.parent && IsolatedDisplayProcess()) return true;
     return (w.class_style & 0x800) || PopupForWindow(h);
 }
 }
@@ -6678,6 +6733,7 @@ unsigned PhysicalMouseButtons() { return mouse_buttons; }
 bool PhysicalKeyDown(unsigned key) { return input.Down(key); }
 static void CaptureState(InputPacket &p)
 {
+    p.display_generation = display_generation;
     for (unsigned i = 0; i < 256; ++i)
         p.state[i] = input.physical[i];
 }
@@ -6694,10 +6750,11 @@ InputPacket CaptureScroll(int delta, int sideways, unsigned flags, unsigned mill
 InputPacket CaptureWheel(int delta, unsigned milliseconds)
 {
     InputPacket p;
+    const unsigned buttons = mouse_buttons & ~retired_buttons;
     p.kind = 3;
     p.message = 0x20a;
     p.parameter = (unsigned(delta) & 65535) << 16 |
-                  (mouse_buttons & 3) | ((mouse_buttons & 4) ? 0x10u : 0u) |
+                  (buttons & 3) | ((buttons & 4) ? 0x10u : 0u) |
                   (input.Down(0x10) ? 4u : 0u) | (input.Down(0x11) ? 8u : 0u);
     p.x = mouse_x;
     p.y = mouse_y;
@@ -6748,11 +6805,14 @@ InputPacket CaptureMouse(int x, int y, unsigned buttons, unsigned milliseconds)
     p.moved = x != mouse_x || y != mouse_y;
     p.milliseconds = milliseconds;
     mouse_buttons = p.buttons;
+    p.changed &= ~retired_buttons;
+    retired_buttons &= mouse_buttons;
+    p.buttons &= ~retired_buttons;
     mouse_x = x;
     mouse_y = y;
-    input.Transition(1, buttons & 1);
-    input.Transition(2, buttons & 2);
-    input.Transition(4, buttons & 4);
+    input.Transition(1, p.buttons & 1);
+    input.Transition(2, p.buttons & 2);
+    input.Transition(4, p.buttons & 4);
     CaptureState(p);
     if (p.moved)
     {
@@ -6837,6 +6897,7 @@ bool MouseMovePending()
 }
 static bool PostInput(const InputPacket &p, HWND h, unsigned m, unsigned wp, unsigned lp)
 {
+    if (p.display_generation != display_generation || !InputAllowed(h)) return false;
     unsigned index=queued;
     if(m==0x200||m==0xa0)
         for(unsigned i=queued;i;){
@@ -7504,6 +7565,10 @@ InputPacket CaptureKey(unsigned vk, unsigned character, bool down, unsigned scan
     p.parameter = 1 | ((scan & 255) << 16) | (extended ? 0x1000000 : 0) | (alt ? 0x20000000 : 0) |
                   ((!down || was) ? 0x40000000 : 0) | (down ? 0 : 0x80000000);
     CaptureState(p);
+    // The key that dismissed a system dialog may still be physically
+    // held when the game resumes. Its break belongs to the old queue.
+    if (!down && retired_keys[vk]) --p.display_generation;
+    retired_keys[vk] = false;
     return p;
 }
 // Whether a retrieval with this filter would take the packet. USER looks at
@@ -7514,6 +7579,7 @@ InputPacket CaptureKey(unsigned vk, unsigned character, bool down, unsigned scan
 // must not fix the release on the window that held the capture before.
 bool InputPacketMatches(const InputPacket &p, HWND filter, unsigned minimum, unsigned maximum)
 {
+    if (p.display_generation != display_generation) return true; // drain an obsolete packet
     if (PopupSession() || FrameTrackActive()) return true;
     unsigned candidates[4] = {};
     unsigned count = 0;
@@ -7536,7 +7602,7 @@ bool InputPacketMatches(const InputPacket &p, HWND filter, unsigned minimum, uns
     }
     else if (p.kind == 1 || p.kind == 3)
     {
-        target = focus;
+        target = p.kind == 3 && IsolatedDisplayProcess() ? WheelWindow(p) : KeyboardWindow();
         candidates[count++] = p.message;
     }
     else return true;
@@ -7674,6 +7740,8 @@ static void RouteWheel(const InputPacket &p)
 HWND WheelTarget() { return Find(wheel_route.target) ? wheel_route.target : 0; }
 void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputActivate activate)
 {
+    if (p.display_generation != display_generation) return;
+    if (system_input_thread && p.kind == 2 && !CaptureFor(p) && !InputAllowed(InputWindow(p))) return;
     if (p.kind == 3)
     {
         RouteWheel(p);
@@ -7687,7 +7755,7 @@ void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputA
         if (!(p.buttons ^ p.changed)) press_owner = held ? held : InputWindow(p);
     }
     else if (p.kind == 1 && (p.message == 0x100 || p.message == 0x104))
-        NoteInputPress(focus, p.milliseconds);
+        NoteInputPress(KeyboardWindow(), p.milliseconds);
     if(BarRouteInput(p))return;
     if(PopupRouteInput(p))return;
     if(FrameTrackRouteInput(p))return;
@@ -7701,7 +7769,7 @@ void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputA
     // USER consults the hot-key list before the keystroke is routed and
     // swallows it on a hit.
     if ((!p.hot_keys_done && (ShellKeyInput(p) || HotKeyInput(p))) || WindowHotKeyInput(p)) return;
-    if (focus)PostInput(p, focus, p.message, p.key, p.parameter);
+    if (const HWND target = KeyboardWindow()) PostInput(p, target, p.message, p.key, p.parameter);
 }
 void KeyboardRaw(unsigned vk, unsigned character, bool down, unsigned scan, bool extended)
 {
@@ -8122,6 +8190,7 @@ bool Render()
     // USER paints in every display mode, clipped to visible regions. An
     // exclusive DirectDraw window covers the screen, leaving no visible area
     // for other windows.
+    if (PopupFrameDue()) dirty.Mark();
     if(!dirty&&!screen_touched)return false;
     USER_PROFILE(UserRender);
     // Preserve the last complete desktop before any owner-draw callbacks
@@ -8194,7 +8263,7 @@ void ReleaseWindowUpdateLock(unsigned process, unsigned thread)
 }
 const unsigned char *Pixels(){MaterializeScreen();return published_frame;}
 void PixelsSize(int &width, int &height){width=published_width;height=published_height;}
-bool Dirty(){return dirty||screen_touched;}
+bool Dirty(){return dirty||screen_touched||PopupFrameDue();}
 unsigned FrameSerial(){return frame_serial;}
 // The application has drawn through a DC directly into the screen surface.
 // Render presents those pixels on the next frame.

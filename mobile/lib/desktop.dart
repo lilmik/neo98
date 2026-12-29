@@ -50,6 +50,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   final _focus = FocusNode();
   final _held = <int>{};
   bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
+  bool _shortcuts = false;
   bool? _forceHalfWidth;
   Alignment _exitPosition = Alignment.centerRight;
   bool get _halfWidth => _forceHalfWidth ?? model.halfWidth;
@@ -60,7 +61,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _editor.addListener(_commit);
-    HardwareKeyboard.instance.addHandler(_hardware);
+    FocusManager.instance.addEarlyKeyEventHandler(_routeKey);
     if (model.benchmark) {
       _full = true;
       _setChrome();
@@ -75,7 +76,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
       _full = false;
       _setChrome();
     }
-    HardwareKeyboard.instance.removeHandler(_hardware);
+    FocusManager.instance.removeEarlyKeyEventHandler(_routeKey);
     _editor.dispose();
     _focus.dispose();
     super.dispose();
@@ -141,6 +142,13 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     }
   }
 
+  void _shortcut(int vk, int modifiers) {
+    if (_ctrl || _alt) setState(() => _ctrl = _alt = false);
+    model.key(vk, modifiers);
+  }
+
+  void _toggleShortcuts() => setState(() => _shortcuts = !_shortcuts);
+
   // iOS can send several successive editing snapshots before receiving a
   // Dart reply. Clearing on every callback replays earlier keystrokes. Keep
   // the committed state and forward just the changed suffix after composition.
@@ -203,6 +211,12 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     for (int i = 0; i < 12; ++i)
       LogicalKeyboardKey(LogicalKeyboardKey.f1.keyId + i): 112 + i,
   };
+
+  // HardwareKeyboard calls every registered handler. A handled key could
+  // still activate the last focused toolbar button or traverse the controls.
+  // Consume guest keys before Flutter dispatches shortcuts to the focus tree.
+  KeyEventResult _routeKey(KeyEvent event) =>
+      _hardware(event) ? KeyEventResult.handled : KeyEventResult.ignored;
 
   bool _hardware(KeyEvent event) {
     final hid = event.physicalKey.usbHidUsage;
@@ -352,56 +366,85 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
             ),
           ));
 
-  Widget _toolbar() {
+  Widget _toolbar(double width) {
     final enabled = model.ready && !model.paused && model.stopped.isEmpty;
+    // Leave room for all seven actions on a phone or in a narrow split view.
+    final compact = width < 400;
+    final actions = <Widget>[
+      _button(
+          'library', '系统库', Icons.arrow_back_ios_new_rounded, model.library),
+      if (width > 540)
+        const Text('系统库',
+            style: TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
+      if (!compact)
+        Expanded(
+            child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Text(
+                  model.capturing
+                      ? _captureStatus
+                      : model.current?.title ?? 'Neo98',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 16),
+                ))),
+      if (model.startupProgram.isEmpty)
+        _button('programs', '打开程序', Icons.grid_view_rounded,
+            enabled ? _programs : null),
+      if (width > 540)
+        Semantics(
+          identifier: 'desktop.shortcuts',
+          expanded: _shortcuts,
+          child: Tooltip(
+            message: '系统快捷键',
+            triggerMode: TooltipTriggerMode.manual,
+            child: TextButton.icon(
+              onPressed: enabled ? _toggleShortcuts : null,
+              style: TextButton.styleFrom(
+                foregroundColor: _shortcuts ? _accent : Colors.white,
+                disabledForegroundColor: Colors.white38,
+              ),
+              icon: Icon(_shortcuts ? Icons.expand_less : Icons.expand_more),
+              label: const Text('快捷键'),
+            ),
+          ),
+        )
+      else
+        _button('shortcuts', '系统快捷键', Icons.bolt_rounded,
+            enabled ? _toggleShortcuts : null,
+            selected: _shortcuts),
+      _captureButton(enabled),
+      _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
+          enabled ? _toggleKeyboard : null,
+          selected: _keyboard),
+      _button(
+          'pause',
+          model.paused ? '继续' : '暂停',
+          model.paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+          model.stopped.isNotEmpty
+              ? null
+              : () {
+                  _releaseHardware();
+                  if (_keyboard) _toggleKeyboard();
+                  model.pause(!model.paused);
+                }),
+      _button('full', '全屏', Icons.fullscreen,
+          enabled ? () => _fullscreen(true) : null),
+    ];
     return ColoredBox(
-        color: _bar,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          child: Row(children: [
-            _button('library', '系统库', Icons.arrow_back_ios_new_rounded,
-                model.library),
-            if (MediaQuery.sizeOf(context).width > 540)
-              const Text('系统库',
-                  style: TextStyle(
-                      fontWeight: FontWeight.w600, color: Colors.white)),
-            Expanded(
-                child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Text(
-                      model.capturing
-                          ? _captureStatus
-                          : model.current?.title ?? 'Neo98',
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 16),
-                    ))),
-            if (model.startupProgram.isEmpty)
-              _button('programs', '打开程序', Icons.grid_view_rounded,
-                  enabled ? _programs : null),
-            _captureButton(enabled),
-            _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
-                enabled ? _toggleKeyboard : null,
-                selected: _keyboard),
-            _button(
-                'pause',
-                model.paused ? '继续' : '暂停',
-                model.paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                model.stopped.isNotEmpty
-                    ? null
-                    : () {
-                        _releaseHardware();
-                        if (_keyboard) _toggleKeyboard();
-                        model.pause(!model.paused);
-                      }),
-            _button('full', '全屏', Icons.fullscreen,
-                enabled ? () => _fullscreen(true) : null),
-          ]),
-        ));
+      color: _bar,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: compact ? 3 : 8, vertical: 3),
+        child: Row(
+            children: compact
+                ? [for (final action in actions) Expanded(child: action)]
+                : actions),
+      ),
+    );
   }
 
   Widget _captureButton(bool enabled) => _button(
@@ -610,19 +653,28 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 final height = math.min(box.maxWidth / output.aspectRatio,
                     (box.maxHeight - 54) * .69);
                 return Column(children: [
-                  if (!_full && !portrait) _toolbar(),
+                  if (!_full && !portrait) _toolbar(box.maxWidth),
                   if (controls)
                     SizedBox(height: height, child: screen)
                   else
                     Expanded(child: screen),
-                  if (portrait) _toolbar(),
+                  if (portrait) _toolbar(box.maxWidth),
+                  if (_shortcuts &&
+                      !_full &&
+                      !blocked &&
+                      !controls &&
+                      box.maxHeight > 190)
+                    SystemShortcuts(onSend: _shortcut),
                   if (_keyboard)
                     _keys()
                   else if (controls)
                     Expanded(
                         child: blocked
                             ? const SizedBox.shrink()
-                            : PortraitControls(model: model))
+                            : PortraitControls(
+                                model: model, shortcuts: _shortcuts))
+                  else if (!_full && _shortcuts && !blocked)
+                    const SizedBox.shrink()
                   else if (!_full && model.startupProgram == 'elemarts')
                     _gameKeys(!blocked)
                   else if (!_full)

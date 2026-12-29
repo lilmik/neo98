@@ -21,10 +21,13 @@ do
         build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/$test_name"
     "$out/$test_name"
 done
-xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -DNEO98_RUNTIME_CONTENT \
-    -DNEO98_NO_REGISTRY_IMAGE -Isrc -Itools ios/tests/test_registry_index.cpp \
-    build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/test_registry_index"
-"$out/test_registry_index"
+for test_name in test_registry_index test_exclusive_input
+do
+    xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -DNEO98_RUNTIME_CONTENT \
+        -DNEO98_NO_REGISTRY_IMAGE -Isrc -Itools "ios/tests/$test_name.cpp" \
+        build/ios/macosx/libNeo98Core.a -lz -framework Foundation -framework Metal -o "$out/$test_name"
+    "$out/$test_name"
+done
 build_display_test() {
     source_file="ios/tests/$1.mm"
     target="$out/$1"
