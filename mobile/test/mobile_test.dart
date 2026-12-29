@@ -731,11 +731,55 @@ void main() {
     final n = port.args('pointer').length;
     await t.longPressAt(center);
     await t.pump(const Duration(milliseconds: 200));
+    expect(port.args('capture'), isEmpty);
     expect(port.args('pointer').sublist(n), [
       [400, 300, 0],
       [400, 300, 2],
       [400, 300, 0]
     ]);
+  });
+
+  testWidgets(
+      'simulator captures only the keyboard and never suppresses the mouse',
+      (t) async {
+    final fake = FakePort();
+    fake.state['supportsPointerLock'] = false;
+    final port = await show(t, desktop: true, fake: fake);
+    final center = t.getCenter(find.byType(Texture));
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: center);
+    await mouse.down(center);
+    await mouse.up();
+    expect(port.args('capture'), isEmpty);
+    await t.tap(find.byTooltip('捕获外接键盘'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('仅捕获键盘'), findsOneWidget);
+    // Even a stale lock notification must leave absolute input working.
+    await port.callback!('capture', {'enabled': true, 'locked': true});
+    await t.pumpAndSettle();
+    final start = port.args('pointer').length;
+    await mouse.down(center);
+    await mouse.moveTo(center + const Offset(53, 16));
+    await mouse.up();
+    final packets = port.args('pointer').sublist(start);
+    expect(packets.first, [400, 300, 1]);
+    expect((packets.last as List).first, greaterThan(400));
+    expect((packets.last as List).last, 0);
+    await t.sendEventToBinding(
+        PointerScrollEvent(position: center, scrollDelta: const Offset(0, 20)));
+    expect(port.args('scroll'), [
+      [-120, 0]
+    ]);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyG);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await t.pumpAndSettle();
+    expect(port.args('capture'), [true, false]);
+    expect(port.args('hardware'), isEmpty);
+    expect(find.byTooltip('捕获外接键盘'), findsOneWidget);
+    await mouse.removePointer();
   });
 
   testWidgets('an unlocked mouse keeps absolute drag and scroll positions',

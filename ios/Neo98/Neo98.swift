@@ -154,6 +154,10 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         window.rootViewController = GuestViewController(engine: engine, nibName: nil, bundle: nil)
         window.worker = worker
         window.captureChanged = { [weak self] enabled, locked in
+            #if DEBUG || NEO98_DEVICE_TESTING
+            // Record mode changes only. Never log key codes, text or coordinates.
+            NSLog("Neo98 input capture=%d pointerLocked=%d", enabled ? 1 : 0, locked ? 1 : 0)
+            #endif
             self?.channel.invokeMethod("capture", arguments: ["enabled": enabled, "locked": locked])
         }
         window.observeDevices()
@@ -182,7 +186,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             "active": active?.id.uuidString ?? "", "programs": Array(programs.keys), "startupProgram": startupProgram,
             "texture": textureID, "width": Int(frameSize.width), "height": Int(frameSize.height),
             "ready": ready, "paused": paused, "stopped": stopped ?? "", "window": frameDescription ?? "",
-            "halfWidth": halfWidth
+            "halfWidth": halfWidth, "supportsPointerLock": GuestWindow.supportsPointerLock
         ]
         #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
         info["test"] = ProcessInfo.processInfo.arguments.filter { $0.hasPrefix("--test-") }

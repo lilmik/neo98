@@ -4,12 +4,18 @@ import GameController
 import UIKit
 
 final class GuestViewController: FlutterViewController {
+    #if targetEnvironment(simulator)
+    // Device Hub owns the Mac pointer. Keep the simulator on UIKit's
+    // absolute path even when Neo98 has captured the external keyboard.
+    override var prefersPointerLocked: Bool { false }
+    #else
     var requestLock = false {
         didSet {
             if oldValue != requestLock { setNeedsUpdateOfPrefersPointerLocked() }
         }
     }
     override var prefersPointerLocked: Bool { requestLock }
+    #endif
 }
 
 // Only this app's foreground Windows view can opt into physical input.
@@ -18,18 +24,26 @@ final class GuestWindow: UIWindow {
     weak var worker: WindowsWorker?
     var captureChanged: ((Bool, Bool) -> Void)?
     private(set) var capturing = false
+    private var held = Set<Int>()
+    #if targetEnvironment(simulator)
+    static let supportsPointerLock = false
+    var locked: Bool { false }
+    #else
+    static let supportsPointerLock = true
     private(set) var locked = false
     private var mouse: GCMouseInput?
     private var relative = RelativeMouse()
-    private var held = Set<Int>()
     private var controller: GuestViewController? { rootViewController as? GuestViewController }
+    #endif
 
     func observeDevices() {
         let center = NotificationCenter.default
+        #if !targetEnvironment(simulator)
         for name in [UIPointerLockState.didChangeNotification, .GCMouseDidConnect,
                      .GCMouseDidDisconnect, .GCMouseDidBecomeCurrent] {
             center.addObserver(self, selector: #selector(refreshMouse), name: name, object: nil)
         }
+        #endif
         center.addObserver(self, selector: #selector(lostFocus), name: UIWindow.didResignKeyNotification, object: self)
         center.addObserver(self, selector: #selector(lostFocus), name: .GCKeyboardDidDisconnect, object: nil)
     }
@@ -44,10 +58,13 @@ final class GuestWindow: UIWindow {
         held.removeAll()
         worker?.releaseInput()
         capturing = next
+        #if !targetEnvironment(simulator)
         refreshMouse()
+        #endif
         captureChanged?(capturing, locked)
     }
 
+    #if !targetEnvironment(simulator)
     @objc private func refreshMouse() {
         let device = capturing ? (GCMouse.current ?? GCMouse.mice().first) : nil
         let active = device?.mouseInput
@@ -109,14 +126,17 @@ final class GuestWindow: UIWindow {
         locked = next
         captureChanged?(capturing, locked)
     }
+    #endif
 
     override func sendEvent(_ event: UIEvent) {
         guard capturing, isKeyWindow, let worker else { return super.sendEvent(event) }
+        #if !targetEnvironment(simulator)
         if locked {
             if event.type == .scroll { return }
             if let touches = event.allTouches, !touches.isEmpty,
                touches.allSatisfy({ $0.type == .indirectPointer }) { return }
         }
+        #endif
         guard let presses = event as? UIPressesEvent else { return super.sendEvent(event) }
         var consumed = false
         for press in presses.allPresses {

@@ -46,6 +46,7 @@ flutter test --reporter expanded
 宿主异步发送以下事件。
 
 - `progress` 传入 0 到 1 的导入进度。
+- `capture` 传入 `enabled` 和 `locked`，分别表示已捕获键盘和系统已锁定指针。完整状态中 `supportsPointerLock` 为 `false` 时只允许捕获键盘，Flutter 忽略过期的锁定通知并保留鼠标绝对坐标和滚轮事件。iPad 模拟器使用此模式。旧宿主未提供该字段时沿用原有行为。
 - `frame` 传入 `width`、`height`、`halfWidth` 和可选 `window`。元数据变化时才需要发送。新帧通过平台纹理的可用通知交给 Flutter。
 - `ready` 表示 Windows 外壳或指定启动程序已经可以接受输入。
 - `stopped` 传入可向用户显示的结束原因。关机后注销原纹理并保留系统 ID。点“开机”会为同一套系统重新发送 `start`。

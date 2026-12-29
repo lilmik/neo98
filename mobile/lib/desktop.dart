@@ -99,8 +99,12 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     model.capture(!model.capturing);
   }
 
-  String get _captureStatus =>
-      model.pointerLocked ? '键鼠已捕获  ·  Ctrl + Alt + G 释放' : '键盘已捕获  ·  鼠标未锁定';
+  String get _captureStatus {
+    if (!model.supportsPointerLock) return '仅捕获键盘  ·  Ctrl + Alt + G 释放';
+    return model.pointerLocked
+        ? '键鼠已捕获  ·  Ctrl + Alt + G 释放'
+        : '键盘已捕获  ·  鼠标未锁定';
+  }
 
   void _setChrome() {
     unawaited(SystemChrome.setEnabledSystemUIMode(
@@ -235,7 +239,17 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     }
     final k = HardwareKeyboard.instance;
     if (k.isMetaPressed) return false;
-    if (model.capturing) return true;
+    if (model.capturing) {
+      // UIKit handles the release chord in the native input path. Also
+      // accept it if the host routes the keyboard through Flutter instead.
+      if (event is KeyDownEvent &&
+          event.physicalKey == PhysicalKeyboardKey.keyG &&
+          k.isControlPressed &&
+          k.isAltPressed) {
+        _releaseHardware();
+      }
+      return true;
+    }
     // Preserve simultaneous physical keys, including left/right modifiers.
     // The Win98 keyboard controller supplies repeats until the real key-up.
     // Keep the text editor's IME path separate so it cannot type twice.
@@ -447,16 +461,22 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     );
   }
 
-  Widget _captureButton(bool enabled) => _button(
-      'capture',
-      model.capturing ? '释放键鼠 (Ctrl + Alt + G)' : '捕获键鼠',
-      model.pointerLocked
-          ? Icons.lock_outline
-          : model.capturing
-              ? Icons.keyboard_outlined
-              : Icons.mouse_outlined,
-      enabled ? _capture : null,
-      selected: model.capturing);
+  Widget _captureButton(bool enabled) {
+    final target = model.supportsPointerLock ? '键鼠' : '外接键盘';
+    final icon = !model.supportsPointerLock
+        ? (model.capturing ? Icons.lock_outline : Icons.lock_open_outlined)
+        : model.pointerLocked
+            ? Icons.lock_outline
+            : model.capturing
+                ? Icons.keyboard_outlined
+                : Icons.mouse_outlined;
+    return _button(
+        'capture',
+        model.capturing ? '释放$target (Ctrl + Alt + G)' : '捕获$target',
+        icon,
+        enabled ? _capture : null,
+        selected: model.capturing);
+  }
 
   Widget _gameKeys(bool enabled) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),

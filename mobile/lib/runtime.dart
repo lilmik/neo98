@@ -154,6 +154,7 @@ class RuntimeModel extends ChangeNotifier {
   String startupProgram = '';
   String active = '', window = '', stopped = '', error = '';
   bool halfWidth = false;
+  bool supportsPointerLock = true;
   bool capturing = false, pointerLocked = false;
   bool portrait = false;
   bool loaded = false,
@@ -198,7 +199,8 @@ class RuntimeModel extends ChangeNotifier {
       case 'capture':
         final state = value as Map;
         capturing = state['enabled'] == true && ready && !paused;
-        pointerLocked = capturing && state['locked'] == true;
+        pointerLocked =
+            supportsPointerLock && capturing && state['locked'] == true;
       case 'frame':
         _frame(value as Map);
       case 'ready':
@@ -230,6 +232,9 @@ class RuntimeModel extends ChangeNotifier {
 
   void _state(Object? value) {
     final data = value as Map;
+    // Older hosts already report the actual lock in capture callbacks.
+    supportsPointerLock = data['supportsPointerLock'] != false;
+    if (!supportsPointerLock) pointerLocked = false;
     machines = (data['machines'] as List).cast<Map>().map(Machine.new).toList();
     final physical = (data['panel'] as List).cast<int>();
     panel = Size(physical.first.toDouble(), physical.last.toDouble());
