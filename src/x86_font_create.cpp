@@ -152,7 +152,7 @@ unsigned Application::FontCreateApi(ApiName name,const unsigned*a){
         // fallback would leave GetGlyphOutline and wglUseFontOutlines empty.
         if (Win98Ansi::Active() && logical[14] == 7 && (!face || !face->truetype))
         {
-            const auto *fallback = GdiFonts::Match("SimSun", height, Win98FontCreate::Word(logical+8),
+            const auto *fallback = GdiFonts::Match(Win98Ansi::chinesePage == 950 ? "MingLiU" : "SimSun", height, Win98FontCreate::Word(logical+8),
                                                    italic, logical[13]);
             if (!fallback || !fallback->truetype)
                 fallback = GdiFonts::Match("Arial", height, Win98FontCreate::Word(logical+8), italic, 0);
@@ -175,7 +175,7 @@ unsigned Application::FontCreateApi(ApiName name,const unsigned*a){
                 const auto*tt=GdiTrueType::Realize(face->truetype,height,width,Win98FontCreate::Word(logical+8),
                                                     italic,underline,strikeout,false,escapement);
                 f.handle=tt?Gdi::CreateFontOutline(tt->view):0;
-                if(f.handle){memcpy(f.logfont,data,60);f.requested_charset=env.requested;
+                if(f.handle){memcpy(f.logfont,data,60);f.requested_charset=env.requested; Gdi::SetFontCharset(f.handle, env.requested);
                     Gdi::SetFontQuality(f.handle,((const unsigned char*)data)[26]);}
                 else last_error=8;
                 free(logical);return f.handle;
@@ -212,7 +212,7 @@ unsigned Application::FontCreateApi(ApiName name,const unsigned*a){
             f.handle=Gdi::CreateFontVariant(plain,italic,underline,strikeout,simulate_bold);
             Gdi::DeleteObject(plain);
         }
-        if(f.handle){memcpy(f.logfont,data,60);f.requested_charset=env.requested;}
+        if(f.handle){memcpy(f.logfont,data,60);f.requested_charset=env.requested; Gdi::SetFontCharset(f.handle, env.requested);}
         else last_error=8;
         free(logical);return f.handle;
     }

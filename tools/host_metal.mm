@@ -26,6 +26,13 @@
 #include "../src/gpu_backend.h"
 #include "../src/d3d_shader_msl.h"
 #include "host_metal_glide.h"
+#ifdef NEO98_MOBILE
+#include "host_metal_shared.h"
+#include "host_metal_dxt.h"
+#endif
+#ifdef NEO98_DEVICE_TESTING
+#include "MobileProfile.h"
+#endif
 #include <simd/simd.h>
 #include <algorithm>
 #include <chrono>
@@ -597,6 +604,7 @@ static float3 reflect_eye(float3 n, float3 e)
 // du and dv out of its texture, turns them through its 2x2 matrix into an
 // offset for the coordinates of the next stage, and with luminance scales the
 // colour that stage samples; its own colour result is the current colour.
+template <bool masked>
 static float4 stages(constant FragmentUniforms &u, float4 diffuse, float4 specular, thread const float4 *coords, TEXTURES)
 {
     float4 current = diffuse;
@@ -622,7 +630,7 @@ static float4 stages(constant FragmentUniforms &u, float4 diffuse, float4 specul
                 tex = sample_stage(stage, uv + bump, TEXTURE_NAMES);
             }
             tex.rgb *= luminance;
-            if (u.keyed[stage] != 0u && tex.a < 0.5) discard_fragment();
+            if (masked && u.keyed[stage] != 0u && tex.a < 0.5) discard_fragment();
         }
         bump = float2(0.0);
         luminance = 1.0;
@@ -646,9 +654,10 @@ static float4 stages(constant FragmentUniforms &u, float4 diffuse, float4 specul
     return current;
 }
 
+template <bool masked>
 static float4 finish(constant FragmentUniforms &u, float depth, float4 specular, float4 current)
 {
-    if (u.alpha_test != 0u)
+    if (masked && u.alpha_test != 0u)
     {
         const float a = current.a, r = u.alpha_ref;
         // Keep the predicate materialized across the switch. On Apple Metal,
@@ -696,25 +705,33 @@ struct DepthOut
     float depth [[depth(any)]];
 };
 
-#define FRAGMENT(NAME)                                                                                       \
-fragment float4 fragment_##NAME(In##NAME in [[stage_in]], constant FragmentUniforms &u [[buffer(0)]],       \
+#define FRAGMENT_COLOR(NAME, ENTRY, MASKED)                                                                  \
+fragment float4 fragment_##ENTRY(In##NAME in [[stage_in]], constant FragmentUniforms &u [[buffer(0)]],      \
                                 TEXTURE_ARGUMENTS)                                                           \
 {                                                                                                            \
     const float4 coords[8] = {in.tex0, in.tex1, in.tex2, in.tex3, in.tex4, in.tex5, in.tex6, in.tex7};      \
-    return finish(u, in.depth, in.specular, stages(u, in.diffuse, in.specular, coords, TEXTURE_NAMES));      \
-}                                                                                                            \
+    const float4 c = stages<MASKED>(u, in.diffuse, in.specular, coords, TEXTURE_NAMES);                      \
+    return finish<MASKED>(u, in.depth, in.specular, c);                                                      \
+}
+
+#define FRAGMENT_W(NAME)                                                                                     \
 fragment DepthOut fragment_##NAME##_w(In##NAME in [[stage_in]], constant FragmentUniforms &u [[buffer(0)]], \
                                       TEXTURE_ARGUMENTS)                                                     \
 {                                                                                                            \
     const float4 coords[8] = {in.tex0, in.tex1, in.tex2, in.tex3, in.tex4, in.tex5, in.tex6, in.tex7};      \
     DepthOut o;                                                                                              \
-    o.color = finish(u, in.depth, in.specular, stages(u, in.diffuse, in.specular, coords, TEXTURE_NAMES));   \
+    const float4 c = stages<true>(u, in.diffuse, in.specular, coords, TEXTURE_NAMES);                        \
+    o.color = finish<true>(u, in.depth, in.specular, c);                                                     \
     o.depth = saturate((in.w - u.w_range.x) / max(u.w_range.y - u.w_range.x, 1.0e-6));                     \
     return o;                                                                                                \
 }
 
-FRAGMENT(main)
-FRAGMENT(flat)
+FRAGMENT_COLOR(main, main, true)
+FRAGMENT_COLOR(flat, flat, true)
+FRAGMENT_COLOR(main, main_unmasked, false)
+FRAGMENT_COLOR(flat, flat_unmasked, false)
+FRAGMENT_W(main)
+FRAGMENT_W(flat)
 
 struct ClearUniforms
 {
@@ -748,7 +765,7 @@ fragment float4 shader_##NAME(In##NAME in [[stage_in]], constant FragmentUniform
 {                                                                                                            \
     const float4 coords[8] = {in.tex0, in.tex1, in.tex2, in.tex3, in.tex4, in.tex5, in.tex6, in.tex7};      \
     const float4 color = saturate(shader_body(in.diffuse, in.specular, coords, u, c, ci, cb, TEXTURE_NAMES));        \
-    return finish(u, in.depth, in.specular, color);                                                          \
+    return finish<true>(u, in.depth, in.specular, color);                                                    \
 }                                                                                                            \
 fragment DepthOut shader_##NAME##_w(In##NAME in [[stage_in]], constant FragmentUniforms &u [[buffer(0)]],  \
                                     constant float4 *c [[buffer(1)]], constant int4 *ci [[buffer(2)]], constant uint *cb [[buffer(3)]], TEXTURE_ARGUMENTS)                     \
@@ -756,7 +773,7 @@ fragment DepthOut shader_##NAME##_w(In##NAME in [[stage_in]], constant FragmentU
     const float4 coords[8] = {in.tex0, in.tex1, in.tex2, in.tex3, in.tex4, in.tex5, in.tex6, in.tex7};      \
     DepthOut o;                                                                                              \
     const float4 color = saturate(shader_body(in.diffuse, in.specular, coords, u, c, ci, cb, TEXTURE_NAMES));        \
-    o.color = finish(u, in.depth, in.specular, color);                                                       \
+    o.color = finish<true>(u, in.depth, in.specular, color);                                                 \
     o.depth = saturate((in.w - u.w_range.x) / max(u.w_range.y - u.w_range.x, 1.0e-6));                     \
     return o;                                                                                                \
 }
@@ -1051,12 +1068,12 @@ TextureRows BgraRows(const Surface &s, std::vector<unsigned> &scratch)
 struct PassStatistics
 {
     unsigned long long passes = 0, batches = 0, load_clears = 0, quad_clears = 0;
-    unsigned long long borrowed = 0, downloaded = 0;
+    unsigned long long borrowed = 0, downloaded = 0, staged = 0;
     void Log() const
     {
         if (getenv("NEO98_METAL_STATS"))
-            fprintf(stderr, "METAL passes=%llu batches=%llu load_clears=%llu quad_clears=%llu borrowed=%llu downloaded=%llu\n",
-                    passes, batches, load_clears, quad_clears, borrowed, downloaded);
+            fprintf(stderr, "METAL passes=%llu batches=%llu load_clears=%llu quad_clears=%llu borrowed=%llu downloaded=%llu staged=%llu\n",
+                    passes, batches, load_clears, quad_clears, borrowed, downloaded, staged);
     }
     ~PassStatistics() { Log(); }
 } pass_statistics;
@@ -1068,6 +1085,11 @@ class MetalBackend final : public Gpu::Backend
     {
         device = MTLCreateSystemDefaultDevice();
         if (!device) return false;
+#if defined(NEO98_MOBILE)
+        if (getenv("NEO98_METAL_STATS"))
+            fprintf(stderr, "METAL unified=%d linear_alignment=%lu\n", int(device.hasUnifiedMemory),
+                    (unsigned long)[device minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatBGRA8Unorm]);
+#endif
         queue = [device newCommandQueue];
         NSError *error = nil;
         MTLCompileOptions *options = [MTLCompileOptions new];
@@ -1081,6 +1103,8 @@ class MetalBackend final : public Gpu::Backend
         fragment_function = [library newFunctionWithName:@"fragment_main"];
         vertex_flat = [library newFunctionWithName:@"vertex_pretransformed_flat"];
         fragment_flat = [library newFunctionWithName:@"fragment_flat"];
+        fragment_unmasked = [library newFunctionWithName:@"fragment_main_unmasked"];
+        fragment_flat_unmasked = [library newFunctionWithName:@"fragment_flat_unmasked"];
         fragment_w = [library newFunctionWithName:@"fragment_main_w"];
         fragment_flat_w = [library newFunctionWithName:@"fragment_flat_w"];
         vertex_tnl = [library newFunctionWithName:@"vertex_transform_and_light_main"];
@@ -1091,14 +1115,27 @@ class MetalBackend final : public Gpu::Backend
         clear_fragment = [library newFunctionWithName:@"clear_fragment"];
         name_text = std::string("Metal ") + device.name.UTF8String;
         // DXT1 to DXT5 are BC1 to BC3; Apple GPUs sample them since macOS 11.
-        if (@available(macOS 11.0, *)) compressed = device.supportsBCTextureCompression;
+        if (@available(iOS 16.4, macOS 11.0, *)) compressed = device.supportsBCTextureCompression;
+#ifdef NEO98_MOBILE
+#if TARGET_OS_OSX
+        // Exercise the iPad path in the macOS mobile-core tests.
+        if (getenv("NEO98_METAL_DECODE_DXT")) compressed = false;
+#endif
+        if (!compressed) decode_dxt = dxt_decoder.Open(device);
+#endif
         return vertex_function && fragment_function && vertex_flat && fragment_flat && vertex_tnl && vertex_tnl_flat &&
                vertex_clip && vertex_clip_flat &&
-               fragment_w && fragment_flat_w &&
+               fragment_w && fragment_flat_w && fragment_unmasked && fragment_flat_unmasked &&
                clear_vertex && clear_fragment;
     }
     const char *Name() const override { return name_text.c_str(); }
-    bool CompressedTextures() const override { return compressed; }
+    bool CompressedTextures() const override {
+#ifdef NEO98_MOBILE
+        return compressed || decode_dxt;
+#else
+        return compressed;
+#endif
+    }
     bool SignedByteTextures() const override { return true; }
     // NEO98_D3D_NO_TNL=1 hides the transform-and-lighting device, so a
     // program can be compared on both devices.
@@ -1138,7 +1175,7 @@ class MetalBackend final : public Gpu::Backend
         // The colour texture of this memory: made once, uploaded only when
         // the CPU wrote the bytes since the GPU last drew into them.
         Resident &r = residents[target.bits];
-        if (!r.texture || r.width != target.width || r.height != target.height || !SameLayout(r.surface, target))
+        if (!r.texture || r.width != target.width || r.height != target.height || !SameLayout(r.surface, target) || r.surface.session_scanout != target.session_scanout)
         {
             if (!AllocateColor(r, target)) return false;
             r.width = target.width;
@@ -1150,8 +1187,15 @@ class MetalBackend final : public Gpu::Backend
         if (r.cpu_newer && !(clear & 1))
         {
             WaitIdle();
-            if (r.linear && HostSurfacePixels::Bgra32(target))
-                HostSurfacePixels::UploadBgra32(target, static_cast<unsigned *>(r.linear.contents));
+            if (r.shared_guest)
+            {
+                // CPU and GPU already see the same RGB bytes. Normalize
+                // only the unused X channel when loading an XRGB target.
+                if (!target.a_mask)
+                    HostSurfacePixels::UploadBgra32(target, reinterpret_cast<unsigned *>(target.bits), target.pitch / 4);
+            }
+            else if (r.linear && HostSurfacePixels::Bgra32(target))
+                HostSurfacePixels::UploadBgra32(target, static_cast<unsigned *>(r.linear.contents), r.rowBytes / 4);
             else
             {
                 ToBgra(target, conversion);
@@ -1268,6 +1312,10 @@ class MetalBackend final : public Gpu::Backend
             return;
         }
         bound[stage] = Key(texture->owner, texture->handle);
+#ifdef NEO98_DEVICE_TESTING
+        ++MobileProfile::textures;
+        if (texture->fourcc) ++MobileProfile::dxt;
+#endif
         keyed[stage] = texture->color_key;
         cube[stage] = texture->faces != nullptr;
         volume[stage] = texture->slices > 0;
@@ -1324,6 +1372,10 @@ class MetalBackend final : public Gpu::Backend
 
     void Draw(const Gpu::Draw &draw, const Gpu::State &state) override
     {
+#ifdef NEO98_DEVICE_TESTING
+        MobileProfile::Scope time(MobileProfile::draw);
+        ++MobileProfile::draws;
+#endif
         if (!draw.vertices || !draw.stride || !StartPass()) return;
         using RS = RenderState;
         const auto layout = Gpu::VertexLayout::Of(draw.fvf);
@@ -1331,6 +1383,15 @@ class MetalBackend final : public Gpu::Backend
         const VertexProgram *program = draw.shader_inputs && state.vertex_shader.tokens ? ProgramOf(state.vertex_shader) : nullptr;
         if (draw.shader_inputs && !program) return;
         const bool tnl = !program && !layout.transformed, clip = !program && layout.clip_space;
+#ifdef NEO98_DEVICE_TESTING
+        auto recordDraw = [&] {
+            ++MobileProfile::submitted;
+            if (tnl) {
+                ++MobileProfile::tnl;
+                MobileProfile::tnlPrimitives += draw.primitive_count;
+            } else if (!program && !clip) ++MobileProfile::screen;
+        };
+#endif
         // Pipeline: blending, fill mode, and which vertex stage.
         const bool blend = state.render[RS::AlphaBlendEnable] != 0;
         const unsigned src = state.render[RS::SrcBlend], dst = state.render[RS::DestBlend];
@@ -1340,7 +1401,11 @@ class MetalBackend final : public Gpu::Backend
         // A pixel shader replaces the texture stages and the specular sum.
         const PixelShader *shader = state.pixel_shader.tokens ? ShaderOf(state.pixel_shader) : nullptr;
         if (state.pixel_shader.tokens && !shader) return;
-        id<MTLRenderPipelineState> pipeline = Pipeline(blend, src, dst, flat, tnl ? VertexTnl : clip ? VertexClip : VertexScreen, wbuffer, shader, program, state.render[168] & 15);
+        // A dynamic discard can inhibit early depth rejection even when it
+        // never fires. Blending itself does not need to discard fragments.
+        const bool masked = state.render[RS::AlphaTestEnable] || state.render[RS::ColorKeyEnable];
+        id<MTLRenderPipelineState> pipeline = Pipeline(blend, src, dst, flat, tnl ? VertexTnl : clip ? VertexClip : VertexScreen,
+                                                       wbuffer, masked, shader, program, state.render[168] & 15);
         if (!pipeline) return;
         [encoder setRenderPipelineState:pipeline];
         {
@@ -1587,6 +1652,9 @@ class MetalBackend final : public Gpu::Backend
             NSUInteger index_offset = 0;
             id<MTLBuffer> index_buffer = Stage(scratch.data(), scratch.size() * 2, index_offset);
             [encoder drawIndexedPrimitives:type indexCount:scratch.size() indexType:MTLIndexTypeUInt16 indexBuffer:index_buffer indexBufferOffset:index_offset];
+#ifdef NEO98_DEVICE_TESTING
+            recordDraw();
+#endif
             return;
         }
         unsigned count = 0;
@@ -1618,9 +1686,15 @@ class MetalBackend final : public Gpu::Backend
             NSUInteger index_offset = 0;
             id<MTLBuffer> index_buffer = Stage(scratch.data(), scratch.size() * 2, index_offset);
             [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:scratch.size() indexType:MTLIndexTypeUInt16 indexBuffer:index_buffer indexBufferOffset:index_offset];
+#ifdef NEO98_DEVICE_TESTING
+            recordDraw();
+#endif
             return;
         }
         [encoder drawPrimitives:type vertexStart:draw.first_vertex vertexCount:count];
+#ifdef NEO98_DEVICE_TESTING
+        recordDraw();
+#endif
     }
 
     id<MTLBuffer> Stage(const void *data, size_t bytes, NSUInteger &offset)
@@ -1690,11 +1764,29 @@ class MetalBackend final : public Gpu::Backend
         // The picture stays on the GPU; Sync brings it into the bytes when
         // the CPU looks. The queue runs the buffers in order, so waiting for
         // the last one waits for all.
+#ifdef NEO98_DEVICE_TESTING
+        if (MobileProfile::log) {
+            [command_buffer addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
+                ++MobileProfile::completed;
+                if (buffer.status == MTLCommandBufferStatusError) ++MobileProfile::errors;
+                if (buffer.GPUStartTime > 0 && buffer.GPUEndTime >= buffer.GPUStartTime) {
+                    ++MobileProfile::timed;
+                    MobileProfile::gpuUs += (MobileProfile::Count)((buffer.GPUEndTime-buffer.GPUStartTime)*1e6);
+                }
+            }];
+        }
+#endif
         [command_buffer commit];
         in_flight = command_buffer;
         command_buffer = nil;
         auto found = residents.find(current_target.bits);
-        if (found != residents.end()) found->second.gpu_newer = true;
+        if (found != residents.end())
+        {
+            found->second.gpu_newer = true;
+#ifdef NEO98_MOBILE
+            found->second.revision = ++next_revision;
+#endif
+        }
         if (has_depth)
         {
             auto z = depths.find(DepthKey(current_depth));
@@ -1702,26 +1794,102 @@ class MetalBackend final : public Gpu::Backend
         }
     }
 
+#ifdef NEO98_MOBILE
+    void EndSession()
+    {
+        Flush();
+        WaitIdle();
+        // Keep fixed-function pipelines and samplers warm, but no guest
+        // pointers or textures. A new boot can reuse the same addresses.
+        current_target = {};
+        current_depth = {};
+        batch_active = has_depth = depth_stencil = false;
+        discard_color = discard_depth = false;
+        color_texture = depth_texture = nil;
+        depth_read = nil;
+        for (unsigned i = 0; i < Stages; ++i) {
+            bound_texture[i] = nil;
+            bound[i] = bumped[i] = 0;
+            keyed[i] = cube[i] = volume[i] = false;
+        }
+        residents.clear();
+        depths.clear();
+        textures.clear();
+        // Shader keys belong to guest processes. Drop dependent pipelines
+        // before releasing their vertex/pixel program identities.
+        shader_pipelines.clear();
+        pixel_shaders.clear();
+        vertex_programs.clear();
+        // The high-water mark of a game (up to eight pooled 4 MiB vertex
+        // buffers plus full-size conversion buffers) needn't stay resident
+        // while the library is visible. RetireArenas uses the same lock.
+        std::vector<unsigned>().swap(conversion);
+        std::vector<unsigned>().swap(texture_conversion);
+        std::vector<unsigned short>().swap(scratch);
+        std::lock_guard<std::mutex> hold(*arena_lock);
+        free_arenas->clear();
+    }
+    id<MTLCommandQueue> DisplayQueue() const { return queue; }
+    id<MTLTexture> DisplayTexture(const unsigned char *bits, int w, int h, unsigned long long &revision)
+    {
+        const auto found = residents.find(bits);
+        if (found == residents.end()) return nil;
+        const auto &r = found->second;
+        if (r.cpu_newer || w != r.width || h != r.height || !HostSurfacePixels::Bgra32(r.surface)) return nil;
+        if (encoder && current_target.bits == bits) Flush();
+        if (!r.gpu_newer) return nil;
+        revision = r.revision;
+        return r.texture;
+    }
+    void SubmitDisplay(id<MTLCommandBuffer> buffer)
+    {
+        // Sync and CPU uploads must also wait for a queued scanout reader.
+        [buffer commit];
+        in_flight = buffer;
+    }
+#endif
     bool CanScanout(const unsigned char *bits) const override
     {
         const auto found = residents.find(bits);
         if (found == residents.end()) return false;
         const Resident &r = found->second;
-        return r.linear && !r.cpu_newer && HostSurfacePixels::Bgra32(r.surface) &&
+#if !(defined(NEO98_MOBILE) && TARGET_OS_SIMULATOR)
+        if (!r.linear) return false;
+#endif
+        return !r.cpu_newer && HostSurfacePixels::Bgra32(r.surface) &&
                (r.gpu_newer || (encoder && current_target.bits == bits));
     }
 
-    const unsigned char *ScanoutPixels(const unsigned char *bits, int width, int height)
+    const unsigned char *ScanoutPixels(const unsigned char *bits, int width, int height, int *rowBytes = nullptr,
+                                        unsigned char *output = nullptr, int outputPitch = 0)
     {
         if (!CanScanout(bits)) return nullptr;
         const Resident &r = residents.at(bits);
         if (width != r.width || height != r.height) return nullptr;
+#if defined(NEO98_MOBILE) && TARGET_OS_SIMULATOR
+        if (!r.linear)
+        {
+            if (!rowBytes || !output || outputPitch < width * 4) return nullptr;
+            Flush();
+            WaitIdle();
+            [r.texture getBytes:output bytesPerRow:outputPitch
+                     fromRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0];
+            *rowBytes = outputPitch;
+            ++pass_statistics.staged;
+            return output;
+        }
+#else
+        (void)output;
+        (void)outputPitch;
+#endif
+        if (!rowBytes && r.rowBytes != NSUInteger(width) * 4) return nullptr;
+        if (rowBytes) *rowBytes = int(r.rowBytes);
         Flush();
         WaitIdle();
         // Keep gpu_newer set. The next Lock, GDI access or screenshot
         // still needs the completed image written back to the guest.
         ++pass_statistics.borrowed;
-        return static_cast<const unsigned char *>(r.linear.contents);
+        return r.shared_guest ? r.surface.bits : static_cast<const unsigned char *>(r.linear.contents);
     }
 
     void Sync(const Surface &s, bool will_write) override
@@ -1735,12 +1903,12 @@ class MetalBackend final : public Gpu::Backend
             Resident &r = found->second;
             if (r.gpu_newer)
             {
-                ++pass_statistics.downloaded;
+                if (!r.shared_guest) ++pass_statistics.downloaded;
                 changed = true;
                 WaitIdle();
-                if (r.linear)
-                    FromBgra(r.surface, static_cast<const unsigned *>(r.linear.contents));
-                else
+                if (!r.shared_guest && r.linear)
+                    HostSurfacePixels::FromBgra(r.surface, static_cast<const unsigned *>(r.linear.contents), r.rowBytes / 4);
+                else if (!r.shared_guest)
                 {
                     conversion.resize(size_t(r.width) * size_t(r.height));
                     [r.texture getBytes:conversion.data() bytesPerRow:size_t(r.width) * 4
@@ -1749,7 +1917,11 @@ class MetalBackend final : public Gpu::Backend
                 }
                 r.gpu_newer = false;
             }
-            if (will_write) r.cpu_newer = true;
+            if (will_write)
+            {
+                if (r.shared_guest) WaitIdle();
+                r.cpu_newer = true;
+            }
         }
         for (auto &entry : depths)
             if (entry.second.surface.bits == s.bits)
@@ -1776,7 +1948,7 @@ class MetalBackend final : public Gpu::Backend
         if (found == residents.end() || !found->second.texture || found->second.cpu_newer ||
             !SameSurface(found->second.surface, source)) return false;
         Resident &r = residents[target.bits];
-        if (!r.texture || r.width != target.width || r.height != target.height || !SameLayout(r.surface, target))
+        if (!r.texture || r.width != target.width || r.height != target.height || !SameLayout(r.surface, target) || r.surface.session_scanout != target.session_scanout)
         {
             if (!AllocateColor(r, target)) return false;
         }
@@ -1789,6 +1961,9 @@ class MetalBackend final : public Gpu::Backend
         r.surface = target;
         r.width = target.width; r.height = target.height;
         r.cpu_newer = false; r.gpu_newer = true;
+#ifdef NEO98_MOBILE
+        r.revision = ++next_revision;
+#endif
         for (auto &entry : textures)
             if (std::find(entry.second.sources.begin(), entry.second.sources.end(), target.bits) != entry.second.sources.end())
                 entry.second.texture = nil;
@@ -1829,7 +2004,12 @@ class MetalBackend final : public Gpu::Backend
             current_target = {}; current_depth = {}; has_depth = false;
         }
         for (auto it = residents.begin(); it != residents.end();)
-            if (overlaps(it->second.surface)) it = residents.erase(it); else ++it;
+            if (overlaps(it->second.surface))
+            {
+                if (it->second.shared_guest) WaitIdle();
+                it = residents.erase(it);
+            }
+            else ++it;
         for (auto it = depths.begin(); it != depths.end();)
             if (overlaps(it->second.surface)) it = depths.erase(it); else ++it;
         for (auto it = textures.begin(); it != textures.end();)
@@ -1856,6 +2036,7 @@ class MetalBackend final : public Gpu::Backend
             {
                 // Forget also replaces handles without freeing their memory.
                 Sync(it->second.surface, false);
+                if (it->second.shared_guest) WaitIdle();
                 it = residents.erase(it);
             }
             else ++it;
@@ -2169,9 +2350,25 @@ class MetalBackend final : public Gpu::Backend
     // cards of the time did.
     id<MTLTexture> CompressedTexture(const Surface &s, CachedTexture &entry)
     {
+#ifdef NEO98_MOBILE
+        if (decode_dxt) {
+            entry.texture = dxt_decoder.Upload(queue, s, MipLevels(s));
+            entry.width = s.width;
+            entry.height = s.height;
+            entry.levels = s.level_count;
+            entry.fourcc = s.fourcc;
+            entry.generation = s.generation;
+            entry.hash = s.faces ? 1 : 0;
+            return entry.texture;
+        }
+#endif
+        if (!compressed) return nil;
         const unsigned c = s.fourcc & 0xff000000u;
-        const MTLPixelFormat format = c == 0x31000000u ? MTLPixelFormatBC1_RGBA
-                                    : c == 0x32000000u || c == 0x33000000u ? MTLPixelFormatBC2_RGBA : MTLPixelFormatBC3_RGBA;
+        MTLPixelFormat format;
+        if (@available(iOS 16.4, macOS 11.0, *))
+            format = c == 0x31000000u ? MTLPixelFormatBC1_RGBA
+                     : c == 0x32000000u || c == 0x33000000u ? MTLPixelFormatBC2_RGBA : MTLPixelFormatBC3_RGBA;
+        else return nil;
         const bool cube = s.faces != nullptr;
         const MTLTextureType type = cube ? MTLTextureTypeCube : MTLTextureType2D;
         if (!entry.texture || entry.width != s.width || entry.height != s.height || entry.levels != s.level_count ||
@@ -2214,28 +2411,60 @@ class MetalBackend final : public Gpu::Backend
     // A render target as the GPU keeps it, by the memory it belongs to.
     struct Resident
     {
+#ifdef NEO98_MOBILE
+        unsigned long long revision = 0;
+#endif
         id<MTLTexture> texture;
         id<MTLBuffer> linear = nil;
+        NSUInteger rowBytes = 0;
         int width = 0, height = 0;
         Surface surface;          // the layout of the bytes, for the write back
         bool gpu_newer = false;   // drawn into since the bytes were written back
         bool cpu_newer = false;   // the CPU wrote the bytes since the upload
+        bool shared_guest = false;
     };
-    // Metal owns both views of this allocation. The CPU borrows contents
-    // only after WaitIdle(), never a guest pointer that can be remapped or
-    // freed during a mode switch. Other layouts retain the texture path.
+    // Ordinary targets use Metal-owned backing. A mobile session lease
+    // may instead render in place if it meets Metal's offset and pitch
+    // requirements. Both Sync and Release drain the queue before CPU use.
     bool AllocateColor(Resident &r, const Surface &target)
     {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
             width:target.width height:target.height mipmapped:NO];
         d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         d.storageMode = MTLStorageModeShared;
+        if (r.shared_guest) WaitIdle();
+        r.shared_guest = false;
         r.linear = nil;
-#if defined(__aarch64__)
+        r.rowBytes = 0;
+        // MTLSimBuffer only permits private linear textures. Creating a
+        // shared view asserts before a nil result can be checked.
+#if defined(__aarch64__) && !TARGET_OS_SIMULATOR
         if (HostSurfacePixels::Bgra32(target) && device.hasUnifiedMemory)
         {
-            const NSUInteger row = NSUInteger(target.width) * 4;
+            NSUInteger row = NSUInteger(target.width) * 4;
             const NSUInteger alignment = [device minimumLinearTextureAlignmentForPixelFormat:d.pixelFormat];
+#if defined(NEO98_MOBILE)
+            if (target.session_scanout && alignment && NSUInteger(target.pitch) % alignment == 0 &&
+                reinterpret_cast<uintptr_t>(target.bits) % alignment == 0)
+            {
+                NSUInteger offset = 0;
+                auto pages = HostMetal::SharedPages(device, target.bits, NSUInteger(target.pitch) * target.height, offset, true);
+                auto texture = [pages newTextureWithDescriptor:d offset:offset bytesPerRow:target.pitch];
+                if (texture)
+                {
+                    r.shared_guest = true;
+                    r.texture = texture;
+                    r.linear = pages;
+                    r.rowBytes = target.pitch;
+                    if (getenv("NEO98_METAL_STATS"))
+                        fprintf(stderr, "METAL shared guest=%dx%d pitch=%d\n", target.width, target.height, target.pitch);
+                    return true;
+                }
+            }
+            // An iPad panel may be 2360 pixels wide. Pad only the backing
+            // store. The DirectDraw mode and all render extents stay exact.
+            if (alignment) row = (row + alignment - 1) / alignment * alignment;
+#endif
             if (alignment && row % alignment == 0 && NSUInteger(target.height) <= device.maxBufferLength / row)
             {
                 id<MTLBuffer> buffer = [device newBufferWithLength:row * NSUInteger(target.height)
@@ -2245,6 +2474,11 @@ class MetalBackend final : public Gpu::Backend
                 {
                     r.texture = view;
                     r.linear = buffer;
+                    r.rowBytes = row;
+#if defined(NEO98_MOBILE)
+                    if (target.width >= 640 && getenv("NEO98_METAL_STATS"))
+                        fprintf(stderr, "METAL linear=%dx%d pitch=%lu\n", target.width, target.height, (unsigned long)row);
+#endif
                     return true;
                 }
             }
@@ -2255,7 +2489,7 @@ class MetalBackend final : public Gpu::Backend
     }
     static bool SameSurface(const Surface &a, const Surface &b)
     {
-        return a.bits == b.bits && a.owner == b.owner && a.handle == b.handle &&
+        return a.bits == b.bits && a.owner == b.owner && a.handle == b.handle && a.session_scanout == b.session_scanout &&
             a.width == b.width && a.height == b.height && SameLayout(a, b) &&
             a.z_bits == b.z_bits && a.stencil_bits == b.stencil_bits && a.gpu_only_depth == b.gpu_only_depth;
     }
@@ -2267,6 +2501,9 @@ class MetalBackend final : public Gpu::Backend
     void WaitIdle()
     {
         if (!in_flight) return;
+#ifdef NEO98_DEVICE_TESTING
+        MobileProfile::Scope time(MobileProfile::wait);
+#endif
         [in_flight waitUntilCompleted];
         in_flight = nil;
     }
@@ -2625,7 +2862,7 @@ class MetalBackend final : public Gpu::Backend
         if (getenv("NEO98_METAL_STATS"))
             fprintf(stderr, "METAL pipeline prepare layout=%u clear=%u\n", layout, clear);
         auto prepare = [&](unsigned src, unsigned dst) {
-            Pipeline(src != 0, src, dst, false, VertexScreen, false, nullptr, nullptr, 15, true);
+            Pipeline(src != 0, src, dst, false, VertexScreen, false, false, nullptr, nullptr, 15, true);
         };
         prepare(0, 0); // opaque
         prepare(5, 6); // SRCALPHA, INVSRCALPHA
@@ -2647,15 +2884,16 @@ class MetalBackend final : public Gpu::Backend
         }];
     }
 
-    id<MTLRenderPipelineState> Pipeline(bool blend, unsigned src, unsigned dst, bool flat, VertexStage stage, bool wbuffer,
+    id<MTLRenderPipelineState> Pipeline(bool blend, unsigned src, unsigned dst, bool flat, VertexStage stage, bool wbuffer, bool masked,
                                         const PixelShader *shader = nullptr, const VertexProgram *program = nullptr,
                                         unsigned color_mask = 15, bool prepare = false)
     {
         const bool tnl = stage == VertexTnl;
+        if (shader || wbuffer) masked = true; // These always include alpha testing.
         if (!blend) src = dst = 0; // ignored by Metal for opaque draws
         const unsigned key = (blend ? 1u << 31 : 0) | (src << 8) | dst | (depth_texture ? 1u << 30 : 0) | (flat ? 1u << 29 : 0) |
                              (tnl ? 1u << 28 : 0) | (depth_stencil ? 1u << 27 : 0) | (wbuffer ? 1u << 26 : 0) |
-                             (stage == VertexClip ? 1u << 25 : 0) | (color_mask << 16);
+                             (stage == VertexClip ? 1u << 25 : 0) | (masked ? 1u << 24 : 0) | (color_mask << 16);
         auto &cache = shader || program ? shader_pipelines[{shader, program}] : pipelines;
         auto found = cache.find(key);
         if (found != cache.end()) return found->second;
@@ -2688,7 +2926,9 @@ class MetalBackend final : public Gpu::Backend
                          : stage == VertexClip ? (flat ? vertex_clip_flat : vertex_clip)
                          : (flat ? vertex_flat : vertex_function);
         if (program) d.vertexFunction = flat ? program->flat : program->main;
-        d.fragmentFunction = wbuffer ? (flat ? fragment_flat_w : fragment_w) : (flat ? fragment_flat : fragment_function);
+        d.fragmentFunction = wbuffer ? (flat ? fragment_flat_w : fragment_w)
+                           : masked ? (flat ? fragment_flat : fragment_function)
+                           : (flat ? fragment_flat_unmasked : fragment_unmasked);
         if (shader) d.fragmentFunction = wbuffer ? (flat ? shader->flat_w : shader->main_w) : (flat ? shader->flat : shader->main);
         d.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
         // D3DCOLORWRITEENABLE uses RGBA bits 0..3; Metal's flags have
@@ -2821,7 +3061,7 @@ class MetalBackend final : public Gpu::Backend
     id<MTLLibrary> library;
     id<MTLFunction> vertex_function, fragment_function, vertex_flat, fragment_flat, vertex_tnl, vertex_tnl_flat;
     id<MTLFunction> vertex_clip, vertex_clip_flat;
-    id<MTLFunction> fragment_w, fragment_flat_w;
+    id<MTLFunction> fragment_w, fragment_flat_w, fragment_unmasked, fragment_flat_unmasked;
     id<MTLFunction> clear_vertex, clear_fragment;
     id<MTLCommandBuffer> command_buffer, in_flight;
     id<MTLRenderCommandEncoder> encoder;
@@ -2855,6 +3095,9 @@ class MetalBackend final : public Gpu::Backend
     std::map<unsigned long long, CachedTexture> textures;
     std::map<unsigned long long, CachedDepth> depths;
     std::map<const unsigned char *, Resident> residents;
+#ifdef NEO98_MOBILE
+    unsigned long long next_revision = 0;
+#endif
     std::map<unsigned, id<MTLRenderPipelineState>> pipelines, clear_pipelines;
     std::map<unsigned, std::shared_ptr<PendingPipeline>> preparing;
     unsigned prepared_layouts = 0;
@@ -2865,6 +3108,10 @@ class MetalBackend final : public Gpu::Backend
     std::map<unsigned, id<MTLSamplerState>> samplers;
     std::string name_text;
     bool compressed = false;
+#ifdef NEO98_MOBILE
+    HostMetal::DxtDecoder dxt_decoder;
+    bool decode_dxt = false;
+#endif
     id<MTLFunction> glide_vertex, glide_fragment;
     id<MTLTexture> glide_blank;
     bool glide_failed = false;
@@ -2875,10 +3122,36 @@ class MetalBackend final : public Gpu::Backend
 
 namespace HostMetal
 {
+#ifdef NEO98_MOBILE
+void EndSession()
+{
+    if (auto *backend = static_cast<MetalBackend *>(Install())) backend->EndSession();
+}
+id<MTLCommandQueue> DisplayQueue()
+{
+    auto *backend = static_cast<MetalBackend *>(Install());
+    return backend ? backend->DisplayQueue() : nil;
+}
+id<MTLTexture> DisplayTexture(const unsigned char *bits, int width, int height, unsigned long long &revision)
+{
+    auto *backend = static_cast<MetalBackend *>(Install());
+    return backend ? backend->DisplayTexture(bits, width, height, revision) : nil;
+}
+void SubmitDisplay(id<MTLCommandBuffer> command)
+{
+    static_cast<MetalBackend *>(Install())->SubmitDisplay(command);
+}
+#endif
 const unsigned char *ScanoutPixels(const unsigned char *bits, int width, int height)
 {
     auto *backend = static_cast<MetalBackend *>(Install());
     return backend ? backend->ScanoutPixels(bits, width, height) : nullptr;
+}
+const unsigned char *ScanoutRows(const unsigned char *bits, int width, int height, int &bytesPerRow,
+                                 unsigned char *output, int outputPitch)
+{
+    auto *backend = static_cast<MetalBackend *>(Install());
+    return backend ? backend->ScanoutPixels(bits, width, height, &bytesPerRow, output, outputPitch) : nullptr;
 }
 unsigned long long RenderPasses() { return pass_statistics.passes; }
 void LogStatistics() { pass_statistics.Log(); }

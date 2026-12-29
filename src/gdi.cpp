@@ -188,7 +188,7 @@ struct Object {
     unsigned original_region = 0;
     bool monochrome_pattern = false, pattern_ready = false;
     // lfQuality of a font object (SetFontQuality).
-    unsigned char font_quality = 0;
+    unsigned char font_quality = 0, font_charset = 1;
     // The hatch index of a BS_HATCHED brush, Win98GdiHatch::Styles for any
     // other brush, and the WORD dimension pair of a bitmap object.
     unsigned hatch_style = Win98GdiHatch::Styles;
@@ -1290,6 +1290,9 @@ unsigned DeviceCaps(HDC handle,unsigned index)
     const bool palettized=display_depth<=8;
     if(palettized){display.Set(24,20);display.Set(104,1u<<unsigned(display_depth));display.Set(108,24);}
     display.Set(30,2);display.Set(34,1);display.Set(36,1);
+    // Square display pixels. ASPECTX, ASPECTY and ASPECTXY describe
+    // relative lengths for line drawing. PowerPoint scales by Y / X.
+    display.Set(40,36);display.Set(42,36);display.Set(44,51);
     // dpCaps1. The whole drawing lower edge of NEO98 is the DIB engine port,
     // so C1_DIBENGINE (0x10) is set, the bit DDRAW16 asks for. The
     // gamma bit 0x20 and the dynamic-resolution bit 0x80 stay clear: GDI
@@ -1603,6 +1606,10 @@ HFONT CreateFontView(const unsigned char *data, unsigned length)
     const auto handle = Allocate(FontObject);
     if (handle) Find(handle, FontObject)->font = font;
     return handle;
+}
+void SetFontCharset(HFONT handle, unsigned charset)
+{
+    if (auto *o = Find(handle, FontObject)) o->font_charset = (unsigned char)charset;
 }
 void SetFontQuality(HFONT handle, unsigned quality)
 {
@@ -2367,9 +2374,10 @@ static bool TextExtent(HDC handle, const char *text, int length, SIZE *size,unsi
     if (!c || !size || (!text && length) || length < 0 || length > 4096) return false;
     if (!length) { *size = {0, 0}; return true; }
     if (c->device_draw) return !options&&c->device_draw->extent(c->device_context, handle, text, unsigned(length), size);
-    const auto &font = Find(c->current.font, FontObject)->font;
+    const auto *selected = Find(c->current.font, FontObject);
+    const auto &font = selected->font;
     const unsigned extent = DibText::ExtTextOut(nullptr, 0, 0, {}, (const unsigned char *)text,
-                                               -length, font, c->current.text_mode,nullptr,nullptr,options);
+                                               -length, font, c->current.text_mode,nullptr,nullptr,options, selected->font_charset);
     if (extent == 0x80000000) return false;
     *size = {(int)(extent & 65535), (int)(extent >> 16)};
     // GDI adds the overhang of a simulated bold raster font to the extent
@@ -2684,7 +2692,8 @@ static bool TextOutput(HDC handle, int x, int y, unsigned options, const RECT *r
         if (!RealizeDeviceColor(object, Pixel(physical_text.foreground), physical_text.foreground) ||
             !RealizeDeviceColor(object, Pixel(physical_text.background), physical_text.background)) return false;
     }
-    const auto &font = Find(c->current.font, FontObject)->font;
+    const auto *selected = Find(c->current.font, FontObject);
+    const auto &font = selected->font;
     // Font smoothing goes to the display, never into a DIB section, at 16
     // bits per pixel and more (GdiTrueType::Draw decides the rest).
     {
@@ -2700,7 +2709,7 @@ static bool TextOutput(HDC handle, int x, int y, unsigned options, const RECT *r
     // The selected physical font is realized for the mapping by the API layer.
     if(length&&(c->current.text_align&0x100)){delete[]dx;return false;}
     auto measuring=c->current.text_mode;
-    unsigned extent=length?DibText::ExtTextOut(nullptr,0,0,{},(const unsigned char*)text,-int(length),font,measuring,dx,nullptr,options&0x10):0;
+    unsigned extent=length?DibText::ExtTextOut(nullptr,0,0,{},(const unsigned char*)text,-int(length),font,measuring,dx,nullptr,options&0x10, selected->font_charset):0;
     if(extent==0x80000000u){delete[]dx;return false;}
     const auto current = Win98DcMap::Transform(c->current.mapping,
         {c->current.position.x,c->current.position.y},false,false);
@@ -2735,7 +2744,7 @@ static bool TextOutput(HDC handle, int x, int y, unsigned options, const RECT *r
             }
             auto dm = physical_text;
             if (DibText::ExtTextOut(&bitmap, origin.left + shift, origin.top, band,
-                 (const unsigned char *)text, length, font, dm, dx, rect ? &opaque : nullptr, options)) { result = false; break; }
+                 (const unsigned char *)text, length, font, dm, dx, rect ? &opaque : nullptr, options, selected->font_charset)) { result = false; break; }
         }
     }
     delete[] dx;
@@ -2786,6 +2795,21 @@ bool ExtTextOutGlyphs(HDC handle,int x,int y,unsigned options,const RECT *rect,c
 {return !(options&~6u)&&TextOutput(handle,x,y,options|0x10,rect,reinterpret_cast<const char*>(glyphs),length,advances);}
 unsigned LiveObjects() { unsigned n = 0; for(unsigned i=0;i<Capacity;++i)n+=objects[i].kind!=Empty; return n; }
 unsigned ObjectCapacity() { return IndexMask; }
+void EndSession()
+{
+    // System-owned DCs (owner zero) and objects transferred out of a task
+    // survive normal task cleanup. Release their selections first. Never
+    // do this on individual task exit, as other tasks can share them.
+    for (unsigned pass = 0; pass < 2; ++pass)
+        for (unsigned i = 0; i < Capacity; ++i) {
+            const Object &o = objects[i];
+            if (o.kind == Empty || (o.kind == DCObject) != (pass == 0)) continue;
+            const unsigned handle = (o.generation << IndexBits) | (i + 1);
+            if (pass == 0) DeleteDC(handle);
+            else SysDeleteObject(handle);
+        }
+    ShutdownBitmaps();
+}
 void NarrowHandles(bool on) { if (on) ++narrow_handles; else if (narrow_handles) --narrow_handles; }
 bool PrepareLegacyObjects(unsigned count)
 {

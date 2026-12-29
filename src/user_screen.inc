@@ -77,7 +77,9 @@ int scanout_stride = 0;
 void *host_scanout_context = nullptr;
 HostScanout host_scanout = nullptr;
 HostScanoutView host_scanout_view = nullptr;
+HostScreenRelease host_screen_release = nullptr;
 bool published_deferred = false;
+bool host_direct_presentation = false;
 void MaterializeScreen();
 // Count each screen allocation; User::ScreenModeSerial.
 unsigned screen_mode_serial = 0;
@@ -87,6 +89,7 @@ ScreenRelease screen_lease_release = nullptr;
 void FreeScreenBits(ScreenSurface &s)
 {
     if (!s.bits) return;
+    if (host_screen_release && s.bits == screen_surface.bits) host_screen_release(s.bits);
     if (s.leased) { if (screen_lease_release) screen_lease_release(screen_lease_context, s.guest, s.bits); }
     else delete[] s.bits;
     s.bits = nullptr; s.guest = 0; s.bytes = 0; s.leased = false;
@@ -586,15 +589,35 @@ void PublishScreenBytes()
         MovePointer();
     }
 }
+void SetHostDirectPresentation(bool enabled)
+{
+    if (!enabled) MaterializeScreen();
+    host_direct_presentation = enabled;
+}
+bool PresentationBusy() { return rendering; }
+bool PresentationSurface()
+{
+    int ow = 0, oh = 0; unsigned serial = 0;
+    return host_direct_presentation && !rendering && !gamma_active && PointerTrails() < 2 &&
+        screen_surface.width == published_width && screen_surface.height == published_height &&
+        !Overlay(ow, oh, serial) && ScanoutBits();
+}
 bool DeferScreenRead()
 {
     int ow = 0, oh = 0; unsigned serial = 0;
-    return host_scanout && !gamma_active && !rendering && !PointerVisible() &&
+    return host_scanout && !gamma_active && !rendering && (!PointerVisible() || PresentationSurface()) &&
         (ScreenModeActive() || exclusive_mode || scanout_bits) && !Overlay(ow, oh, serial) &&
         host_scanout(host_scanout_context, ScanoutBits(), false);
 }
 void PublishScreen()
 {
+    // The mobile host retains a completed IOSurface. Leave guest RAM and
+    // resident render targets alone until it actually needs the next frame.
+    if (host_direct_presentation && !gamma_active && PointerTrails() < 2)
+    {
+        published_deferred = true;
+        return;
+    }
     // Coalesce CPU conversion just as the GPU readback is coalesced. Pixels
     // reads the latest bytes, including direct stores made after a flip or
     // after ScanoutScreen. The cursor is composed when those bytes are read.
@@ -623,12 +646,15 @@ void MaterializeScreen()
     PublishScreenBytes();
 }
 }
-void SetHostScanoutProvider(void *context, HostScanout provider, HostScanoutView view)
+void SetHostScanoutProvider(void *context, HostScanout provider, HostScanoutView view, HostScreenRelease release)
 {
     MaterializeScreen();
+    if (host_screen_release && screen_surface.bits) host_screen_release(screen_surface.bits);
+    if (!provider) host_direct_presentation = false;
     host_scanout_context = context;
     host_scanout = provider;
     host_scanout_view = provider ? view : nullptr;
+    host_screen_release = provider ? release : nullptr;
 }
 namespace {
 // Republish a rectangle in mode coordinates using Publish's mapping: host

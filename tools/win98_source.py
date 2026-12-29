@@ -16,10 +16,15 @@ MAX_ISO = 1 << 30
 MAX_ENTRIES = 10000
 MAX_LISTING = 2 << 20
 MAX_ZIP_DIRECTORY = 8 << 20
+# An installed C: with applications has many more files than an ISO archive.
+MAX_SYSTEM_ENTRIES = 250000
+MAX_SYSTEM_DIRECTORY = 64 << 20
 
 
-def _zip_directory(stream):
+def _zip_directory(stream, *, system=False):
     """Bound central metadata before ZipFile allocates its entry objects."""
+    max_entries = MAX_SYSTEM_ENTRIES if system else MAX_ENTRIES
+    max_directory = MAX_SYSTEM_DIRECTORY if system else MAX_ZIP_DIRECTORY
     stream.seek(0, 2)
     size = stream.tell()
     tail_size = min(size, 65535 + 22)
@@ -47,9 +52,10 @@ def _zip_directory(stream):
         if signature != b'PK\x06\x06' or record_size != 44 or disk or directory_disk or on_disk != count:
             raise RuntimeError('Invalid or multi-volume ZIP64 archive.')
         directory_end = record_offset
-    elif count == 0xffff or length == 0xffffffff or offset == 0xffffffff:
+    elif length == 0xffffffff or offset == 0xffffffff:
         raise RuntimeError('Missing ZIP64 archive metadata.')
-    if count > MAX_ENTRIES or length > MAX_ZIP_DIRECTORY:
+    # A regular ZIP may have exactly 65535 entries. Count actual headers below.
+    if count > max_entries or length > max_directory:
         raise RuntimeError('The ZIP file has too many entries or oversized file metadata.')
     start = directory_end - length
     if start < 0 or offset > start:
@@ -67,16 +73,16 @@ def _zip_directory(stream):
         stream.seek(entry_size - 46, 1)
         remaining -= entry_size
         found += 1
-        if found > MAX_ENTRIES:
+        if found > max_entries:
             raise RuntimeError('The ZIP file has too many entries.')
     if found != count:
         raise RuntimeError('Inconsistent ZIP file count.')
 
 
 @contextmanager
-def _zip(source):
+def open_zip(source, *, system=False):
     with Path(source).open('rb') as stream:
-        _zip_directory(stream)
+        _zip_directory(stream, system=system)
         with zipfile.ZipFile(stream) as archive:
             yield archive
 
@@ -107,7 +113,7 @@ def _select(entries):
 def zip_contains_iso(source, *, machine_files=()):
     """Distinguish an installation ZIP from an existing-machine ZIP."""
     try:
-        with _zip(source) as archive:
+        with open_zip(source, system=bool(machine_files)) as archive:
             names = {_name(item.filename).as_posix() for item in archive.infolist()}
             # An installed machine may contain game CD images. Its complete
             # Windows tree takes precedence over embedded ISO files.
@@ -222,7 +228,7 @@ def installation_iso(source):
         with tempfile.TemporaryDirectory(prefix='neo98-install-source-') as temporary:
             iso = Path(temporary) / 'installation.iso'
             if suffix == '.zip':
-                with _zip(source) as archive:
+                with open_zip(source) as archive:
                     entries = [(item.filename, item.file_size,
                                 not item.is_dir() and not stat.S_ISLNK(item.external_attr >> 16)
                                 and not (item.flag_bits & 1)) for item in archive.infolist()]

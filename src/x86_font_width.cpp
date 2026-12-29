@@ -56,7 +56,7 @@ unsigned Application::FontWidthApi(ApiName name,const unsigned*a){
     // A full-width character uses the same square cell as MixedText in dib_text.cpp.
     if (Win98Ansi::Active() && a[3] && count && first <= last && last != 65535 &&
         Gdi::GetTextMetricsA(a[0], &metrics) &&
-        (metrics.tmCharSet == 134 || (metrics.tmCharSet == 0 && last >= 128)) &&
+        (metrics.tmCharSet == Win98Ansi::Charset() || (metrics.tmCharSet == 0 && last >= 128)) &&
         Gdi::GetCharWidth32A(a[0], 0, 0, &probe))
     {
         for (U i = 0; i < count; ++i)

@@ -46,6 +46,15 @@
 #include <thread>
 #include <vector>
 
+#ifdef NEO98_STATIC_DOS
+// The mobile app links one interpreter into its signed executable. There is
+// exactly one set of DOS globals and no per-session dynamic library.
+extern "C" size_t DBP_Neo98ResumeSize();
+extern "C" bool DBP_Neo98ResumeSave(void *, size_t);
+extern "C" int DBP_Neo98ResumeLoad(const void *, size_t, bool);
+extern "C" bool DBP_Neo98ResumeLegacySafe();
+#endif
+
 #ifndef NEO98_DOSBOX_CORE
 #define NEO98_DOSBOX_CORE "build/dosbox-pure-host/lib/libdosbox-pure.dylib"
 #endif
@@ -116,6 +125,33 @@ struct Core
     Neo98DbpState *(*state)() = nullptr;
 };
 
+#ifdef NEO98_STATIC_DOS
+bool LoadDosCore(unsigned slot, Core &core, char *, unsigned)
+{
+    if (slot) return false;
+    core.set_environment = retro_set_environment;
+    core.set_video_refresh = retro_set_video_refresh;
+    core.set_audio_sample = retro_set_audio_sample;
+    core.set_audio_sample_batch = retro_set_audio_sample_batch;
+    core.set_input_poll = retro_set_input_poll;
+    core.set_input_state = retro_set_input_state;
+    core.init = retro_init;
+    core.deinit = retro_deinit;
+    core.load_game = retro_load_game;
+    core.unload_game = retro_unload_game;
+    core.run = retro_run;
+    core.serialize_size = retro_serialize_size;
+    core.serialize = retro_serialize;
+    core.unserialize = retro_unserialize;
+    core.resume_size = DBP_Neo98ResumeSize;
+    core.resume_save = DBP_Neo98ResumeSave;
+    core.resume_load = DBP_Neo98ResumeLoad;
+    core.resume_legacy_safe = DBP_Neo98ResumeLegacySafe;
+    core.get_system_av_info = retro_get_system_av_info;
+    core.state = DBP_Neo98State;
+    return true;
+}
+#else
 // The seam of the sessions: an image of the core of its own for `slot`. The
 // library is copied to a private file and opened from there, because dyld
 // hands out the image it has already loaded for the same file; the copy is
@@ -227,6 +263,7 @@ bool LoadDosCore(unsigned slot, Core &core, char *error, unsigned capacity)
     Logf("DOSVM core image slot=%u", slot);
     return true;
 }
+#endif
 
 // The core options this host answers. Everything not listed keeps the
 // default of the core. The values are the ones core_options.h names; a wrong
@@ -272,7 +309,11 @@ const Option default_options[] = {
     // The processor core as in DOSBox: auto takes the interpreter for real
     // mode and the dynamic recompiler for protected mode and for maximum
     // speed; dynamic always, normal never.
+#ifdef NEO98_STATIC_DOS
+    {"dosbox_pure_cpu_core", "normal"},
+#else
     {"dosbox_pure_cpu_core", "auto"},
+#endif
     {"dosbox_pure_midi", "frontend"},
     // The Sound Blaster where Windows 98 puts it for a DOS box (BLASTER=A220
     // I5 D1); the core's own default is IRQ 7. A game set up on a Win98
@@ -431,7 +472,11 @@ struct SlotCallbacks
     retro_input_state_t input;
     bool (*midi_write)(uint8_t, uint32_t);
 };
+#ifdef NEO98_STATIC_DOS
+constexpr unsigned MaxSessions = 1;
+#else
 constexpr unsigned MaxSessions = 8;
+#endif
 extern const SlotCallbacks slot_callbacks[MaxSessions];
 
 // One DOS session: a slot with its own image of the core.
@@ -2297,8 +2342,13 @@ template <unsigned N> struct Slot
     }
     static constexpr SlotCallbacks callbacks = {Environment, Video, Audio, Input, MidiWrite};
 };
-const SlotCallbacks slot_callbacks[MaxSessions] = {Slot<0>::callbacks, Slot<1>::callbacks, Slot<2>::callbacks, Slot<3>::callbacks,
-                                                   Slot<4>::callbacks, Slot<5>::callbacks, Slot<6>::callbacks, Slot<7>::callbacks};
+const SlotCallbacks slot_callbacks[MaxSessions] = {
+    Slot<0>::callbacks,
+#ifndef NEO98_STATIC_DOS
+    Slot<1>::callbacks, Slot<2>::callbacks, Slot<3>::callbacks, Slot<4>::callbacks,
+    Slot<5>::callbacks, Slot<6>::callbacks, Slot<7>::callbacks,
+#endif
+};
 std::mutex slots_lock;
 Neo98DbpDrive configured_drives[Neo98DbpState::DriveCapacity];
 unsigned configured_drive_count = 0, configured_generation = 0;

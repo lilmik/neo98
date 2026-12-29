@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'runtime.dart';
+
+const _teal = Color(0xff006b65);
+const _muted = Color(0xff536d74);
+const _line = Color(0xffd8e3e4);
+
+class Library extends StatelessWidget {
+  const Library({super.key, required this.model});
+  final RuntimeModel model;
+
+  Future<void> _remove(BuildContext context, Machine item) async {
+    final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+              title: const Text('移除这套系统？'),
+              content: Text('“${item.title}” 的本地文件和修改将被删除，原来的 ZIP 文件会保留。'),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('取消')),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xffaf3434)),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('移除'),
+                ),
+              ],
+            ));
+    if (confirmed == true) await model.remove(item);
+  }
+
+  Widget get importButton => Semantics(
+        container: true,
+        identifier: 'library.import',
+        child: FilledButton.icon(
+            onPressed: model.busy ? null : model.importSystem,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('导入系统包')),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final items = model.machines;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark,
+      child: Scaffold(
+          body: SafeArea(
+              child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          child: LayoutBuilder(builder: (context, box) {
+            final narrow = box.maxWidth < 610;
+            final margin = narrow ? 18.0 : 38.0;
+            final cell = (box.maxWidth - margin * 2 - 18) / 2;
+            return ListView(
+                padding:
+                    EdgeInsets.fromLTRB(margin, narrow ? 16 : 32, margin, 36),
+                children: [
+                  Row(children: [
+                    const _Computer(size: 40),
+                    const SizedBox(width: 12),
+                    const Text('Neo98',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 25,
+                            letterSpacing: -1)),
+                    const Spacer(),
+                    if (items.isNotEmpty) importButton,
+                  ]),
+                  SizedBox(height: narrow ? 28 : 44),
+                  if (items.isEmpty)
+                    Container(
+                      padding: EdgeInsets.all(narrow ? 24 : 48),
+                      decoration: BoxDecoration(
+                          color: const Color(0xff103e47),
+                          borderRadius: BorderRadius.circular(26)),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const _Computer(size: 90),
+                            const SizedBox(height: 32),
+                            const Text('Windows 98 工作区',
+                                style: TextStyle(
+                                    fontSize: 29,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 12),
+                            const Text(
+                                '选择从 Neo98 导出的系统 ZIP，恢复已安装的 Windows 和软件。',
+                                style: TextStyle(
+                                    color: Color(0xffc3e3df),
+                                    fontSize: 16,
+                                    height: 1.7)),
+                            const SizedBox(height: 28),
+                            Theme(
+                                data: Theme.of(context).copyWith(
+                                    colorScheme: Theme.of(context)
+                                        .colorScheme
+                                        .copyWith(
+                                            primary: const Color(0xff95ede1),
+                                            onPrimary:
+                                                const Color(0xff103e47))),
+                                child: importButton),
+                          ]),
+                    )
+                  else ...[
+                    Text('系统库',
+                        style: TextStyle(
+                            fontSize: narrow ? 29 : 34,
+                            fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 18),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: _line)),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+                        child: Row(children: [
+                          const Icon(Icons.desktop_windows_outlined,
+                              color: _teal, size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                              child: Text(narrow ? '分辨率' : '桌面分辨率',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600))),
+                          Flexible(
+                              flex: 2,
+                              child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Semantics(
+                                    container: true,
+                                    identifier: 'library.resolution',
+                                    child: PopupMenuButton<Resolution>(
+                                      enabled:
+                                          model.canSetResolution && !model.busy,
+                                      initialValue: model.resolution,
+                                      tooltip: '选择桌面分辨率',
+                                      onSelected: model.setResolution,
+                                      itemBuilder: (_) => [
+                                        for (final mode in Resolution.supported(
+                                            model.panel))
+                                          PopupMenuItem(
+                                              value: mode,
+                                              child: Semantics(
+                                                  identifier:
+                                                      'mode.${mode.name}',
+                                                  child: Text(mode.label(
+                                                      model.panel,
+                                                      portrait:
+                                                          model.portrait)))),
+                                      ],
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 14, horizontal: 6),
+                                        child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Flexible(
+                                                  child: Text(
+                                                      model.resolution.label(
+                                                          model.panel,
+                                                          portrait:
+                                                              model.portrait),
+                                                      style: const TextStyle(
+                                                          color: _teal,
+                                                          fontWeight:
+                                                              FontWeight.w600),
+                                                      overflow: TextOverflow
+                                                          .ellipsis)),
+                                              const SizedBox(width: 6),
+                                              Icon(
+                                                  model.canSetResolution
+                                                      ? Icons
+                                                          .unfold_more_rounded
+                                                      : Icons.lock_outline,
+                                                  color: _muted,
+                                                  size: 18),
+                                            ]),
+                                      ),
+                                    ),
+                                  ))),
+                        ]),
+                      ),
+                    ),
+                    if (model.active.isNotEmpty)
+                      const Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: Text('关机后可调整分辨率。切换系统请重新打开 Neo98。',
+                              style: TextStyle(color: _muted))),
+                  ],
+                  if (model.progress != null) ...[
+                    const SizedBox(height: 18),
+                    Row(children: [
+                      Expanded(
+                          child: Text(
+                              '正在校验和恢复系统  ${(model.progress! * 100).round()}%')),
+                      TextButton(
+                          onPressed: model.cancelImport,
+                          child: const Text('取消')),
+                    ]),
+                    LinearProgressIndicator(
+                        value: model.progress!.clamp(0.0, 1.0)),
+                  ],
+                  if (model.error.isNotEmpty)
+                    Padding(
+                        padding: const EdgeInsets.only(top: 18),
+                        child: Text(model.error,
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.error))),
+                  const SizedBox(height: 20),
+                  Wrap(spacing: 18, runSpacing: 18, children: [
+                    for (final machine in items)
+                      SizedBox(
+                          width: cell < 308 ? double.infinity : cell,
+                          child: _MachineCard(
+                              model: model,
+                              machine: machine,
+                              remove: () => _remove(context, machine))),
+                  ]),
+                ]);
+          }),
+        ),
+      ))),
+    );
+  }
+}
+
+class _MachineCard extends StatelessWidget {
+  const _MachineCard(
+      {required this.model, required this.machine, required this.remove});
+  final RuntimeModel model;
+  final Machine machine;
+  final VoidCallback remove;
+  @override
+  Widget build(BuildContext context) {
+    final active = machine.id == model.active;
+    final available = !model.busy && (active || model.active.isEmpty);
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: active ? _teal : _line),
+          borderRadius: BorderRadius.circular(21)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const _Computer(size: 54),
+          const Spacer(),
+          if (active)
+            Text(model.stopped.isEmpty ? '已暂停' : '已关机',
+                style: const TextStyle(color: _teal))
+          else
+            PopupMenuButton<String>(
+                tooltip: '管理系统',
+                icon: const Icon(Icons.more_horiz_rounded),
+                enabled: !model.busy,
+                itemBuilder: (_) => [
+                      const PopupMenuItem(
+                          value: 'remove',
+                          child: Text('移除本地系统',
+                              style: TextStyle(color: Color(0xffae3535))))
+                    ],
+                onSelected: (_) => remove()),
+        ]),
+        const SizedBox(height: 18),
+        Text(machine.title,
+            style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold),
+            overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 5),
+        Text('${machine.edition}    ·    ${machine.storage}',
+            style: const TextStyle(color: _muted)),
+        const SizedBox(height: 24),
+        if (machine.elementalArts && model.canSetResolution) ...[
+          SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                  onPressed: available
+                      ? () => model.launch(machine, program: 'elemarts')
+                      : null,
+                  icon: const Icon(Icons.sports_esports_outlined),
+                  label: const Text('启动魔法少年'))),
+          const SizedBox(height: 10),
+        ],
+        SizedBox(
+            width: double.infinity,
+            child: Semantics(
+              container: true,
+              identifier: 'library.start',
+              child: FilledButton.icon(
+                onPressed: available ? () => model.launch(machine) : null,
+                icon: Icon(active && model.stopped.isNotEmpty
+                    ? Icons.power_settings_new
+                    : Icons.play_arrow_rounded),
+                label: Text(active
+                    ? (model.stopped.isNotEmpty
+                        ? '开机'
+                        : model.startupProgram == 'elemarts'
+                            ? '返回游戏'
+                            : '返回桌面')
+                    : '启动 Windows'),
+              ),
+            )),
+      ]),
+    );
+  }
+}
+
+class _Computer extends StatelessWidget {
+  const _Computer({required this.size});
+  final double size;
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: _ComputerPainter());
+}
+
+class _ComputerPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final step = size.width / 24;
+    void box(int x, int y, int w, int h, int color) {
+      canvas.drawRect(
+          Rect.fromLTWH(x * step, y * step, w * step, h * step),
+          Paint()
+            ..color = Color(color)
+            ..isAntiAlias = false);
+    }
+
+    const dark = 0xff193e47, light = 0xffe4ebde, shade = 0xff8aa7a3;
+    box(2, 1, 20, 17, dark);
+    box(3, 2, 18, 15, light);
+    box(4, 3, 16, 12, dark);
+    box(5, 4, 14, 10, 0xff00877e);
+    box(7, 6, 2, 2, 0xffa6f3e6);
+    box(9, 8, 2, 2, 0xffa6f3e6);
+    box(7, 10, 2, 2, 0xffa6f3e6);
+    box(12, 10, 4, 2, 0xffa6f3e6);
+    box(3, 16, 13, 1, shade);
+    box(18, 16, 2, 1, 0xff00877e);
+    box(6, 18, 12, 2, shade);
+    box(1, 20, 22, 3, dark);
+    box(2, 20, 20, 2, light);
+    box(12, 20, 8, 1, shade);
+  }
+
+  @override
+  bool shouldRepaint(_ComputerPainter oldDelegate) => false;
+}

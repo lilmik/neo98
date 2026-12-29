@@ -46,6 +46,10 @@ struct Application::KernelPipeState
     // from a handle of the process, whose generations stay below it.
     static constexpr unsigned GlobalCapacity = 16, GlobalMark = 0x8000;
     static Handle global_handles[GlobalCapacity];
+    static unsigned GlobalValue(unsigned i)
+    {
+        return 0x66000000u | ((global_handles[i].generation | GlobalMark) << 8) | (i + 1);
+    }
     static Handle *FindGlobal(unsigned value)
     {
         const unsigned i = (value & 255) - 1, generation = (value >> 8) & 65535;
@@ -60,7 +64,7 @@ struct Application::KernelPipeState
                 auto &h = global_handles[i];
                 h.kind = kind; h.object = 0; h.context = 0; h.inherit = false; h.overlapped = false;
                 strncpy(h.name, name ? name : "", sizeof h.name - 1); h.name[sizeof h.name - 1] = 0;
-                return 0x66000000 | ((h.generation | GlobalMark) << 8) | (i + 1);
+                return GlobalValue(i);
             }
         return 0;
     }
@@ -97,6 +101,20 @@ struct Application::KernelPipeState
     }
 };
 Application::KernelPipeState::Handle Application::KernelPipeState::global_handles[Application::KernelPipeState::GlobalCapacity];
+void Application::CloseSessionHandles()
+{
+    // Published objects and VxD handles survive their creating process.
+    // They belong to the guest session, even if the host stays alive.
+    for (auto &global : global_kernel_handles)
+        if (const unsigned handle = global.handle)
+            ThreadApi("CloseHandle", &handle);
+    for (unsigned i = 0; i < KernelPipeState::GlobalCapacity; ++i)
+        if (KernelPipeState::global_handles[i].kind)
+        {
+            const unsigned handle = KernelPipeState::GlobalValue(i);
+            KernelPipesApi("CloseHandle", &handle);
+        }
+}
 Application::KernelPipeOwner::~KernelPipeOwner() { delete state; }
 static bool SameText(const char *a, const char *b) { return Win98KernelPipes::Prefix(a, b) && Win98KernelPipes::Length(a) == Win98KernelPipes::Length(b); }
 bool Application::KernelPipeDeviceName(unsigned address)

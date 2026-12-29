@@ -354,6 +354,7 @@ inline const Layout Layouts[] = {
     {0x0407, 0x0048, 8, GermanStates, GermanCaps, GermanDead, 3, GermanCompose, 35},
     {0x040a, 0x000a, 7, SpanishStates, SpanishCaps, SpanishDead, 5, SpanishCompose, 54},
     {0x080a, 0x000a, 8, LatinAmericanStates, LatinAmericanCaps, LatinAmericanDead, 4, LatinAmericanCompose, 47},
+    {0x0404, 0x0002, 6, EnglishStates, EnglishCaps, nullptr, 0, nullptr, 0},
     {0x0804, 0x0002, 6, EnglishStates, EnglishCaps, nullptr, 0, nullptr, 0},
 };
 } // namespace Tables

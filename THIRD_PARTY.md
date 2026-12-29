@@ -36,6 +36,21 @@ the Neo98 source code.
 Media Center is only included in builds made with `NEO98_WITH_HOST_MEDIA=1`,
 not in releases. It plays music and videos through [Kodi](https://kodi.tv)
 when Kodi is installed on the Mac. Kodi itself isn't part of Neo98.
+## Mobile build
+
+The iOS and iPadOS target uses [Flutter](https://github.com/flutter/flutter)
+and [Dart](https://github.com/dart-lang/sdk) for its UI. See the Flutter SDK
+LICENSE, the generated Flutter asset notices and [mobile/pubspec.lock](mobile/pubspec.lock)
+for the engine and Dart dependencies. The app uses Apple system frameworks
+for display, input, audio and file access.
+
+The mobile CPU backend combines the patched Unicorn sources above with
+the [QEMU 5.0.1 TCG interpreter](https://github.com/qemu/qemu/tree/v5.0.1/tcg).
+It also builds DOSBox Pure with the dynamic recompiler disabled, FreeType
+2.14.1 and the unzip reader from [zlib 1.3.1 contrib/minizip](https://github.com/madler/zlib/tree/v1.3.1/contrib/minizip).
+See [ios/dependencies.py](ios/dependencies.py) for the source checksums
+and build-time adaptations. The app includes no Windows system files,
+Office, DirectX redistributables or benchmark software.
 
 ## Setup toolkit
 

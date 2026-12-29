@@ -1,0 +1,131 @@
+# Neo98 的 iPadOS 和 iOS 实验版
+
+[真机安装与无线调试](DEVICE.md) · [测试记录](TEST-RESULTS.md) · [Flutter 平台接口](../mobile/README.md) · [系统包工具](../tools/win98_import.py)
+
+## 从已有的 Windows 98 启动
+
+1. 可以直接使用已有的 Neo98 系统包。若需从桌面导出，请正常退出 Windows，在本分支根目录运行 `python3 tools/win98_import.py /path/to/system/C --export /path/to/Win98.zip`。输出路径应位于 C 盘外且尚不存在。镜像、密钥、系统文件和软件请留在自己的设备上。
+2. 在 Neo98 的“系统库”点“导入系统包”，从“文件”选择 ZIP。导入器读取 `Neo98.json` 里的 `neo98-system` 第 1 版清单，检查路径、必需文件、文件大小和 SHA-256，恢复 C 盘和注册表。中断导入会清理暂存副本。
+3. 选择“桌面分辨率”，在系统卡片点“启动 Windows”。同一系统只需要导入一次。导入后应用使用自己的可写副本，独立于原始 ZIP 和桌面端的 C 盘。
+4. 在工具栏的程序菜单选择 MS-DOS、附件、已安装的 Office 应用或游戏。菜单依据已知安装路径筛选，其他软件也可以通过 Windows 开始菜单或资源管理器打开。识别到已安装的《魔法少年》及其数据文件时，系统卡片还会显示“启动魔法少年”。
+
+可以直接复用之前由 QEMU 安装后提取的系统。ZIP 内需要完整的 C 盘和 Neo98 元数据，安装 ISO、原始虚拟硬盘和随手压缩的目录无法作为系统包导入。应用包中没有 Windows、Office、DirectX、3DMark 或产品密钥。
+
+### 操作方式
+
+- 轻点为左键，长按为右键，单指拖动可画线或移动窗口。双指缩放和移动视图。旋转设备会保留正在运行的程序。
+- 竖屏时 Windows 画面紧贴状态栏下方，工具栏移到画面下。左侧 PC 键盘可直接输入英文、数字和符号。点 Shift、Ctrl 或 Alt 后再点目标键，Caps 切换字母大小写。右侧触控板相对移动当前指针，轻点可单击，按住下方的左键或右键再用另一指滑动即可拖动。需要中文输入法时点工具栏键盘图标，再点一次返回 PC 键盘。
+- 工具栏的键盘按钮提供 Ctrl、Alt、Esc、方向键和功能键。先点修饰键再按目标键。待输入法确认文字后再传给 Windows。DOS、Excel 和标准文件对话框会建议使用半角标点，手动点“半角”可以切换。
+- 暂停、回系统库或切到后台都会暂停 Windows 线程。“返回桌面”恢复同一会话。在全屏内拖动悬浮按钮可以让开需要点击的位置，轻点可退出全屏。
+- 在 Windows 里关机后，点画面中央的“开机”即可再次启动。同一套系统也可以从系统库开机。选择 Windows 的“重新启动”会自动回到这套系统。关机后可以改分辨率再开机。
+- 在简体中文 Win98 SE 的关机对话框选第三项“重新启动计算机并切换到 MS-DOS 方式”，会结束 Windows，按系统 PIF 进入独立的 DOS。输入 `ver` 可查看版本，输入 `exit` 返回 Windows。工具栏的 MS-DOS 项在当前桌面内开一个命令窗口。
+- 每次打开 Neo98 只挂载一套系统。切换到另一套系统前请保存工作、关闭 Windows，再退出并重新打开应用。系统库的“移除”会删除这个副本及其中的新文件。请另保留原始系统包。当前移动版尚未提供运行内存快照或将变更导出到新 ZIP 的功能。
+
+### 选择分辨率
+
+首次使用 iPad 默认选择 50%。以 2360 × 1640 面板为例，横屏是 1180 × 820，竖屏是 820 × 615。竖屏宽度取面板短边的一半，按整数 4∶3 取整，画面从状态栏下方铺满可用宽度。Windows 收到分辨率变化通知并重绘。独占全屏的游戏保留自己的模式，退出后再应用最新方向的桌面尺寸。
+
+已经选择的固定分辨率会保留。800 × 600、1024 × 768、80%（1888 × 1312）和原生分辨率只随旋转调整布局。双指缩放只改变观看大小。
+
+### 系统测试
+
+给简体中文系统[添加自检程序](DEVICE.md)后，打开桌面“系统测试”文件夹或工具栏“打开程序 → 系统测试”。在 DOS 检查结果上按任意键结束脚本，再点窗口右上角的关闭按钮。报告在 `C:\N98TEST` 下。
+
+| 项目 | 结果 |
+| --- | --- |
+| 系统检查 | `CHECK.TXT` 记录系统版本和关键 DirectX 文件 |
+| 内存检查 | `MEMORY.TXT` 记录 DOS 内存信息 |
+| 游戏检查 | `GAMES.TXT` 检查扫雷、纸牌、空当接龙、红心大战的程序文件 |
+| x86 检查 | `CPU.TXT` 记录整数、内存读写、寻址和浮点计算的结果及耗时 |
+| Direct3D 演示 | 画面上显示当前模式和帧率，按 Esc 退出 |
+
+已安装 3DMark2000 时，可以从“打开程序”或桌面“系统测试”文件夹单独启动。
+
+旧版 Direct3D 7 组件可能拒绝超过 2048 像素宽的模式。此时可以先选不超过该限制的等比尺寸。针对 3DMark2000 的单独兼容测试见[测试记录](TEST-RESULTS.md)，应用不会替换用户系统的 DirectX 文件。
+
+## 构建
+
+源码保存在 [lilmik/neo98 的 ipad 分支](https://github.com/lilmik/neo98/tree/ipad)。独立检出可运行 `git clone --branch ipad --single-branch https://github.com/lilmik/neo98.git neo98-ipad`。仓库包含 Flutter 界面、Xcode 项目、运行层、测试脚本和项目图标。开发签名由本机 Xcode 提供。请另行备份系统包和使用后的应用数据。
+
+已在 Apple Silicon Mac 上使用 Xcode 27.3、Flutter 3.35.7、Dart 3.9.2、Python 3 和 Ninja 构建。应用目标为 arm64 的 iOS 和 iPadOS 16.0 及以上版本。XCUITest 目标最低为 17.0。首次构建需预取 Flutter 引擎、Dart 包以及 [dependencies.py](dependencies.py) 与 [unicorn/dependencies.json](../unicorn/dependencies.json) 指定的源码。首次完成后 Xcode 会复用缓存。
+
+在仓库根目录运行下列命令。Xcode 找不到 Flutter 时，请在构建设置中将 `FLUTTER_ROOT` 指向 Flutter SDK 根目录。
+
+```sh
+flutter precache --ios
+(cd mobile && flutter pub get && flutter analyze && flutter test)
+xcrun simctl list devices available
+```
+
+在 Xcode 打开 `ios/Neo98.xcodeproj`，选 Neo98 方案和 iPad 模拟器运行。也可在命令行指定**已启动的 iPad 模拟器**的 UDID。
+
+```sh
+UDID='<已启动的 iPad UDID>'
+xcodebuild -project ios/Neo98.xcodeproj -scheme Neo98 -configuration Debug \
+  -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/ios/DerivedData build
+APP=build/ios/DerivedData/Build/Products/Debug-iphonesimulator/Neo98.app
+xcrun simctl install "$UDID" "$APP"
+xcrun simctl launch "$UDID" org.neo98.Neo98Mobile
+```
+
+若没有看到界面，在 Device Hub 左栏选择与 UDID 对应的 iPad。模拟器使用 arm64 模拟器版 Flutter 引擎。以下命令另行编译未签名的设备版，安装到实体设备需要通过 Xcode 配置开发团队和签名。
+
+```sh
+xcodebuild -project ios/Neo98.xcodeproj -scheme Neo98 -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath build/ios/DeviceBuild \
+  CODE_SIGNING_ALLOWED=NO build
+```
+
+## 运行层
+
+Windows 应用通过 Neo98 的 Win32、USER、GDI、文件系统和注册表接口运行。移动端启动时无需运行 Windows 安装器，也无需启动整台 QEMU PC。Windows 程序中的 x86 指令仍需执行。此版本使用静态链接的 Unicorn 配合 TCG 解释器处理 x86 代码，MS-DOS 使用关闭动态重编译的 DOSBox Pure。没有启用桌面版的 FEX 动态翻译。Flutter 在设备 Release 包使用 AOT，模拟器的 Flutter 调试引擎与 Windows 指令执行层彼此独立。
+
+[Session.swift](Neo98/Session.swift) 在同一个系统线程处理 Windows 调度、输入和画面提交。音频通过 AudioQueue 输出，应用使用环境音频类别，不录音。
+
+Windows 程序通过 Winsock 和 WSOCK2.VXD 使用与 Mac 版共用的 [POSIX 网络后端](../tools/host_net.h)。域名解析和出站连接使用宿主网络，监听默认限于回环地址。访问局域网服务时，iPadOS 可能要求授权。RetroZilla 的内置首页可以离线显示，检查联网时应输入一个可访问的 HTTP 地址。旧浏览器能否打开 HTTPS 网站还取决于它自身的协议和证书支持。
+
+[移动端构建脚本](dependencies.py)复用[桌面端的 Unicorn 补丁](../tools/build_unicorn_host.py)，包括映射缓存、代码页和写脏跟踪、块预算、退出检查、寄存器访问、临时寄存器、异常处理和暂停计时。TCI 执行数据字节码，跳过原生 JIT 的可执行内存写保护补丁。内存操作后的退出检查用专门的字节码执行。遇到内存钩子、权限变化、跨页或需要退出时保留原有检查与异常恢复。
+
+解释器还对十种常见的相邻操作直接分派。例如，64 位寄存器加法后紧接着 32 位零扩展时，直接进入相应处理程序。每条操作仍按原顺序执行，保留访存、异常和指令预算语义。这项改动不生成可执行代码。
+
+### 系统级性能测试
+
+可在 Apple 芯片 Mac 上分别测量移动版核心的运行耗时和字节码生成耗时。请使用已关机、已安装附件的 C 盘，指定尚不存在的输出目录。每次测试都复制 C 盘及同级注册表，依次启动两次 Windows。第一轮包含首次挂载，第二轮在本进程重新创建会话。每轮启动记事本两次，检查两次横竖屏往返，再启动计算器、画图和写字板。
+
+```sh
+python3 ios/benchmark_system.py --drive /path/to/system/C --out build/ios/results/system --repeat 3
+python3 ios/benchmark_system.py --drive /path/to/system/C --out build/ios/results/system-trace --trace
+```
+
+`summary.json` 的 `desktop_ms` 统计从挂载开始到出现 Progman 和任务栏。`run-*.json` 分阶段保存前台窗口出现时间和 CPU 时间。固定等待窗口稳定的时间计入 `wall_ms`，未计入 `foreground_ms`。测试不经过 Flutter 显示层。
+
+`--trace` 单独编译带统计的 macOS 库。它记录字节码生成用时、指令块入口检查次数，以及按当前进程已加载的 PE 映像和相对偏移估算的重复入口。无对应映像的块单列。相同入口可能遇到不同的指令字节、重定位、权限和处理器状态。统计只用于找热点，不能直接作为复用许可。普通构建中不包含这些探针。
+
+### 显示和内存
+
+[MetalDisplay.mm](runtime/MetalDisplay.mm) 为桌面、DOS、应用和游戏提供同一条显示路径。已经在 Metal 中的图像直接取自渲染纹理。软件绘制的图像通过共享的内存页读取，支持调色板和 8、16、24、32 位色。Metal 处理颜色转换、鼠标的 AND/XOR 掩码以及不透明输出，写入 Flutter 使用的 IOSurface。
+
+- 由会话管理、地址和行距满足设备对齐要求的 32 位 DirectDraw 前后缓冲，可直接作为 Metal 渲染目标。临时内存和格式不兼容的表面继续使用独立纹理。
+- 已提交的 GPU 画面完成后才通知 Flutter。读取 Windows 的可变内存时，工作线程会等待 GPU 读完再继续执行。[ScreenTexture.swift](Neo98/ScreenTexture.swift) 对同一尺寸的输出池限制为 3 张，Flutter 持有的画面不会被提前覆写。
+- USER 自己管理的屏幕内存可复用同一份 Metal 缓冲映射。更换显示模式、更换显示后端或关闭 Windows 时，在释放像素前解除映射。临时画面和程序自行翻页的缓冲不会进入这个缓存。
+- 自定义 gamma、鼠标轨迹等仍可由 USER 合成。无法安全共享内存或 Metal 不可用时保留 CPU 复制。程序主动锁定、读取显存时也仍需同步。
+- 支持 BC 采样的 GPU 直接使用压缩纹理。其他设备尝试[用 Metal 解码 DXT1 至 DXT5](../tools/host_metal_dxt.h)，包括立方体贴图和多级纹理。解码后的 RGBA 纹理占用额外显存，着色器初始化失败时不会向程序声明支持。
+
+在 Mac 上用 `sh ios/test-core.sh` 可以单独回归测试移动版 CPU 后端及画面转换。它不替代 iPad 的触控或图形测试。iPad 的测试方法和测量限制见[测试记录](TEST-RESULTS.md)。
+
+如果有包含计算器、记事本、画图、写字板和 MS-DOS 的已安装系统，还可以从仓库根目录运行跨程序的逐像素对照。把 `NEO98_TEST_DRIVE` 指向已退出的系统的 C 盘目录。脚本会复制该目录和同级的 `C.registry` 到临时目录，结束后清理测试副本。
+
+```sh
+NEO98_TEST_DRIVE="/path/to/system/C" sh ios/test-core.sh
+```
+
+设置 `NEO98_TEST_CYCLES=12` 可加测同一进程内的连续开关机，需要 `i686-w64-mingw32-gcc`。每轮使用独立 Windows 线程，交替调整横竖屏、打开附件或 DOS，在关机前后校验注册表和资源释放。
+
+另加 `NEO98_TEST_DEMO_CYCLES=1` 可让每次开机运行 Direct3D 示例，检查旋转时独占画面的分辨率和退出后桌面的工作区。需要包含 `C:\N98TEST\DEMO3D.EXE` 的测试系统。
+
+如果系统已添加“系统测试”工具，可在 Apple 芯片 Mac 上用相同的移动版解释器和 Direct3D 程序测量性能。每次运行创建独立的临时系统副本，保留计数器、末帧和汇总结果。第二次运行强制使用缺少原生 BC 采样时的 Metal 解码路径。两次均不经过 Flutter，也不代表真机帧率。
+
+```sh
+python3 ios/benchmark_demo.py --drive /path/to/system/C --out build/ios/results/demo-mac
+python3 ios/benchmark_demo.py --drive /path/to/system/C --out build/ios/results/demo-mac-decode --decode-dxt
+```

@@ -397,7 +397,7 @@ const Face *Install(const char *name)
     f.charset = h[0x5a];
     if (Win98Ansi::Active() && !f.charset)
         for (unsigned at = 0x5b; at < 0x6a; ++at)
-            if (h[at] == 134) { f.charset = 134; break; }
+            if (h[at] == Win98Ansi::Charset()) { f.charset = h[at]; break; }
     // the family from PANOSE bFamilyType, bSerifStyle (table
     // ) and bProportion; bit 0 is set for a proportional font, bits 1
     // and 2 are TMPF_VECTOR and TMPF_TRUETYPE.
@@ -477,6 +477,45 @@ bool Evict()
         }
     return false;
 }
+
+#ifdef NEO98_MOBILE
+// The FNT header needs the 256 ANSI advances. Entry 25, mode 4 takes
+// the same Unicode table as entry 30. Setting the high bit instead asks
+// it to measure the entire font (over 22,000 glyphs for SimSun).
+// Share the unemboldened measurements across GDI objects and processes.
+// Installed Faces and the ANSI mapping live for the mounted system.
+struct AnsiWidths
+{
+    const Face *face = nullptr;
+    int ppem = 0, dpi_x = 0, dpi_y = 0;
+    unsigned short values[256] = {};
+};
+const unsigned short *MeasureAnsi(const Font &font)
+{
+    // The two driver modes can round hinted advances differently under
+    // shear or horizontal scaling (e.g. Comic Sans 17x9, code 64).
+    if (font.italic || font.xscale != 0x100 || font.face->symbol_base || font.face->glyphs <= 256)
+        return nullptr;
+    static AnsiWidths cache[16];
+    static U next = 0;
+    for (const auto &item : cache)
+        if (item.face == font.face && item.ppem == font.ppem &&
+            item.dpi_x == LogPixelsX() && item.dpi_y == LogPixelsY())
+            return item.values;
+
+    AnsiWidths result{font.face, font.ppem, LogPixelsX(), LogPixelsY()};
+    const U bytes = sizeof result.values, out = M::Allocate(bytes), table = M::Allocate(bytes);
+    const bool ok = out && table && M::Write(table, OriginalGdiAnsiCharset, bytes) &&
+        Call(M::Widths, current.context, 4, out, bytes, table, 0) == 256 &&
+        M::Read(out, result.values, bytes);
+    if (out) M::Release(out);
+    if (table) M::Release(table);
+    if (!ok) return nullptr;
+    AnsiWidths &entry = cache[next++ % 16];
+    entry = result;
+    return entry.values;
+}
+#endif
 } // namespace
 
 void Retain(const Font *font)
@@ -662,6 +701,7 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
     // the glyph index of each code. A text font goes through
     // GDI's ANSI table into Unicode, a symbol font takes the codes
     // from its own start (FONTINFO+50h) upwards; entry 30 looks them up.
+    [[maybe_unused]] bool have_indices = false;
     if (!describe)
     {
         const U out = M::Allocate(0x200), table = M::Allocate(0x200);
@@ -670,24 +710,25 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
         {
             if (face->symbol_base)
                 result = Call(M::GlyphIndices, face->file, out, 0x200, 0, face->symbol_base);
-            else
-            {
-                M::Write(table, OriginalGdiAnsiCharset, 0x200);
+            else if (M::Write(table, OriginalGdiAnsiCharset, 0x200))
                 result = Call(M::GlyphIndices, face->file, out, 0x200, table, 0x0100ff1fu);
-            }
         }
         if (result != ~0u)
-            M::Read(out, font->index, sizeof font->index);
+            have_indices = M::Read(out, font->index, sizeof font->index);
         if (out)
             M::Release(out);
         if (table)
             M::Release(table);
     }
-    // the advance of every glyph index through entry 25 in
-    // mode 4, as Windows 98 builds GDI's width table; Windows 98 adds the pixel of a
-    // bold simulation to every character.
+    // Symbol cmaps, small fonts and failed ANSI requests use the original
+    // full glyph table. Bold simulation adds one pixel after measurement.
+    const unsigned short *ansi = nullptr;
     unsigned short *advances = nullptr;
-    if (!describe && face->glyphs && Select(*font, nullptr))
+    const bool selected = !describe && face->glyphs && Select(*font, nullptr);
+#ifdef NEO98_MOBILE
+    if (selected && have_indices) ansi = MeasureAnsi(*font);
+#endif
+    if (selected && !ansi)
     {
         const U bytes = face->glyphs * 2, out = M::Allocate(bytes);
         if (out && Call(M::Widths, current.context, 0x80000004u, out, bytes, 0, 0) != ~0u)
@@ -752,7 +793,9 @@ const Font *Realize(const Face *face, int height, int width, U weight, bool ital
     for (U code = 0; code <= count; ++code)
     {
         U advance = 0;
-        if (code < count && advances && font->index[code] < face->glyphs)
+        if (code < count && ansi && font->index[code] < face->glyphs)
+            advance = ansi[code] + (bold ? 1 : 0);
+        else if (code < count && advances && font->index[code] < face->glyphs)
             advance = advances[font->index[code]] + (bold ? 1 : 0);
         else if (describe && code < count)
             advance = U(font->average);

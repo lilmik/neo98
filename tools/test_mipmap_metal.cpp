@@ -43,4 +43,5 @@ int main()
     }
     printf("PASS: %u Metal mip uploads, 2D/cube/volume, DXT supported=%u, 1..64 texels and excess levels\n",
            uploads, unsigned(gpu->CompressedTextures()));
+    return 0;
 }

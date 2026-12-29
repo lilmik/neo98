@@ -116,7 +116,7 @@ unsigned Application::LcMapStringApi(const unsigned *a)
             void Unsupported(const char *what) {app.Fail(what);}
         } sort(*this);
         const auto *table=sort.Table(descriptor);
-        if(!table || (nls_system->locale.page!=1252 && nls_system->locale.page!=936) || !sort.order.Load(table,resolved)) {
+        if(!table || (nls_system->locale.page!=1252 && nls_system->locale.page!=Win98Ansi::chinesePage) || !sort.order.Load(table,resolved)) {
             Fail("LCMapStringA sort/removal locale provider is not installed");return 0;
         }
         const unsigned result=route==Win98LcMap::SortKeyRoute
@@ -147,9 +147,9 @@ unsigned Application::LcMapStringApi(const unsigned *a)
         void Unported(const char *what) { app.Fail(what); }
         unsigned Scratch(unsigned bytes) { return app.Allocate(bytes ? bytes : 1); }
         void FreeScratch(unsigned address) { app.Free(address); }
-        void Case(bool lower, unsigned from, unsigned bytes, unsigned to, unsigned room)
+        unsigned Case(bool lower, unsigned from, unsigned bytes, unsigned to, unsigned room)
         {
-            Win98CharacterCase::KernelCase(e, locale, lower, from, bytes, to, room);
+            return Win98CharacterCase::KernelCase(e, locale, lower, from, bytes, to, room);
         }
     } general{*this, e, locale};
     const unsigned result = Win98LcMapGeneral::Map(general, descriptor, Win98LcMap::Normalized(flags), source,

@@ -34,7 +34,7 @@ static_assert(sizeof(DrawMode) == 32, "Win98 DRAWMODE layout");
 // invalid native inputs return 0x80000000. Extents retain 16-bit arithmetic.
 unsigned ExtTextOut(DibEng::Bitmap *, int x, int y, const Rect &clip,
                     const unsigned char *text, int count, const Font &, DrawMode &,
-                    const short *advances = nullptr, const Rect *opaque = nullptr, unsigned options = 0);
+                    const short *advances = nullptr, const Rect *opaque = nullptr, unsigned options = 0, unsigned charset = 1);
 // The text output of a font with an outline (src/gdi_truetype.cpp), which the
 // TrueType realization installs when it starts; same contract as ExtTextOut.
 using OutlineText = unsigned (*)(DibEng::Bitmap *, int x, int y, const Rect &clip, const unsigned char *text,

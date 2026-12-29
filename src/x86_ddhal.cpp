@@ -2036,6 +2036,18 @@ bool Application::HalSurfaceView(unsigned lcl, Gpu::Surface &view)
     }
     view.bits = HalHostPointer(fp, bytes);
     if (!view.bits) return false;
+#if defined(NEO98_MOBILE)
+    constexpr unsigned chain = H::DDSCAPS_PRIMARYSURFACE | H::DDSCAPS_FLIP | H::DDSCAPS_FRONTBUFFER | H::DDSCAPS_BACKBUFFER;
+    if (ddhal && (caps & chain) && !(caps & H::DDSCAPS_TEXTURE) && !view.fourcc && !view.slices &&
+        view.bit_count == 32 && !view.depth && unsigned(view.pitch) <= ~0u / unsigned(view.height))
+    {
+        const auto &heap = ddhal->heap;
+        view.session_scanout = (User::ScreenGuestAddress() && view.bits == User::ScreenBits() &&
+                                 bytes <= User::ScreenBytes()) ||
+            (heap.host && fp >= heap.guest && bytes <= heap.bytes && fp - heap.guest <= heap.bytes - bytes &&
+             view.bits == heap.host + (fp - heap.guest));
+    }
+#endif
     view.owner = process_id;
     if (auto *record = HalSurfaceByLcl(lcl))
     {

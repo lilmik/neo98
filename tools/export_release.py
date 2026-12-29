@@ -21,13 +21,16 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-DIRECTORIES = {'src', 'tools', 'sdk', 'fex', 'unicorn', 'platform', 'LICENSES'}
+DIRECTORIES = {'src', 'tools', 'sdk', 'fex', 'unicorn', 'platform', 'LICENSES', 'ios', 'mobile'}
 FILES = {'CMakeLists.txt', 'neo98.py', 'Run.command', 'COPYING', 'README.md',
          'ARCHITECTURE.md', '.gitignore', '.gitattributes', '.coderabbit.yaml',
          'THIRD_PARTY.md', 'NOTICE', 'NOTICE.md', '.github/workflows/release.yml'}
-DOCS = {'docs/BUILDING.md', 'docs/ARM64-APPS.md', 'docs/FREEDOS-BOOT.md'}
-# README screenshots, animations, video companions and icon. Every other image is rejected.
+DOCS = {'docs/BUILDING.md', 'docs/ARM64-APPS.md', 'docs/FREEDOS-BOOT.md',
+        'ios/README.md', 'ios/DEVICE.md', 'ios/TEST-RESULTS.md', 'mobile/README.md'}
+# README images and the project's own iPad icons. Reject all other images.
 IMAGES = {'docs/images/icon.png', 'docs/images/setup.png',
+          'ios/Neo98/Assets.xcassets/AppIcon.appiconset/AppIcon.png',
+          'ios/Neo98/Assets.xcassets/NeoIcon.imageset/NeoIcon.png',
           'docs/images/setup-progress.png', 'docs/images/games.jpg', 'docs/images/seamless.png',
           'docs/images/linux-desktop-apps.gif', 'docs/images/linux-desktop-apps.mp4',
           'docs/images/linux-desktop.png', 'docs/images/linux-seamless.gif',

@@ -12,6 +12,17 @@
 #include <string.h>
 #include "../third_party/unicorn/include/unicorn/unicorn.h"
 #include "jit_memory.h"
+#ifdef NEO98_DEVICE_TESTING
+#include "MobileProfile.h"
+#endif
+
+#ifdef NEO98_MOBILE
+// Static iOS archives are dead-stripped. Reference the patched engine's
+// entry points explicitly so these optimizations cannot silently disappear.
+extern "C" void uc_neo98_budget(uc_engine *, int32_t);
+extern "C" void uc_neo98_budget_hook(uc_engine *, uc_cb_hookcode_t, void *);
+extern "C" uint64_t *uc_neo98_x86_registers(uc_engine *, uint64_t **);
+#endif
 
 namespace X86
 {
@@ -72,6 +83,11 @@ const EngineExtensions &Extensions()
 {
     static const EngineExtensions found = [] {
         EngineExtensions e;
+#ifdef NEO98_MOBILE
+        e.budget = uc_neo98_budget;
+        e.budget_hook = uc_neo98_budget_hook;
+        e.registers = uc_neo98_x86_registers;
+#else
         e.budget = reinterpret_cast<void (*)(uc_engine *, int)>(dlsym(RTLD_DEFAULT, "uc_neo98_budget"));
         e.budget_hook = reinterpret_cast<void (*)(uc_engine *, BudgetCallback, void *)>(
             dlsym(RTLD_DEFAULT, "uc_neo98_budget_hook"));
@@ -82,6 +98,7 @@ const EngineExtensions &Extensions()
 
         if (!e.budget || !e.budget_hook)
             e.budget = nullptr, e.budget_hook = nullptr;
+#endif
         return e;
     }();
     return found;
@@ -449,6 +466,9 @@ class UnicornCpu final : public Cpu
     {
         if (__atomic_exchange_n(&stop_requested, false, __ATOMIC_ACQ_REL))
             return CpuError::Ok;
+#ifdef NEO98_DEVICE_TESTING
+        MobileProfile::Scope time(MobileProfile::engine);
+#endif
         return uc_emu_start(uc, begin, until, 0, instructions);
     }
     void Stop() override { uc_emu_stop(uc); }

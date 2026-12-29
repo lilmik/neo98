@@ -33,8 +33,11 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
 #include <net/route.h>
 #include <sys/sysctl.h>
+#endif
 #endif
 #include <unistd.h>
 #include <atomic>
@@ -545,7 +548,8 @@ class PosixSockets : public NetHost::Sockets
         }
 #endif
         freeifaddrs(list);
-#if defined(__APPLE__)
+#if defined(__APPLE__) && TARGET_OS_OSX
+        // iOS exposes getifaddrs but does not ship the routing table API.
         // The default gateway: the IPv4 route to 0.0.0.0/0 with a gateway, out
         // of the routing table (sysctl NET_RT_FLAGS, RTF_GATEWAY).
         int mib[6] = {CTL_NET, PF_ROUTE, 0, AF_INET, NET_RT_FLAGS, RTF_GATEWAY};

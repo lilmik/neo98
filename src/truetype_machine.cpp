@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The TrueType driver of Win98 as original x86 code. See truetype_machine.h.
 #include "truetype_machine.h"
+#include "win98_ansi.h"
 #include "x86_cpu.h"
 #include "jit_memory.h"
 #include <stdio.h>
@@ -370,7 +371,7 @@ U Serve(const char *name, U esp)
     if (is("GetSystemDefaultLCID"))
         return machine.locale;
     if (is("GetOEMCP"))
-        return machine.chinese_thunks ? 936 : 437;
+        return machine.chinese_thunks ? Win98Ansi::chinesePage : 437;
     if (is("GetCurrentProcessId"))
         return 1;
     if (is("lstrlenA"))
@@ -627,7 +628,7 @@ bool FindEntries(const unsigned char *image, U size, U text, U text_end)
         {
             if (table < text || table > text_end - 4) return false;
             table += 4;
-            machine.locale = 0x804;
+            machine.locale = Win98Ansi::Locale();
             machine.chinese_thunks = true;
         }
     }

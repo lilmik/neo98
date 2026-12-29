@@ -38,6 +38,10 @@ struct Surface
     unsigned fourcc = 0;      // DXT1 to DXT5: rows of 4x4 blocks, pitch is the bytes of one block row
     unsigned r_mask = 0, g_mask = 0, b_mask = 0, a_mask = 0;
     bool indexed = false;         // eight bit palette indices
+    // A session-owned flip-chain lease. The driver synchronizes CPU access
+    // and calls Release before recycling the storage. Never infer this from
+    // the pixel format of an arbitrary application allocation.
+    bool session_scanout = false;
     const unsigned *palette = nullptr;   // 256 entries as 0xFFRRGGBB when indexed, peFlags on top
     bool palette_alpha = false;   // the palette carries alpha (DDRAWIPAL_ALPHA): the top byte is it
     // A bump map (DDPF_BUMPDUDV): du and dv in the red and green masks,
@@ -323,8 +327,8 @@ class Backend
     virtual const char *Name() const = 0;
     // Limit the shared HAL tables to what this provider implements.
     virtual unsigned Limit(Capability, unsigned value) const { return value; }
-    // Whether the GPU samples DXT1 to DXT5 textures as they are; only then
-    // does the driver offer them.
+    // Offer DXT1 to DXT5 only when the backend can sample them, either
+    // directly or after decoding on the GPU at texture upload.
     virtual bool CompressedTextures() const = 0;
     // Whether the GPU samples textures of four signed bytes; only then does
     // the driver offer D3DFMT_Q8W8V8U8.

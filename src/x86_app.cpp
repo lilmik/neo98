@@ -2339,8 +2339,22 @@ Application::~Application()
     FreeHeaps();
     FreeCommonDialog();
     FreeCritical();
+    // A process can exit without calling FreeLibrary on resource-only
+    // modules. Borrowed views still need the mapping table for validation.
+    for (auto &view : datafiles)
+        if (view.handle) FreeDatafileModule(view.handle);
     FreeMappings();
     FreeQuartzRings();
+    // DDRAW16 keeps a surface DC after ReleaseDC for the next GetDC.
+    // At exit retire even a busy DC, without copying back to a dying task.
+    // Shared pixels belong to USER, only staging buffers belong to this DC.
+    for (auto &slot : ddraw_surface_dcs)
+        if (slot.used)
+        {
+            Gdi::DeleteDC(slot.dc);
+            if (!slot.shared) delete[] slot.host;
+            slot = {};
+        }
     // Every block of the session arena this process still holds. The host
     // bytes stay alive as long as another process holds them; see
     //

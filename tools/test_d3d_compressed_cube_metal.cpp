@@ -77,4 +77,5 @@ int main()
     }
     gpu->Release(target.bits,pixels.size()*4);gpu->Release(white.bits,4);
     puts("PASS: 80 compressed texture cases, every face and alpha pixel correct");
+    return 0;
 }

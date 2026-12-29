@@ -369,7 +369,12 @@ void MovePointer()
     // A pending scanout already owns the next frame. Its materialization
     // draws the current cursor after converting the current screen bytes;
     // drawing a patch now would force another full conversion per flip.
-    if (published_deferred) return;
+    if (published_deferred)
+    {
+        // A host-composited pointer may move on an otherwise idle desktop.
+        if (host_direct_presentation) ++frame_serial;
+        return;
+    }
     // Every mode that is not 32 bits in the size of the host frame goes
     // converted into it, a program's as well as a desktop's; the
     // pointer goes with it.

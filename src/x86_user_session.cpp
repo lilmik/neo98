@@ -485,6 +485,40 @@ bool Application::SessionCommitted(unsigned &flags, unsigned &code)
     code = session_committed_code;
     return session_committed;
 }
+void Application::ResetHostSession()
+{
+    for (auto *process : session_processes)
+        if (process) return;
+    // OpenVxDHandle adds an event reference outside the process and global
+    // handle tables. DDHELP leaves its mode-change and DOS-box events with
+    // the driver until Windows shuts down. After the last process (and all
+    // its drivers) has exited, no event may carry over to the next boot.
+    for (auto &event : events)
+        if (event.references) event = Event{};
+    for (auto &head : global_critical_buckets)
+        while (head)
+        {
+            auto *next = head->next;
+            delete head;
+            head = next;
+        }
+    // All CPUs unmapped the critical-section arena. Its chunks can be
+    // reused by the next boot, which starts allocating at the first slot.
+    next_critical_identity = 1;
+    auto *lists = SharedImageLists();
+    for (unsigned i = 0; i < sizeof image_lists / sizeof *image_lists; ++i)
+    {
+        for (auto *image : lists[i].items) delete image;
+        lists[i] = ImageList{};
+    }
+    Gdi::EndSession();
+    ResetSessionArena();
+    session_ending = session_committed = false;
+    session_committed_flags = session_committed_code = 0;
+    dos_mode_boot = false;
+    dos_mode_program[0] = dos_mode_command[0] = 0;
+    SetSessionEndHook(nullptr, nullptr);
+}
 
 // USER hands WM_QUERYENDSESSION and WM_ENDSESSION to
 // BroadcastSystemMessage with the recipients BSM_VXDS, BSM_NETDRIVER,
@@ -934,7 +968,7 @@ void Application::ServeHostRequests()
         host_display_pending = false;
         int width = 0, height = 0, depth = 0;
         RegistryDisplayMode(width, height, depth);
-        ApplyDisplayMode(width, height, depth, 0);
+        ApplyDisplayMode(width, height, depth, 0, true);
     }
     if (host_work_pending)
     {
@@ -1079,7 +1113,7 @@ unsigned Application::ChangeDisplaySettings(unsigned devmode, unsigned flags)
 // CDS_TEST only validates support. A successful mode change sends
 // WM_DISPLAYCHANGE to top-level windows with depth in wParam and dimensions
 // in lParam.
-unsigned Application::ApplyDisplayMode(int width, int height, int depth, unsigned flags)
+unsigned Application::ApplyDisplayMode(int width, int height, int depth, unsigned flags, bool host_resize)
 {
     if (!User::ScreenModeSupported(width, height, depth)) return ChangeBadMode;
     if (flags & ChangeTest) return ChangeSuccessful;
@@ -1117,7 +1151,7 @@ unsigned Application::ApplyDisplayMode(int width, int height, int depth, unsigne
         return ChangeFailed;
     }
     DriverTrace("display mode", unsigned(width) << 16 | unsigned(height));
-    RepositionTopLevel(old_monitor, old_work, (flags & ChangeFullScreen) != 0);
+    RepositionTopLevel(old_monitor, old_work, (flags & ChangeFullScreen) != 0, host_resize);
     // hands WM_DISPLAYCHANGE to the recipient walk with the
     // kind 1, and Windows 98 sends that kind without a reply
     // wait (27B6..27CC), the way SendNotifyMessage does: a window of the
@@ -1145,7 +1179,7 @@ unsigned Application::ApplyDisplayMode(int width, int height, int depth, unsigne
 // has no counterpart of, so every window starts in mode 0; the monitor
 // handle at +54h does not exist here.
 void Application::RepositionTopLevel(const Win98DisplayReposition::Rect &old_monitor,
-                                     const Win98DisplayReposition::Rect &old_work, bool full_screen)
+                                     const Win98DisplayReposition::Rect &old_work, bool full_screen, bool host_resize)
 {
     namespace R = Win98DisplayReposition;
     const auto &settings = User::SystemSettings();
@@ -1165,12 +1199,23 @@ void Application::RepositionTopLevel(const Win98DisplayReposition::Rect &old_mon
         if (!User::IsWindow(hwnd) || hwnd == User::GetDesktopWindow()) continue;
         const unsigned style = User::Style(hwnd), extended = User::ExtendedStyle(hwnd);
         if (extended & 0x80) continue; // WS_EX_TOOLWINDOW,
+        auto on_old_monitor = [&](const R::Rect &rect) {
+            if (R::MonitorOf(rect, &old_monitor, 1, virtual_width, virtual_height) != -1) return true;
+            // USER normally skips rectangles as large as the new virtual
+            // screen. Rotating the host can shrink both axes, so even the
+            // old work area fails that test. Keep captioned, resizable
+            // windows (including their restore rectangles) on the panel.
+            // Leave guest mode switches and borderless full-screen apps alone.
+            R::Rect overlap;
+            return host_resize && !full_screen && (style & 0x00c40000) == 0x00c40000 &&
+                R::Intersect(overlap, rect, old_monitor);
+        };
         unsigned mode = R::MoveScaled;
         Gdi::RECT saved = {};
         if ((style & 0x21000000) && User::NormalWindowRect(hwnd, &saved))
         {
             const R::Rect normal{saved.left, saved.top, saved.right, saved.bottom};
-            if (R::MonitorOf(normal, &old_monitor, 1, virtual_width, virtual_height) != -1)
+            if (on_old_monitor(normal))
             {
                 const R::Rect placed = R::Place(normal, old_monitor, old_work, new_monitor, new_work, full_screen, mode, style);
                 User::SetNormalWindowRect(hwnd, Gdi::RECT{placed.left, placed.top, placed.right, placed.bottom});
@@ -1186,7 +1231,7 @@ void Application::RepositionTopLevel(const Win98DisplayReposition::Rect &old_mon
             const int cx = units * int(SystemMetric(5)), cy = units * int(SystemMetric(6));
             probe = {probe.left + cx, probe.top + cy, probe.right - cx, probe.bottom - cy};
         }
-        if (R::MonitorOf(probe, &old_monitor, 1, virtual_width, virtual_height) == -1) continue;
+        if (!on_old_monitor(probe)) continue;
         if ((style & 0x01000000) && R::W(old_work.right - old_work.left) <= R::W(window.right - window.left) &&
             R::W(old_work.bottom - old_work.top) <= R::W(window.bottom - window.top))
             mode = R::MoveWithWork;

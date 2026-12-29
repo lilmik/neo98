@@ -46,6 +46,16 @@ int main()
         std::vector<unsigned char> got(s.pitch * height + 2, 0xa5), expected=got;
         s.bits=got.data()+1; HostSurfacePixels::FromBgra(s,input.data());
         s.bits=expected.data()+1; Reference(s,input.data()); assert(got==expected);
+        // The iPad presenter can borrow rows aligned more strictly than
+        // the guest or the extent of the picture. Ignore all padding.
+        const int aligned = (width + 63) & ~63;
+        std::vector<unsigned> rows(aligned * height, 0xbadf00du);
+        for (int y=0; y<height; ++y)
+            std::memcpy(rows.data()+y*aligned, input.data()+y*width, width*sizeof(unsigned));
+        std::memset(got.data(), 0xa5, got.size());
+        s.bits=got.data()+1;
+        HostSurfacePixels::FromBgra(s,rows.data(),aligned);
+        assert(got==expected);
         const bool standard = f.bits==32 && f.r==0xff0000 && f.g==0xff00 && f.b==0xff;
         assert(HostSurfacePixels::Bgra32(s)==standard);
         if (standard)
@@ -55,6 +65,11 @@ int main()
             assert(uploaded.front()==0x11223344 && uploaded.back()==0x11223344 && got==expected);
             for (size_t i=0; i<input.size(); ++i)
                 assert(uploaded[i+1]==(input[i] | (f.a ? 0u : 0xff000000u)));
+            std::memset(rows.data(), 0x5a, rows.size()*sizeof(unsigned));
+            HostSurfacePixels::UploadBgra32(s,rows.data(),aligned);
+            for (int y=0; y<height; ++y)
+                for (int x=0; x<aligned; ++x)
+                    assert(rows[y*aligned+x] == (x<width ? uploaded[1+y*width+x] : 0x5a5a5a5au));
             s.color_key=true; assert(!HostSurfacePixels::Bgra32(s)); s.color_key=false;
             s.bump=true; assert(!HostSurfacePixels::Bgra32(s)); s.bump=false;
             s.indexed=true; assert(!HostSurfacePixels::Bgra32(s)); s.indexed=false;

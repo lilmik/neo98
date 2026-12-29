@@ -455,10 +455,43 @@ unsigned Application::KernelOrdinalApi(unsigned ordinal, const unsigned *a)
             {
                 const unsigned far = Read32(block + 4);
                 const unsigned table = far >> 16 ? Win16Linear(far >> 16, far & 0xffff) : 0;
-                if (table && virtual_memory.Access(ls ? a[0] : table, 4, true))
+                if (ls && table && virtual_memory.Access(a[0], 4, true))
                 {
-                    Write32(ls ? a[0] : table, ls ? table : a[0]);
+                    Write32(a[0], table);
                     return 1;
+                }
+                // In a hosted process IMM.DLL has already run LibMain by
+                // the time the SL table is available. Replay its data-segment
+                // registration through the guest thunk. Otherwise IMM32 has
+                // no base for the IME list when a text service first asks
+                // ImmGetIMEFileNameA about the current keyboard layout.
+                // Entry 51 belongs to the 0x1924f4 interface checked above.
+                constexpr unsigned registerData = 51, slArgument = 0x16;
+                if (!ls && table && virtual_memory.Access(table, 4, true) &&
+                    virtual_memory.Access(a[0], (registerData + 1) * 4, false))
+                {
+                    const unsigned instance = Win16HostedInstance(module);
+                    const unsigned init = Read32(a[0] + registerData * 4);
+                    if (instance && Win16Linear(instance, 0) && init && virtual_memory.Access(init, 1, false))
+                    {
+                        // Win16SlThunk passes the first argument at EBX+16h.
+                        // The SL stub maps and releases this 16:16 pointer.
+                        if (const unsigned frame = Allocate(slArgument + 4))
+                        {
+                            Write32(frame + slArgument, instance << 16);
+                            CallRegisters registers;
+                            registers.ebx = frame;
+                            registers.frame = true;
+                            const unsigned result = Call(init, nullptr, 0, &registers);
+                            Free(frame);
+                            if (state == Failed || state == Exited) return 0;
+                            if ((result & 0xffff) && (registers.ecx & 255) == 4)
+                            {
+                                Write32(table, a[0]);
+                                return 1;
+                            }
+                        }
+                    }
                 }
             }
             if (module)

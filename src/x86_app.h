@@ -661,6 +661,7 @@ private:
     void DropSessionBlocksIn(unsigned base, unsigned size);
     void ReleaseSessionSectionsIn(unsigned base, unsigned size);
     void FreeSessionBlocks();
+    static void ResetSessionArena();
     unsigned process_database = 0;
     bool InitializeProcessDatabase();
     unsigned ReserveSessionHeap(unsigned pages);
@@ -1580,7 +1581,7 @@ private:
     //
     void InstallScreenLease();
     bool DisplayModeOf(unsigned devmode, int &width, int &height, int &depth, bool test);
-    unsigned ApplyDisplayMode(int width, int height, int depth, unsigned flags);
+    unsigned ApplyDisplayMode(int width, int height, int depth, unsigned flags, bool host_resize = false);
     // USER: the flags CDS_TEST, CDS_UPDATEREGISTRY and CDS_NORESET
     // around the change, and a null DEVMODE for the registry mode.
     unsigned ChangeDisplaySettings(unsigned devmode, unsigned flags);
@@ -1607,7 +1608,7 @@ private:
     unsigned char *host_desktop_mask = nullptr;
     // USER after a mode change, src/x86_user_session.cpp.
     void RepositionTopLevel(const Win98DisplayReposition::Rect &old_monitor, const Win98DisplayReposition::Rect &old_work,
-                            bool full_screen);
+                            bool full_screen, bool host_resize);
     // src/x86_gdi_imports.cpp: the remaining imported GDI32 exports.
     unsigned GdiImportsApi(ApiName, const unsigned *);
     unsigned GdiPathsApi(ApiName, const unsigned *);
@@ -4591,6 +4592,10 @@ public:
     // True once an ExitWindowsEx has its WM_QUERYENDSESSION answered yes and
     // is sending WM_ENDSESSION; flags and code are the ones the hook gets.
     static bool SessionCommitted(unsigned &flags, unsigned &code);
+    // Host teardown only. Close published handles while the last process
+    // can still release their backing objects, then reset after its exit.
+    void CloseSessionHandles();
+    static void ResetHostSession();
     // Restart in MS-DOS mode (a PIF set to MS-DOS mode, flPrgInit 8): Windows
     // ends its session the way ExitWindowsExec does, with USER's code
     // EW_EXITANDEXECAPP, and the program runs in DOS without Windows. The
@@ -4637,6 +4642,7 @@ public:
     unsigned ThreadEip(unsigned index); // EIP of a thread, live or from its saved context
     // Any thread of this process or of a live descendant is runnable.
     bool SystemRunnable();
+    unsigned IdleWaitMicroseconds(unsigned limit);
     bool AnyRunnableExcept(const Application *app, unsigned thread);
     void ComposeIfQuiet();
     bool ComposeQuiet();

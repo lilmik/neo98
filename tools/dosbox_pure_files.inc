@@ -573,7 +573,9 @@ bool LfnNext(LfnSearch& s, PhysPt at)
 	return false;
 }
 
-void LfnFail(Bit16u code) { reg_ax = code; CALLBACK_SCF(true); }
+// COMMAND.COM asks AH=59h for the extended error after probing an exact
+// DIR argument with AX=713Bh. A stale error makes it reject ordinary files.
+void LfnFail(Bit16u code) { DOS_SetError(code); reg_ax = code; CALLBACK_SCF(true); }
 void LfnFailDos() { LfnFail(dos.errorcode ? dos.errorcode : DOSERR_FILE_NOT_FOUND); }
 void LfnDone() { CALLBACK_SCF(false); }
 

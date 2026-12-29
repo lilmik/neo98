@@ -1,0 +1,589 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:neo98_mobile/desktop.dart';
+import 'package:neo98_mobile/main.dart';
+import 'package:neo98_mobile/runtime.dart';
+
+class FakePort implements RuntimePort {
+  final List<MethodCall> calls = [];
+  final Map<String, Object> state = {
+    'machines': [
+      {
+        'id': 'one',
+        'language': 'CN',
+        'bytes': 855638016,
+        'title': 'Win98SE-zh-CN'
+      }
+    ],
+    'panel': [2360, 1640],
+    'resolution': '800 × 600',
+    'active': '',
+    'programs': ['notepad', 'dos', 'excel'],
+    'texture': -1,
+    'width': 0,
+    'height': 0,
+    'ready': false,
+    'paused': false,
+    'stopped': '',
+    'window': '',
+  };
+  Future<void> Function(String, Object?)? callback;
+  Completer<Object?>? importing;
+  @override
+  void listen(Future<void> Function(String, Object?)? listener) {
+    callback = listener;
+  }
+
+  List<Object?> args(String name) => [
+        for (final call in calls)
+          if (call.method == name) call.arguments
+      ];
+  @override
+  Future<Object?> call(String method, [Object? arguments]) async {
+    calls.add(MethodCall(method, arguments));
+    switch (method) {
+      case 'resolution':
+        state['resolution'] = arguments!;
+      case 'start':
+        final params = arguments as Map;
+        state.addAll({
+          'active': params['id'],
+          'startupProgram': params['program'] ?? state['startupProgram'] ?? '',
+          'width': params['width'],
+          'height': params['height'],
+          'texture': 0,
+          'ready': true,
+          'stopped': '',
+          'paused': false
+        });
+      case 'pause':
+        state['paused'] = arguments!;
+      case 'import':
+        return (importing = Completer<Object?>()).future;
+      case 'cancelImport':
+        importing?.complete(null);
+      case 'remove':
+        state['machines'] = [];
+    }
+    return state;
+  }
+}
+
+Future<FakePort> show(WidgetTester tester,
+    {bool desktop = false, Size? size, FakePort? fake}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size ?? const Size(1180, 820);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final port = fake ?? FakePort();
+  await tester.pumpWidget(Neo98App(model: RuntimeModel(port)));
+  await tester.pumpAndSettle();
+  if (desktop) {
+    await tester.tap(find.text('启动 Windows'));
+    await tester.pumpAndSettle();
+  }
+  return port;
+}
+
+void main() {
+  test('half-width input supports DOS paths, redirection and formulas', () {
+    expect(halfWidthInput('ｄｉｒ　Ｃ：、目录、文件。txt》Ｃ：、a。txt'),
+        r'dir C:\目录\文件.txt>C:\a.txt');
+    expect(halfWidthInput('＝ＳＵＭ（Ａ１：Ａ２）'), '=SUM(A1:A2)');
+    expect(halfWidthInput(r'C:\WINDOWS\CALC.EXE'), r'C:\WINDOWS\CALC.EXE');
+  });
+
+  testWidgets('a held toolbar tap still opens the keyboard and program list',
+      (t) async {
+    await show(t, desktop: true);
+    await t.longPress(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    await t.longPress(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    expect(find.text('记事本'), findsOneWidget);
+  });
+
+  testWidgets('text editors preserve punctuation until half-width is selected',
+      (t) async {
+    final port = await show(t, desktop: true);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    Future<void> enter(String text) async {
+      t.testTextInput.updateEditingValue(TextEditingValue(
+          text: '\u200b$text',
+          selection: TextSelection.collapsed(offset: text.length + 1)));
+      await t.pump();
+    }
+
+    await enter('中文。');
+    await t.tap(find.text('半角'));
+    await t.pump();
+    await enter('中文。Ｃ：、a。txt');
+    expect(port.args('text'), ['中文。', r'C:\a.txt']);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    await port.callback!(
+        'frame', {'width': 800, 'height': 600, 'halfWidth': true});
+    await t.pump();
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    await enter('ｖｅｒ》ｃ：、a。txt');
+    expect(port.args('text').last, r'ver>c:\a.txt');
+  });
+
+  test('iPad resolutions are bounded, proportional and distinct', () {
+    const pad = Size(2360, 1640);
+    expect(Resolution.supported(pad).map((r) => r.size(pad)), const [
+      Size(800, 600),
+      Size(1024, 768),
+      Size(1180, 820),
+      Size(1888, 1312),
+      pad
+    ]);
+    expect(Resolution.supported(const Size(800, 600)),
+        [Resolution.scaled, Resolution.native]);
+    for (final panel in const [
+      Size(2048, 1536),
+      Size(2388, 1668),
+      Size(2796, 1290),
+      Size(2732, 2048)
+    ]) {
+      final modes = Resolution.supported(panel);
+      expect(modes.map((r) => r.size(panel)).toSet().length, modes.length);
+      expect(modes.last.size(panel), panel);
+      for (final ratio in [Resolution.half, Resolution.scaled]) {
+        final s = ratio.size(panel);
+        expect(s.aspectRatio, closeTo(panel.aspectRatio, .002));
+      }
+    }
+  });
+
+  testWidgets('an iPad starts at half width and keeps the desktop on rotation',
+      (t) async {
+    final port = FakePort();
+    port.state['resolution'] = '';
+    await show(t, desktop: true, size: const Size(820, 1180), fake: port);
+    final boot = port.args('start').single as Map;
+    expect([boot['width'], boot['height']], [820, 615]);
+    expect(t.getSize(find.byType(Texture)), const Size(820, 615));
+    final top = t.getTopLeft(find.byType(Texture));
+    expect(top.dx, 0);
+    expect(top.dy, 0);
+    t.view.physicalSize = const Size(1180, 820);
+    await t.pumpAndSettle();
+    expect(port.args('resize'), [
+      [1180, 820]
+    ]);
+    await port.callback!('frame', {'width': 1180, 'height': 820});
+    await t.pumpAndSettle();
+    t.view.physicalSize = const Size(820, 1180);
+    await t.pumpAndSettle();
+    expect(port.args('resize').last, [820, 615]);
+    expect(port.args('start'), hasLength(1));
+  });
+
+  testWidgets('a stopped guest powers on from either screen and can reboot',
+      (t) async {
+    final port = await show(t, desktop: true);
+    Future<void> shutdown() async {
+      await port.callback!('stopped', 'Windows 已关闭');
+      await t.pumpAndSettle();
+      expect(find.text('开机'), findsOneWidget);
+      expect(find.byType(Texture), findsNothing);
+    }
+
+    await shutdown();
+    await t.tap(find.text('开机'));
+    await t.pumpAndSettle();
+    expect(port.args('start'), hasLength(2));
+    expect(find.byType(Texture), findsOneWidget);
+    await shutdown();
+    await t.tap(find.text('返回系统库'));
+    await t.pumpAndSettle();
+    expect(find.text('已关机'), findsOneWidget);
+    await t.tap(find.text('800 × 600'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('1024 × 768'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('开机'));
+    await t.pumpAndSettle();
+    expect((port.args('start').last as Map)['width'], 1024);
+    await port.callback!('reboot', '正在重新启动 Windows');
+    await t.pumpAndSettle();
+    expect(port.args('start'), hasLength(4));
+    expect(find.byType(Texture), findsOneWidget);
+    expect(find.text('开机'), findsNothing);
+  });
+
+  testWidgets('library selects an actual guest mode, keeps a paused machine',
+      (t) async {
+    final port = await show(t);
+    expect(find.textContaining('816 MB'), findsOneWidget);
+    await t.tap(find.text('800 × 600'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('1888 × 1312（80%）'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('启动 Windows'));
+    await t.pumpAndSettle();
+    final args = port.args('start').single as Map;
+    expect([args['width'], args['height']], [1888, 1312]);
+    expect(t.widget<Texture>(find.byType(Texture)).textureId, 0);
+    await t.tap(find.byTooltip('系统库'));
+    await t.pumpAndSettle();
+    expect(port.args('pause'), [true]);
+    expect(find.text('已暂停'), findsOneWidget);
+    await t.tap(find.text('返回桌面'));
+    await t.pumpAndSettle();
+    expect(port.args('start').length, 2);
+    await t.tap(find.byTooltip('全屏'));
+    await t.pumpAndSettle();
+    expect(t.getSize(find.byType(Texture)), const Size(1180, 820));
+    final restore = find.byTooltip('退出全屏');
+    final before = t.getCenter(restore);
+    await t.drag(restore, const Offset(-160, 100));
+    await t.pumpAndSettle();
+    expect(t.getCenter(restore).dx, lessThan(before.dx - 100));
+    expect(port.args('pointer'), isEmpty);
+    await t.tap(find.byTooltip('退出全屏'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('键盘'), findsOneWidget);
+  });
+
+  testWidgets('import progress and cancellation keep library intact',
+      (t) async {
+    final port = FakePort();
+    port.state['machines'] = [];
+    await show(t, fake: port, size: const Size(360, 760));
+    await t.tap(find.text('导入系统包'));
+    await t.pump();
+    await port.callback!('progress', .4);
+    await t.pump();
+    expect(find.textContaining('40%'), findsOneWidget);
+    await t.tap(find.text('取消'));
+    await t.pumpAndSettle();
+    expect(port.args('cancelImport').length, 1);
+    expect(find.textContaining('40%'), findsNothing);
+    expect(find.text('启动 Windows'), findsNothing);
+  });
+
+  testWidgets('program groups only show applications found in the active drive',
+      (t) async {
+    final port = await show(t, desktop: true);
+    await t.tap(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    expect(find.text('MS-DOS 方式'), findsOneWidget);
+    expect(find.text('3DMark2000'), findsNothing);
+    expect(find.text('浏览器'), findsNothing);
+    await t.tap(find.text('Office XP'));
+    await t.pumpAndSettle();
+    expect(find.text('Word'), findsNothing);
+    await t.tap(find.text('Excel'));
+    await t.pumpAndSettle();
+    expect(port.args('program'), ['excel']);
+  });
+
+  testWidgets('status-bar tap cannot close a new iPad sheet', (t) async {
+    t.view.padding = const FakeViewPadding(top: 32);
+    addTearDown(t.view.resetPadding);
+    await show(t, desktop: true);
+    await t.tap(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    await t.tapAt(Offset.zero);
+    await t.pumpAndSettle();
+    expect(find.text('MS-DOS 方式'), findsOneWidget);
+    await t.tapAt(const Offset(50, 100));
+    await t.pumpAndSettle();
+    expect(find.text('MS-DOS 方式'), findsNothing);
+  },
+      variant:
+          const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS}));
+
+  testWidgets('only a game drive can launch Elemental Arts from the library',
+      (t) async {
+    final port = FakePort();
+    port.state['machines'] = [
+      ...(port.state['machines'] as List),
+      {
+        'id': 'game',
+        'title': '魔法少年',
+        'language': 'CN',
+        'bytes': 780000000,
+        'elementalArts': true,
+      }
+    ];
+    await show(t, fake: port);
+    expect(find.text('启动魔法少年'), findsOneWidget);
+    await t.tap(find.text('启动魔法少年'));
+    await t.pumpAndSettle();
+    final args = port.args('start').single as Map;
+    expect(args['id'], 'game');
+    expect(args['program'], 'elemarts');
+    expect(args['programs']['elemarts'], 'Elemarts/FT.exe');
+    expect(find.byTooltip('打开程序'), findsNothing);
+    for (final label in ['←', '↑', '↓', '→', 'Esc', '确认']) {
+      await t.tap(find.text(label));
+      await t.pump();
+    }
+    expect(port.args('key'), [
+      for (final vk in [37, 38, 40, 39, 27, 13]) [vk, 0]
+    ]);
+    await t.tap(find.byTooltip('系统库'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('返回游戏'));
+    await t.pumpAndSettle();
+    expect(find.text('确认'), findsOneWidget);
+    t.view.physicalSize = const Size(320, 568);
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  });
+
+  for (final size in [const Size(820, 1180), const Size(430, 932)]) {
+    testWidgets('portrait arrows form an aligned inverted T at $size',
+        (t) async {
+      final port = await show(t, desktop: true, size: size);
+      Rect cap(String label) =>
+          t.getRect(find.bySemanticsIdentifier('desktop.key.$label'));
+      final up = cap('38'),
+          down = cap('40'),
+          left = cap('37'),
+          right = cap('39');
+      expect(up.center.dx, closeTo(down.center.dx, .01));
+      expect(up.bottom, lessThanOrEqualTo(down.top + .01));
+      expect(left.center.dy, closeTo(down.center.dy, .01));
+      expect(right.center.dy, closeTo(down.center.dy, .01));
+      expect(
+          left.center.dx + right.center.dx, closeTo(2 * down.center.dx, .01));
+      for (final key in [left, right, up]) {
+        expect(key.width, closeTo(down.width, .01));
+      }
+      for (final arrow in ['↑', '←', '↓', '→']) {
+        await t.tap(find.text(arrow));
+        await t.pump();
+      }
+      expect(port.args('key'), [
+        [38, 0],
+        [37, 0],
+        [40, 0],
+        [39, 0]
+      ]);
+    });
+  }
+
+  testWidgets(
+      'portrait puts the display against the safe top and sends PC keys',
+      (t) async {
+    t.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+    addTearDown(t.view.resetPadding);
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final picture = find.byType(Texture);
+    final pad = find.byKey(const ValueKey('trackpad'));
+    expect(
+        (t.getTopLeft(picture) - const Offset(0, 24)).distance, lessThan(.001));
+    expect(t.getSize(picture).height, closeTo(615, .001));
+    expect(t.getTopLeft(find.byTooltip('系统库')).dy, greaterThanOrEqualTo(639));
+    expect(t.getTopLeft(pad).dx,
+        greaterThan(t.getTopRight(find.text('Enter')).dx));
+    expect(t.getCenter(find.text('左键')).dx,
+        lessThan(t.getCenter(find.text('右键')).dx));
+    for (final label in [
+      'Ctrl',
+      'Alt',
+      'Del',
+      'Shift',
+      ':',
+      'Caps',
+      'N',
+      'Caps',
+      'F12',
+      'Enter'
+    ]) {
+      await t.tap(find.text(label));
+      await t.pump();
+    }
+    expect(port.args('key'), [
+      [46, 6],
+      [186, 1],
+      [78, 1],
+      [123, 0],
+      [13, 0]
+    ]);
+    await port.callback!(
+        'frame', {'width': 640, 'height': 400, 'halfWidth': true});
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(picture).dy, closeTo(24, .001));
+    expect(t.getSize(picture).aspectRatio, closeTo(1.6, .001));
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(pad, findsNothing);
+    expect(find.byType(TextField), findsOneWidget);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(pad, findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+      'trackpad keeps relative motion, clicks, held drags and releases on rotation',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final pad = find.byKey(const ValueKey('trackpad'));
+    await t.tap(pad);
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(find.text('右键'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('trackpad'), [
+      [0, 0, 1],
+      [0, 0, 0],
+      [0, 0, 2],
+      [0, 0, 0]
+    ]);
+    final left = await t.startGesture(t.getCenter(find.text('左键')), pointer: 5);
+    final move = await t.startGesture(t.getCenter(pad), pointer: 6);
+    await move.moveBy(const Offset(20, -7));
+    await move.up();
+    expect((port.args('trackpad').last as List).last, 1);
+    expect((port.args('trackpad').last as List)[0], greaterThan(0));
+    expect((port.args('trackpad').last as List)[1], lessThan(0));
+    await t.pump(const Duration(milliseconds: 100));
+    await left.up();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('trackpad').last, [0, 0, 0]);
+    final right =
+        await t.startGesture(t.getCenter(find.text('右键')), pointer: 7);
+    t.view.physicalSize = const Size(1180, 820);
+    await t.pumpAndSettle();
+    await right.up();
+    expect(port.args('trackpad').last, [0, 0, 0]);
+    expect(pad, findsNothing);
+    expect(port.args('start'), hasLength(1));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a narrow window and rotation keep the same live texture',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(375, 667));
+    final picture = find.byType(Texture);
+    expect(t.getSize(picture).aspectRatio, closeTo(4 / 3, .001));
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(find.text('Esc'), findsOneWidget);
+    t.view.physicalSize = const Size(667, 375);
+    t.view.viewInsets = const FakeViewPadding(bottom: 176);
+    addTearDown(t.view.resetViewInsets);
+    await t.pumpAndSettle();
+    expect(t.getSize(picture).height, greaterThan(0));
+    expect(t.getSize(picture).aspectRatio, closeTo(4 / 3, .001));
+    await t.tap(find.byTooltip('键盘'));
+    t.view.resetViewInsets();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('全屏'));
+    await t.pumpAndSettle();
+    expect(t.getSize(picture), const Size(500, 375));
+    expect(port.args('start'), hasLength(1));
+    expect(port.args('pointer'), isEmpty);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a hardware keyboard sends shortcuts without duplicate key-up',
+      (t) async {
+    final port = await show(t, desktop: true);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.f4);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+    expect(port.args('key'), [
+      [115, 4],
+      [38, 0]
+    ]);
+    expect(port.args('text'), ['a']);
+    await t.tap(find.byTooltip('暂停'));
+    await t.pumpAndSettle();
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    expect(port.args('key'), hasLength(2));
+  });
+
+  testWidgets('iOS cumulative snapshots, IME composition, repeat and backspace',
+      (t) async {
+    final port = await show(t, desktop: true);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    Future<void> input(String text, {bool composing = false}) async {
+      t.testTextInput.updateEditingValue(TextEditingValue(
+        text: '\u200b$text',
+        selection: TextSelection.collapsed(offset: text.length + 1),
+        composing: composing
+            ? TextRange(start: 1, end: text.length + 1)
+            : TextRange.empty,
+      ));
+      await t.pump();
+    }
+
+    await input('jian', composing: true);
+    expect(port.args('text'), isEmpty);
+    await input('简体中文');
+    await input('简体中文9');
+    await input('简体中文98');
+    await input('简体中文98');
+    expect(port.args('text'), ['简体中文', '9', '8']);
+    await input('简体中文9');
+    await input('简体中文99\n');
+    await t.tap(find.text('Ctrl'));
+    await t.pump();
+    await input('简体中文99\ns');
+    expect(port.args('text').join(), '简体中文989');
+    expect(port.args('key'), [
+      [8, 0],
+      [13, 0],
+      [83, 2]
+    ]);
+  });
+
+  testWidgets('letterboxing, tap, right click, drag, pinch and DOS mode switch',
+      (t) async {
+    final port = await show(t, desktop: true);
+    final texture = find.byType(Texture);
+    final rect = t.getRect(texture);
+    await t.tapAt(Offset(15, rect.center.dy));
+    expect(port.args('pointer'), isEmpty);
+    await t.tapAt(rect.center);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('pointer'), [
+      [400, 300, 0],
+      [400, 300, 1],
+      [400, 300, 0]
+    ]);
+    await t.longPressAt(rect.center);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('pointer').sublist(3), [
+      [400, 300, 0],
+      [400, 300, 2],
+      [400, 300, 0]
+    ]);
+    await t.dragFrom(rect.center, const Offset(100, 50));
+    expect((port.args('pointer').last as List).last, 0);
+    final first =
+        await t.startGesture(rect.center - const Offset(60, 0), pointer: 1);
+    final second =
+        await t.startGesture(rect.center + const Offset(60, 0), pointer: 2);
+    await first.moveBy(const Offset(-60, 0));
+    await second.moveBy(const Offset(60, 0));
+    await t.pump();
+    expect(t.getSize(texture).width, closeTo(rect.width * 2, .01));
+    await first.up();
+    await second.up();
+    await port.callback!(
+        'frame', {'width': 640, 'height': 400, 'window': 'tty|0|0|DOS'});
+    await t.pump();
+    expect(t.getSize(texture).aspectRatio, closeTo(1.6, .001));
+    expect(t.getSize(texture).width, lessThanOrEqualTo(1180));
+  });
+}

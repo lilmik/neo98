@@ -40,7 +40,7 @@ struct Bridge {
     void Unported(const char *) { error = 0xdead; }
     U Scratch(U bytes) { scratch_used = bytes; return 0x120000 + memory_size - 0x1000; }
     void FreeScratch(U) {}
-    void Case(bool lower, U from, U bytes, U to, U room) { Win98CharacterCase::KernelCase(*this, 0x409, lower, from, bytes, to, room); }
+    U Case(bool lower, U from, U bytes, U to, U room) { return Win98CharacterCase::KernelCase(*this, 0x409, lower, from, bytes, to, room); }
 };
 extern "C" U lcmap_general(const unsigned char *table, unsigned char *memory, U memory_size, U synthetic_index,
                            const unsigned char *synthetic, const U *a, U *error)

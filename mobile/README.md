@@ -1,0 +1,56 @@
+# Neo98 移动界面
+
+这一目录是独立的 Flutter 应用。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。当前能实际运行 Windows 程序的平台为 [iOS 和 iPadOS](../ios/README.md)。Android、鸿蒙尚未接入原生运行层。
+
+## 本地验证
+
+在 `mobile` 目录运行下列命令。界面测试可以独立运行，无需 Windows 系统文件。
+
+```sh
+flutter pub get
+flutter analyze
+flutter test --reporter expanded
+```
+
+[main.dart](lib/main.dart) 负责启动和主题。[library.dart](lib/library.dart) 展示系统库和显示设置。[desktop.dart](lib/desktop.dart) 将平台纹理放入 Flutter 布局，处理鼠标、触摸、缩放与文字输入。[runtime.dart](lib/runtime.dart) 定义运行状态、程序相对路径和平台接口。`mobile/ios/Flutter/AppFrameworkInfo.plist` 是 Flutter 构建输入，运行项目位于 [ios/Neo98.xcodeproj](../ios/Neo98.xcodeproj)。
+
+## 接入一个平台
+
+宿主实现 `org.neo98/mobile` 双向 MethodChannel，采用 Flutter 默认的 StandardMethodCodec。要替换传输方式，可以把新的 `RuntimePort` 注入 `RuntimeModel`。界面不读取宿主文件，不调用 UIKit。Windows 画面由宿主注册成 Flutter 纹理，通道只传控制信息与元数据。
+
+| Flutter 调用 | 参数 | 宿主行为和返回值 |
+| --- | --- | --- |
+| `state` | 无 | 返回完整状态 |
+| `import` | 无 | 选择系统 ZIP，后台恢复、校验，成功返回状态，取消返回 null |
+| `cancelImport` | 无 | 取消正在恢复的任务，清理未完成的副本 |
+| `remove` | 系统 ID | 只允许移除未运行的副本，返回状态 |
+| `resolution` | `Resolution.key` | 保存下一次启动的桌面尺寸选项 |
+| `resize` | `[width, height]` | 在 Windows 线程调整活动桌面。独占模式下缓存最新尺寸，返回桌面后应用 |
+| `start` | `id`、`width`、`height`、`programs` 和可选的 `program` | 启动系统或返回已有会话，返回状态。`programs` 将程序 ID 映射到 C 盘内的相对路径。宿主校验 `program` 指定的启动程序 |
+| `pause` | bool | 暂停或恢复。宿主另行处理前后台切换 |
+| `program` | 程序 ID | 按已验证的 ID 启动应用 |
+| `pointer` | `[x, y, buttons]` | Windows 像素坐标和鼠标键掩码，左键为 1，右键为 2，释放为 0 |
+| `trackpad` | `[dx, dy, buttons]` | 从 Windows 当前指针位置起算的相对位移。按键掩码同上，合并移动事件时累加位移，保留每次按下和释放 |
+| `key` | `[vk, flags]` | 虚拟键按下并释放，Shift、Ctrl、Alt 的掩码依次为 1、2、4 |
+| `text` | String | 按顺序传递已提交的文字。换行由 Dart 拆为 `key(13)` |
+
+完整状态中，`machines` 是 `id, title, language, bytes` 记录列表，`panel` 是按长、短边排列的屏幕物理像素，`resolution` 是设置键。`active` 是当前挂载的系统 ID，空字符串表示尚未挂载。`programs` 只列出当前系统中存在的程序 ID。`texture` 是平台注册的整数纹理 ID，未注册时为 −1。`width` 和 `height` 是实际画面像素。`paused`、`ready`、`halfWidth` 为布尔值，`stopped` 是结束原因字符串，`window` 供测试探针使用。
+
+50% 档在 iPad 上根据方向调整桌面。横屏使用面板长、短边的一半，竖屏宽度取短边的一半并按 4∶3 取整。画面贴在状态栏下方，占满可用宽度。触摸坐标始终取自当前已发布的图像尺寸。固定档和基准测试维持启动尺寸。
+
+[竖屏键盘与触控板](lib/portrait_controls.dart) 和触摸屏共用同一会话。系统库按机器的 `elementalArts` 字段提供可选的游戏入口。`startupProgram` 标识当前会话直接启动的程序。显示路径由宿主统一选择。
+
+宿主异步发送以下事件。
+
+- `progress` 传入 0 到 1 的导入进度。
+- `frame` 传入 `width`、`height`、`halfWidth` 和可选 `window`。元数据变化时才需要发送。新帧通过平台纹理的可用通知交给 Flutter。
+- `ready` 表示 Windows 外壳或指定启动程序已经可以接受输入。
+- `stopped` 传入可向用户显示的结束原因。关机后注销原纹理并保留系统 ID。点“开机”会为同一套系统重新发送 `start`。
+- `reboot` 表示 Windows 申请重新启动。宿主完成旧会话的清理和写回后再发送，Flutter 自动启动当前系统。旧会话的异步帧应被忽略。
+
+## 移植时需要验证的部分
+
+1. 为目标系统准备 Flutter 宿主、文件选择器、应用私有目录、显示尺寸和生命周期处理。导入时先在临时目录校验文件，最后原子迁移。原始 ZIP 保持不变。
+2. 交叉编译 C++ 运行层。将用户输入、C 盘、注册表和 Windows 调度绑定到同一个系统线程。现有入口见 [Mobile.h](../ios/runtime/Mobile.h)。头文件和构建脚本目前含 Apple 平台条件，移植时需要适配。
+3. 实现目标图形、纹理和音频输出。可评估复用仓库 Linux 端的 Vulkan 后端。iOS 的 Metal、CVPixelBuffer 和 AudioQueue 由 Apple 宿主提供。宿主保证在 Flutter 读取完上一帧之前不复写那块缓冲区。
+4. 用真机验证触摸坐标与画面比例、软键盘和中文输入法、硬件键盘、后台恢复和性能。鸿蒙还需先在所选 Flutter 引擎上核对双向通道与外接纹理能力。完成这些检查前，不能据界面测试判断目标系统已经可运行。

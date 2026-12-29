@@ -4,12 +4,46 @@
 #pragma once
 #include "win98_nls.h"
 namespace Win98Ansi {
-inline Win98Nls::Table dbcs;
+inline Win98Nls::Table dbcs, big5, sjis;
+// dbcs always holds the installed system's ANSI/OEM page. A simplified
+// installation can additionally supply CP950 for a BIG5_CHARSET font.
+inline unsigned chinesePage = 936;
+inline unsigned Charset() { return chinesePage == 950 ? 136 : 134; }
+inline unsigned Locale() { return chinesePage == 950 ? 0x404 : 0x804; }
+// Keep the mounted ACP independent of the charset of each drawing call.
+inline const Win98Nls::Table *Page(unsigned page)
+{
+    const auto *t = page == chinesePage ? &dbcs : page == 950 ? &big5 : page == 932 ? &sjis : nullptr;
+    return t && t->data ? t : nullptr;
+}
+inline unsigned CharsetPage(unsigned charset)
+{
+    // Some localized installations provide a combined GBK/Big5 glyph map
+    // under CP936. Only select it for a BIG5_CHARSET font when it actually
+    // maps Big5 中 and 文, and a separate CP950 table is unavailable.
+    // Keep Page(950) and the system ACP unchanged for file and NLS calls.
+    if (charset == 136 && chinesePage == 936 && !big5.data && dbcs.data &&
+        dbcs.Wide(0xa4a4) == 0x4e2d && dbcs.Wide(0xa4e5) == 0x6587) return 936;
+    return charset == 136 ? 950 : charset == 128 ? 932 : charset == 134 ? 936 : chinesePage;
+}
+// Number of bytes to send to the Unicode rasterizer. Leave ASCII and
+// ordinary single-byte font runs on the existing raster/outline path.
+inline unsigned GlyphBytes(unsigned page, const Win98Nls::Table &table,
+                           const unsigned char *s, unsigned n)
+{
+    if (!n) return 0;
+    if (page == 932 && s[0] >= 0xa1 && s[0] <= 0xdf) return 1;
+    if (n < 2 || !table.Lead(s[0])) return 0;
+    const unsigned trail = s[1];
+    if (trail < 0x40 || trail == 0x7f || trail > (page == 932 ? 0xfc : 0xfe)) return 0;
+    if (page == 950 && trail >= 0x80 && trail < 0xa1) return 0;
+    return 2;
+}
 inline bool Active() { return dbcs.data != nullptr; }
 inline bool Lead(unsigned ch) { return Active() && dbcs.Lead(ch); }
 inline bool Pair(const unsigned char *s, unsigned n)
 {
-    return n >= 2 && Lead(s[0]) && s[1] >= 0x40 && s[1] != 0x7f && s[1] < 0xff;
+    return Active() && GlyphBytes(chinesePage, dbcs, s, n) == 2;
 }
 inline bool Pair(const char *s, unsigned n = 2)
 {

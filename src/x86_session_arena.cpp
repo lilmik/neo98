@@ -758,9 +758,26 @@ void Application::ReleaseSessionSectionsIn(unsigned base, unsigned size)
         if (standalone) ReleaseSessionBlock(block);
     }
 }
-// A process that ends gives up every block it holds. The Unicorn address space
-// goes away with it, so nothing is unmapped here; what matters is the count
-// that keeps the host bytes alive for the other processes.
+void Application::ResetSessionArena()
+{
+    // Retired ranges are reserved for the lifetime of one session. Reuse
+    // those pages after shutdown instead of committing a new desktop at
+    // progressively higher addresses on every boot.
+    for (const auto &block : session_blocks)
+        if (block.kind) return;
+#if defined(NEO98_MOBILE) && defined(__APPLE__)
+    // Mobile doesn't persist MachineState windows. Return the mapping once
+    // the last guest and Metal have relinquished it. Keeping it around
+    // splits future screen leases across old VM protection boundaries.
+    if (session_window && !munmap(session_window, 1ull << 32))
+        session_window = nullptr;
+#endif
+    session_plan = {};
+    session_retire_clock = 0;
+}
+
+// After a process exits, the other processes that share a block keep
+// its host storage alive until the last reference disappears.
 void Application::FreeSessionBlocks()
 {
     if (process_database) RetireSessionHeap(process_database);

@@ -76,12 +76,20 @@ static void ColorRoundTrip(Gpu::Backend &gpu)
         gpu.End();
         if (gpu.CanScanout(s.bits))
         {
+            int stride=width*4;
+#if defined(NEO98_MOBILE)
+            // iPad shared textures may pad rows for odd-width surfaces.
+            std::vector<unsigned char> staging(stride*height);
+            const auto *view=HostMetal::ScanoutRows(s.bits,width,height,stride,staging.data(),width*4);
+            assert(stride>=width*4);
+#else
             assert(!HostMetal::ScanoutPixels(s.bits,width+1,height));
             assert(!HostMetal::ScanoutPixels(s.bits,width,height+1));
             const auto *view=HostMetal::ScanoutPixels(s.bits,width,height);
+#endif
             assert(view && view!=s.bits);
             unsigned last=0;
-            memcpy(&last,view+(width*height-1)*4,4);
+            memcpy(&last,view+(height-1)*stride+(width-1)*4,4);
             assert(last==0xff00ff00);
             assert(s.bits[(height-1)*pitch+(width-1)*4]==0x35);
         }
@@ -112,6 +120,66 @@ static void ColorRoundTrip(Gpu::Backend &gpu)
     gpu.Release(copy.data(),copy.size());
     assert(!gpu.CanScanout(s.bits));
 }
+// Color keys set the matching texel's alpha to zero. With both tests off
+// that texel must still write its RGB. Switch back and forth without changing
+// the texture, blend factors or attachments to exercise the pipeline cache.
+static void TestFragmentCoverage(Gpu::Backend &gpu)
+{
+    Image target(101), tex(102);
+    constexpr unsigned background = 0xff112233, key = 0xffe02030, visible = 0x8020c050;
+    tex.surface.color_key = true;
+    tex.surface.key_low = tex.surface.key_high = key;
+    for (unsigned i = 0; i < tex.pixels.size(); ++i)
+        tex.pixels[i] = i % 64 < 32 ? key : visible;
+    auto state = State();
+    state.stage[0][2] = state.stage[0][5] = 2; // select texture
+    state.render[24] = 127; state.render[25] = 5; // alpha > 127
+    for (unsigned shade : {1, 2}) // flat, Gouraud
+        for (unsigned tests : {0, 1, 0, 2, 3, 0})
+        {
+            state.render[9] = shade;
+            state.render[41] = tests & 1; // color key
+            state.render[15] = tests >> 1; // alpha test
+            assert(gpu.Begin(target.surface, nullptr));
+            gpu.Clear(1, background, 1, 0, nullptr, 0, state);
+            gpu.SetTexture(0, &tex.surface);
+            Quad(gpu, state, 0xffffffff);
+            gpu.End();
+            gpu.Sync(target.surface, false);
+            for (unsigned i = 0; i < target.pixels.size(); ++i)
+                assert(target.pixels[i] == (i % 64 >= 32 ? visible : tests ? background : key & 0xffffff));
+        }
+    for (auto *s : {&target, &tex}) gpu.Release(s->surface.bits, s->pixels.size() * 4);
+}
+
+#ifdef NEO98_MOBILE
+static void TestShaderLifetime(Gpu::Backend &gpu)
+{
+    // Simulate two independent shader namespaces. Reuse the same numeric key
+    // but change which constant the PS 1.1 program moves into r0.
+    Image target(103);
+    auto state = State();
+    for (unsigned i : {0, 1})
+    {
+        const unsigned ps[] = {0xffff0101, 1, 0x800f0000, 0xa0e40000u + i, 0xffff};
+        state.pixel_shader = {ps, 5, 1};
+        state.ps_constants[i][i] = state.ps_constants[i][3] = 1.0f;
+        assert(gpu.Begin(target.surface, nullptr));
+        gpu.Clear(1, 0xff000000, 1, 0, nullptr, 0, state);
+        Quad(gpu, state, 0xffffffff);
+        gpu.End();
+        gpu.Sync(target.surface, false);
+        const unsigned expected = i ? 0xff00ff00 : 0xffff0000;
+        const unsigned actual = target.pixels[20 * 64 + 20];
+        if (actual != expected)
+            fprintf(stderr, "Shader session %u: actual=%08x expected=%08x\n", i + 1, actual, expected);
+        assert(actual == expected);
+        gpu.Release(target.surface.bits, target.pixels.size() * 4);
+        HostMetal::EndSession();
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     auto *backend = HostMetal::Install(); assert(backend);
@@ -254,6 +322,13 @@ int main(int argc, char **argv)
         }
     }
     for (auto *s : {&a,&b,&tex,&z}) gpu.Release(s->surface.bits,s->pixels.size()*4);
-    if (merged) ColorRoundTrip(gpu);
+    if (merged) {
+        ColorRoundTrip(gpu);
+        TestFragmentCoverage(gpu);
+#ifdef NEO98_MOBILE
+        TestShaderLifetime(gpu);
+#endif
+    }
     printf("METAL PASSES PASS: batches, 8 stencil bits, rectangles, locks, RTT, texture versions; passes=%llu\n",HostMetal::RenderPasses());
+    return 0;
 }

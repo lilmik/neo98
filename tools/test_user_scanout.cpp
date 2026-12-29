@@ -40,7 +40,16 @@ int main()
     assert(User::SetScreenMode(640, 480, 16));
     User::ShowPointer(false); User::SetPointerShape(0);
     Scanout source;
-    User::SetHostScanoutProvider(&source, Scanout::Access);
+    static const unsigned char *expected = User::ScreenBits();
+    static unsigned releases = 0;
+    const auto release = +[](const unsigned char *bits) {
+        assert(bits && bits == expected && bits == User::ScreenBits());
+        // A host view can still reference this memory until the callback.
+        volatile unsigned char last = bits[0]; (void)last;
+        expected = nullptr;
+        ++releases;
+    };
+    User::SetHostScanoutProvider(&source, Scanout::Access, nullptr, release);
     assert(User::DeferScreenRead());
     User::ScreenChanged();
     assert(source.reads == 0);
@@ -68,7 +77,9 @@ int main()
     unsigned short pixel = 0; memcpy(&pixel, User::ScreenBits(), 2); assert(pixel == 0x001f);
     // Detaching a host provider leaves the last picture readable.
     source.color = 0x03e0; User::ScreenChanged();
+    assert(releases == 0);
     User::SetHostScanoutProvider(nullptr, nullptr);
+    assert(releases == 1);
     frame = reinterpret_cast<const unsigned *>(User::Pixels());
     assert((frame[0] & 0xffffff) == 0x00ff00);
     // CPU scanout must see unannounced writes, including a store AFTER the
@@ -179,6 +190,17 @@ int main()
     const Gdi::RECT rect{0, 0, 1, 1}; assert(Gdi::FillRect(dc, &rect, brush));
     assert(writes && Gdi::GetPixel(dc, 0, 0) == Gdi::RGB(255, 0, 0) && reads);
     Gdi::SetSurfaceAccessSink(nullptr); assert(Gdi::DeleteDC(dc) && Gdi::DeleteObject(brush));
+    // Only USER-owned screen memory is retained by the host. Mode changes
+    // and shutdown revoke it, while temporary flip buffers never do.
+    expected = User::ScreenBits();
+    User::SetHostScanoutProvider(nullptr,
+        +[](void *, const unsigned char *, bool) { return false; }, nullptr, release);
+    assert(User::SetScreenMode(800, 600, 16));
+    assert(releases == 2);
+    expected = User::ScreenBits();
     User::Shutdown(); Gdi::ShutdownBitmaps();
+    assert(releases == 3);
+    User::SetHostScanoutProvider(nullptr, nullptr);
+    assert(releases == 3);
     puts("USER SCANOUT PASS: deferred reads, screenshot pixels, gamma, cursor, overlay, settle, detach, GDI access");
 }

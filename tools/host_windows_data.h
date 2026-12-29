@@ -214,26 +214,43 @@ inline bool codePage(const Bytes &data) {
 inline void word(Bytes &out, unsigned v) { out.push_back(v); out.push_back(v >> 8); }
 inline void dword(Bytes &out, unsigned v) { word(out, v); word(out, v >> 16); }
 // Retain the code page separately from the temporary KERNEL32 buffer.
-inline Bytes ansiBytes;
+inline Bytes ansiBytes, big5Bytes, sjisBytes;
+template<class Read> void LoadCjkPages(Read &read)
+{
+    auto load = [&](const char *path, Bytes &bytes, Win98Nls::Table &table, unsigned code, unsigned wide) {
+        bytes.clear();
+        table = {};
+        if (!read(path, bytes)) return;
+        Win98Nls::Table candidate{bytes.data(), unsigned(bytes.size())};
+        if (!candidate.Valid() || !candidate.Multibyte() || candidate.Wide(code) != wide) return;
+        table = candidate;
+        identify(bytes);
+    };
+    if (Win98Ansi::chinesePage != 950)
+        load("C:\\WINDOWS\\SYSTEM\\CP_950.NLS", big5Bytes, Win98Ansi::big5, 0xb8cb, 0x88dd);
+    load("C:\\WINDOWS\\SYSTEM\\CP_932.NLS", sjisBytes, Win98Ansi::sjis, 0x82a0, 0x3042);
+}
 #ifdef NEO98_WITH_CHS_FONTS
 // The host receives UTF-8 paths before the guest filesystem, which must read
 // the root directory before Load() can identify the language of KERNEL32.
 // Use the marker and NLS data from that installation for both operations.
 inline bool PrimeAnsi(const char *root)
 {
-    Win98Ansi::dbcs = {};
+    Win98Ansi::dbcs = Win98Ansi::big5 = Win98Ansi::sjis = {};
+    Win98Ansi::chinesePage = 936;
     if (!root || !*root) return true;
     std::string page;
     std::ifstream marker(std::string(root) + "/.neo98-ansi");
-    if (!std::getline(marker, page) || page != "936") return true;
-    std::ifstream source(std::string(root) + "/WINDOWS/SYSTEM/CP_936.NLS",
+    if (!std::getline(marker, page) || (page != "936" && page != "950")) return true;
+    Win98Ansi::chinesePage = page == "950" ? 950 : 936;
+    std::ifstream source(std::string(root) + "/WINDOWS/SYSTEM/CP_" + page + ".NLS",
                          std::ios::binary | std::ios::ate);
     const auto size = source.tellg();
     if (size <= 0 || size > 2 * 1024 * 1024) return false;
     ansiBytes.resize(size);
     if (!source.seekg(0).read(reinterpret_cast<char *>(ansiBytes.data()), size)) return false;
     Win98Nls::Table table{ansiBytes.data(), unsigned(ansiBytes.size())};
-    if (!table.Valid() || !table.Multibyte() || table.Wide(0xd6d0) != 0x4e2d) return false;
+    if (!table.Valid() || !table.Multibyte() || table.Wide(Win98Ansi::chinesePage == 950 ? 0xa4a4 : 0xd6d0) != 0x4e2d) return false;
     Win98Ansi::dbcs = table;
     return true;
 }
@@ -341,14 +358,19 @@ template<class Read> bool Load(Read read, std::string &error) {
     std::memset(Win98MessageTable::Data, 0, sizeof Win98MessageTable::Data);
     std::memcpy(Win98MessageTable::Data, messages.data(), messages.size());
     Win98MessageTable::Bytes = unsigned(messages.size()); Win98MessageTable::Language = language;
-    Win98Ansi::dbcs = {};
+    Win98Ansi::dbcs = Win98Ansi::big5 = Win98Ansi::sjis = {};
+    Win98Ansi::chinesePage = 936;
     ansiBytes.clear();
-    if (language == 0x804) {
-        if (!file("CP_936.NLS", ansiBytes)) return false;
+    const bool chinese = language == 0x804 || language == 0x404;
+    if (chinese) {
+        Win98Ansi::chinesePage = language == 0x404 ? 950 : 936;
+        const char *name = language == 0x404 ? "CP_950.NLS" : "CP_936.NLS";
+        if (!file(name, ansiBytes)) return false;
         const Win98Nls::Table table{ansiBytes.data(), unsigned(ansiBytes.size())};
-        if (!table.Valid() || !table.Multibyte() || table.Wide(0xd6d0) != 0x4e2d)
-            return invalid("CP_936.NLS");
+        if (!table.Valid() || !table.Multibyte() || table.Wide(Win98Ansi::chinesePage == 950 ? 0xa4a4 : 0xd6d0) != 0x4e2d)
+            return invalid(name);
         Win98Ansi::dbcs = table;
+        LoadCjkPages(read);
     }
     if (!loadKernelNames(kernel) || OriginalLanguageNames.empty() || OriginalCountryNames.empty())
         return invalid("KERNEL32.DLL names");
@@ -357,9 +379,8 @@ template<class Read> bool Load(Read read, std::string &error) {
     // table of the ANSI bytes from 80h up stands before it.
     unsigned oem = kernel.peOperand({0x0f, 0xb6, 0xc0, 0x8a, 0x80, -1, -1, -1, -1, 0xeb, 0x0d, 0x3c, 0x80,
                                      0x72, 0x09, 0x0f, 0xb6, 0xc0, 0x8a, 0x80}, 5);
-    const bool chs = language == 0x804;
-    if (chs) {
-        // Both OEMCP and ACP are 936. The SBCS tables aren't present on
+    if (chinese) {
+        // Both editions have matching OEMCP and ACP. The SBCS tables aren't present on
         // this edition. Preserve both bytes including ASCII-range trails.
         for (unsigned i = 0; i < 128; ++i) {
             OriginalComputerAnsiHigh[i] = OriginalComputerOemBytes[i + 32] = i + 128;
@@ -373,15 +394,15 @@ template<class Read> bool Load(Read read, std::string &error) {
     }
     if (!file("KRNL386.EXE", data)) return false;
     Reader krnl{data};
-    if (chs) krnl.ne();
+    if (chinese) krnl.ne();
     else if (!copy(OriginalAtomUpper, krnl.segment(4, 0x20e2, 128))) return invalid("KRNL386.EXE");
     if (!krnl.ok) return invalid("KRNL386.EXE");
     if (!file("GDI.EXE", data)) return false;
     Reader gdi{data};
-    if (!copy(OriginalGdiAnsiCharset, gdi.segment(11, chs ? 0x769 : 0x6ee, 512)) ||
-        !copy(Win98GdiPalette::DefaultColors, gdi.segment(11, chs ? 0x2dd8 : 0x25da, 80)) ||
+    if (!copy(OriginalGdiAnsiCharset, gdi.segment(11, chinese ? 0x769 : 0x6ee, 512)) ||
+        !copy(Win98GdiPalette::DefaultColors, gdi.segment(11, chinese ? 0x2dd8 : 0x25da, 80)) ||
         !copy(Win98GdiPalette::HalftoneColors, gdi.segment(2, 0x118a, 1024)) || !gdi.ok) return invalid("GDI.EXE");
-    if (chs && (OriginalGdiAnsiCharset[65] != 65 || Win98GdiPalette::DefaultColors[1] != 0x80 ||
+    if (chinese && (OriginalGdiAnsiCharset[65] != 65 || Win98GdiPalette::DefaultColors[1] != 0x80 ||
                 Win98GdiPalette::DefaultColors[19] != 0xffffff)) return invalid("GDI.EXE tables");
     if (!file("GDI32.DLL", data)) return false;
     Reader gdi32{data};
@@ -393,9 +414,10 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!offsets) offsets = 0x4791;
     if (!copy(OriginalGdiObjectTypes, gdi32.peData(types, 13)) ||
         !copy(OriginalGdiCurrentOffsets, gdi32.peData(offsets - 1, 8)) ||
-        !copy(OriginalGdiCharsetInfo, gdi32.peData(chs ? 0x20328 : 0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
-    if (chs && (OriginalGdiCharsetInfo[0][4] != 134 || OriginalGdiCharsetInfo[1][4] != 936 ||
-                OriginalGdiCharsetInfo[2][4] != (1u << 18))) return invalid("GDI32.DLL charset");
+        !copy(OriginalGdiCharsetInfo, gdi32.peData(chinese ? 0x20328 : 0x1f300, 168)) || !gdi32.ok) return invalid("GDI32.DLL");
+    if (chinese && (OriginalGdiCharsetInfo[0][4] != 134 || OriginalGdiCharsetInfo[1][4] != 936 ||
+                OriginalGdiCharsetInfo[2][4] != (1u << 18) || OriginalGdiCharsetInfo[0][5] != 136 ||
+                    OriginalGdiCharsetInfo[1][5] != 950 || OriginalGdiCharsetInfo[2][5] != (1u << 20))) return invalid("GDI32.DLL charset");
     if (!file("USER.EXE", data)) return false;
     std::vector<Resource> user;
     if (!resources(data, user)) return invalid("USER.EXE");
@@ -422,8 +444,8 @@ template<class Read> bool Load(Read read, std::string &error) {
     if (!copy(OriginalSystemMenu1, menu(find(user, 4, 1))) || !copy(OriginalSystemMenu2, menu(find(user, 4, 2))) ||
         !copy(OriginalEditMenu, menu(find(user, 4, 3)))) return invalid("USER.EXE menus");
     Reader usr{data};
-    if (!copy(Win98UserResources::StripCalls, usr.segment(21, chs ? 0xfcb : 0xb87, 364)) || !usr.ok ||
-        (chs && Win98UserResources::StripIndex(1, 0) != 0)) return invalid("USER.EXE OEM strip");
+    if (!copy(Win98UserResources::StripCalls, usr.segment(21, chinese ? 0xfcb : 0xb87, 364)) || !usr.ok ||
+        (chinese && Win98UserResources::StripIndex(1, 0) != 0)) return invalid("USER.EXE OEM strip");
     const auto &group = find(user, 14, 105); Reader icons{group};
     unsigned count = icons.get(4, 2);
     if (count > 32) return invalid("USER.EXE icon group");
@@ -560,7 +582,9 @@ template<class Read> bool Load(Read read, std::string &error) {
     // locales that use them; only while the locales are read.
     std::deque<Bytes> pages;
     const auto page = [&](unsigned number) -> const Bytes * {
-        if (number == 936 && Win98Ansi::Active()) return &ansiBytes;
+        if (number == Win98Ansi::chinesePage && Win98Ansi::Active()) return &ansiBytes;
+        if (number == 950 && Win98Ansi::big5.data) return &big5Bytes;
+        if (number == 932 && Win98Ansi::sjis.data) return &sjisBytes;
         Bytes table;
         const std::string path = "C:\\WINDOWS\\SYSTEM\\CP_" + std::to_string(number) + ".NLS";
         if (!read(path.c_str(), table) || table.size() < 64) return nullptr;

@@ -9,6 +9,9 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #endif
+#ifdef NEO98_MOBILE
+extern "C" void uc_neo98_tsc_pause(uint64_t);
+#endif
 namespace X86
 {
 #ifndef NEO98_NO_UNICORN
@@ -153,9 +156,12 @@ void SetCounterPause(unsigned long long microseconds)
     // Unicorn answers RDTSC from its clock in nanoseconds; the patched engine
     // of the host takes this much off (tools/build_unicorn_host.py, "tscpause").
     // FEXCore reads CounterPause before every run (tools/host_fex_cpu.cpp).
+#ifdef NEO98_MOBILE
+    uc_neo98_tsc_pause(microseconds * 1000);
+#else
     static const auto set = reinterpret_cast<void (*)(uint64_t)>(dlsym(RTLD_DEFAULT, "uc_neo98_tsc_pause"));
-    if (set)
-        set(microseconds * 1000);
+    if (set) set(microseconds * 1000);
+#endif
 #endif
 }
 unsigned long long CounterPause() { return __atomic_load_n(&counter_pause, __ATOMIC_RELAXED); }

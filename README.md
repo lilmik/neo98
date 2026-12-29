@@ -6,6 +6,12 @@
 
 <p align="center"><a href="arm64-linux/README.md"><b>Linux ARM64 简体中文指南</b></a> · <a href="arm64-linux/RESULTS.md">测试与限制</a> · <a href="https://github.com/horvath456/neo98/releases/latest">Upstream releases</a></p>
 
+## iPadOS 和 iOS · Flutter 实验版
+
+[iPad 专用分支](https://github.com/lilmik/neo98/tree/ipad) · [构建与导入](ios/README.md) · [真机与无线调试](ios/DEVICE.md) · [测试记录](ios/TEST-RESULTS.md) · [Flutter 界面与平台接口](mobile/README.md)
+
+在“系统库”导入已有的 Neo98 系统 ZIP，选择桌面分辨率后启动。iPad 上可以按屏幕原生像素运行，也可以按相同比例将宽高各缩至 80% 或 50%。系统和已安装的软件由使用者自行提供。
+
 ## macOS ARM64 · Windows 98 SE 简体中文
 
 本分支为 Apple Silicon Mac 适配简体中文 Windows 98 第二版。请从 [lilmik/neo98 的 macos-arm64-zh-cn 分支](https://github.com/lilmik/neo98/tree/macos-arm64-zh-cn) 构建。下方上游发行版的下载链接指向原版。

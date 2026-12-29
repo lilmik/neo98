@@ -12,7 +12,7 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
     if(count&&(!source||!virtual_memory.Access(source,count*2,false))){last_error=87;return 0;}
     Gdi::TEXTMETRICA metrics{};
     if(count&&(!Gdi::GetTextMetricsA(a[0],&metrics)||(metrics.tmCharSet!=0&&metrics.tmCharSet!=2&&
-            !(Win98Ansi::Active()&&metrics.tmCharSet==134)))){last_error=50;return 0;}
+            !(Win98Ansi::Active()&&metrics.tmCharSet==Win98Ansi::Charset())))){last_error=50;return 0;}
     Gdi::RECT rect{};int advances[4096];const Gdi::RECT*rectangle=nullptr;const int*dx=nullptr;
     if(extended&&a[4]){int input[4];if(!Read(a[4],input,16))return 0;
         rect={Win98GdiWideText::SignedWord(input[0]),Win98GdiWideText::SignedWord(input[1]),Win98GdiWideText::SignedWord(input[2]),Win98GdiWideText::SignedWord(input[3])};rectangle=&rect;}
@@ -88,7 +88,7 @@ unsigned Application::WideTextApi(ApiName name,const unsigned*a){
             if (code > 255) e.bytes[n++] = char(code >> 8);
             e.bytes[n++] = char(code);
         }
-        if (n != count || metrics.tmCharSet == 134)
+        if (n != count || metrics.tmCharSet == Win98Ansi::Charset())
         {
             if (extent)
             {

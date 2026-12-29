@@ -16,14 +16,15 @@ inline bool Bgra32(const Gpu::Surface &s)
            (s.a_mask == 0 || s.a_mask == 0xff000000);
 }
 
-// Write straight into a tightly packed BGRA buffer. A guest row may be
-// unaligned or padded. X8R8G8B8 has opaque alpha even if X contains zero.
-inline void UploadBgra32(const Gpu::Surface &s, unsigned *out)
+// Guest pitch and Metal alignment are independent. The default output
+// is tightly packed. X8R8G8B8 has opaque alpha even if X contains zero.
+inline void UploadBgra32(const Gpu::Surface &s, unsigned *out, size_t rowPixels = 0)
 {
+    if (!rowPixels) rowPixels = size_t(s.width);
     for (int y = 0; y < s.height; ++y)
     {
         const auto *src = s.bits + size_t(y) * size_t(s.pitch);
-        auto *dst = out + size_t(y) * size_t(s.width);
+        auto *dst = out + size_t(y) * rowPixels;
         if (s.a_mask)
             std::memcpy(dst, src, size_t(s.width) * 4);
         else
@@ -49,12 +50,13 @@ inline void PackChannel(unsigned mask, unsigned (&out)[256])
         out[v8] = value << shift;
     }
 }
-inline void FromBgra(const Gpu::Surface &s, const unsigned *in)
+inline void FromBgra(const Gpu::Surface &s, const unsigned *in, size_t rowPixels = 0)
 {
+    if (!rowPixels) rowPixels = size_t(s.width);
     const unsigned bytes = s.bit_count / 8;
     if (bytes == 4 && s.r_mask == 0xff0000 && s.g_mask == 0xff00 && s.b_mask == 0xff) {
         for (int y = 0; y < s.height; ++y)
-            std::memcpy(s.bits + size_t(y) * size_t(s.pitch), in + size_t(y) * size_t(s.width), size_t(s.width) * 4);
+            std::memcpy(s.bits + size_t(y) * size_t(s.pitch), in + size_t(y) * rowPixels, size_t(s.width) * 4);
         return;
     }
     // Masks and quantization stay constant across the picture. Move their
@@ -64,7 +66,7 @@ inline void FromBgra(const Gpu::Surface &s, const unsigned *in)
     PackChannel(s.b_mask, blue); PackChannel(s.a_mask, alpha);
     for (int y = 0; y < s.height; ++y) {
         unsigned char *row = s.bits + size_t(y) * size_t(s.pitch);
-        const unsigned *src = in + size_t(y) * size_t(s.width);
+        const unsigned *src = in + size_t(y) * rowPixels;
         for (int x = 0; x < s.width; ++x) {
             const unsigned p = src[x];
             const unsigned pixel = blue[p & 255] | green[(p >> 8) & 255] | red[(p >> 16) & 255] | alpha[p >> 24];

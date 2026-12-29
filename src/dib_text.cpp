@@ -203,17 +203,21 @@ Font OriginalFont(unsigned i)
 // single-byte spans. A DBCS pair has one advance and one full-width cell,
 // even when the caller supplies two byte-indexed lpDx entries.
 namespace {
-bool HasPairs(const unsigned char *text, unsigned n, const Font &font)
+bool HasMappedText(const unsigned char *text, unsigned n, const Font &font, unsigned page)
 {
     if (!DibDbcs::rasterize || !Win98Ansi::Active() || font.data[0x55] == 2 ||
         font.Height() > DibDbcs::Limit) return false;
-    for (unsigned i = 0; i + 1 < n; ++i)
-        if (Win98Ansi::Pair(text + i, n - i)) return true;
+    const auto *table = Win98Ansi::Page(page);
+    if (!table) return false;
+    for (unsigned i = 0; i < n; ++i)
+        if (Win98Ansi::GlyphBytes(page, *table, text + i, n - i)) return true;
     return false;
 }
 unsigned MixedText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip, const unsigned char *text,
-                   int count, const Font &font, DrawMode &dm, const short *dx, const Rect *opaque, unsigned options)
+                   int count, const Font &font, DrawMode &dm, const short *dx, const Rect *opaque, unsigned options, unsigned charset)
 {
+    const unsigned page = Win98Ansi::CharsetPage(charset);
+    const auto &table = *Win98Ansi::Page(page);
     const bool draw = count > 0;
     const unsigned n = unsigned(draw ? count : -count);
     const int height = int(font.Height());
@@ -228,15 +232,16 @@ unsigned MixedText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip, const
     int pen = 0, width = 0;
     Spacing spacing(dm, dx);
     for (unsigned i = 0; i < n;) {
-        if (Win98Ansi::Pair(text + i, n - i)) {
-            int advance = dx ? int(dx[i]) + int(dx[i + 1]) : height;
+        if (const unsigned bytes = Win98Ansi::GlyphBytes(page, table, text + i, n - i)) {
+            const int cell = bytes == 1 ? (height + 1) / 2 : height;
+            int advance = dx ? int(dx[i]) + (bytes == 2 ? int(dx[i + 1]) : 0) : cell;
             advance += spacing.Extra(false);
             if (draw) {
                 Rect area;
                 const int origin = x + pen;
-                if (Intersect(area, bounded, {origin, y, origin + height, y + height})) {
+                if (Intersect(area, bounded, {origin, y, origin + cell, y + height})) {
                     DibDbcs::Glyph glyph;
-                    const auto unicode = Win98Ansi::dbcs.Wide(Win98Ansi::Code(text + i));
+                    const auto unicode = table.Wide(bytes == 1 ? text[i] : Win98Ansi::Code(text + i));
                     const bool mapped = DibDbcs::rasterize(unicode, height, glyph);
                     for (int row = area.top; row < area.bottom; ++row)
                         for (int col = area.left; col < area.right; ++col) {
@@ -246,19 +251,19 @@ unsigned MixedText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip, const
                         }
                 }
             }
-            if (pen + height > width) width = pen + height;
+            if (pen + cell > width) width = pen + cell;
             pen += advance;
-            i += 2;
+            i += bytes;
         } else {
             const unsigned begin = i;
-            while (i < n && !Win98Ansi::Pair(text + i, n - i)) ++i;
+            while (i < n && !Win98Ansi::GlyphBytes(page, table, text + i, n - i)) ++i;
             const auto *part = text + begin;
             const auto *delta = dx ? dx + begin : nullptr;
             const unsigned length = i - begin;
             DrawMode run = dm;
             run.break_error = spacing.error;
             if (draw && ExtTextOut(bitmap, x + pen, y, bounded, part, int(length), font, run, delta,
-                                   nullptr, 0) == 0x80000000u) return 0x80000000u;
+                                   nullptr, 0, charset) == 0x80000000u) return 0x80000000u;
             for (unsigned k = 0; k < length; ++k) {
                 const unsigned index = font.Index(part[k]);
                 const int glyph = int(font.Width(index));
@@ -278,14 +283,16 @@ unsigned MixedText(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip, const
 
 unsigned ExtTextOut(DibEng::Bitmap *bitmap, int x, int y, const Rect &clip,
                     const unsigned char *text, int count, const Font &font, DrawMode &dm,
-                    const short *dx, const Rect *opaque, unsigned options)
+                    const short *dx, const Rect *opaque, unsigned options, unsigned charset)
 {
     if (!font.data || (!text && count) || count < -4096 || count > 4096 ||
         options & ~0x16u || (dm.background_mode != 1 && dm.background_mode != 2)) return 0x80000000;
     if(options&0x10)
         return font.outline&&outline_text?outline_text(bitmap,x,y,clip,text,count,font,dm,dx,opaque,options):0x80000000u;
-    if (HasPairs(text, unsigned(count < 0 ? -count : count), font))
-        return MixedText(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options);
+    if (charset == 1) charset = font.data[0x55];
+    const unsigned page = Win98Ansi::CharsetPage(charset);
+    if (HasMappedText(text, unsigned(count < 0 ? -count : count), font, page))
+        return MixedText(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options, charset);
     if (count < 0) return Measure(font, text, -count, dm, dx);
     if (font.outline)
         return outline_text ? outline_text(bitmap, x, y, clip, text, count, font, dm, dx, opaque, options) : 0x80000000;

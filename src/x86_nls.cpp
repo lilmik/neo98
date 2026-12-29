@@ -11,6 +11,7 @@
 #include "../build/generated/nls_unicode.h"
 #endif
 #include "win98_nls.h"
+#include "win98_ansi.h"
 #include "win98_resource_language.h"
 #include "win98_character_type.h"
 #include "win98_user_characters.h"
@@ -105,6 +106,7 @@ struct Application::NlsEnvironment final : Win98Nls::Environment
                                                  {OriginalCodePage850, ResourceCapacity(OriginalCodePage850)},
                                                  {OriginalCodePage866, ResourceCapacity(OriginalCodePage866)}};
         unsigned index = page == 1252 ? 0 : page == 437 ? 1 : page == 850 ? 2 : page == 866 ? 3 : 4;
+        if (const auto *mounted = Win98Ansi::Page(page)) return mounted;
         if (index == 4)
             return app.DriveCodePage(page);
         if (!tables[index].Valid())
@@ -428,7 +430,7 @@ struct Application::NlsSystem
         const auto *table = data.CodePage(page);
         if (!table)
             return 0;
-        return lcid == 0x409 || page == 1252 || (lcid == 0x804 && page == 936) ? page : 0;
+        return lcid == 0x409 || page == 1252 || (lcid == Win98Ansi::Locale() && page == Win98Ansi::chinesePage) ? page : 0;
     }
     unsigned LoadLocale(unsigned lcid, unsigned &out, bool create)
     {
@@ -735,7 +737,7 @@ unsigned Application::CharacterApi(unsigned operation, const unsigned *a)
         void Error(unsigned error) { app.last_error = error; }
     } e{*this};
     if (operation < 4) return Win98UserCharacters::Predicate(e, operation, a[0]);
-    const bool dbcs = operation < 6 && InitializeNls() && system_locale.ansi == 936;
+    const bool dbcs = operation < 6 && InitializeNls() && system_locale.ansi == Win98Ansi::chinesePage;
     if (operation == 4) return Win98UserCharacters::Next(e, a[0], dbcs, 0);
     if (operation == 5) return Win98UserCharacters::Previous(e, a[0], a[1], dbcs, 0);
     if (operation == 6) return Win98UserCharacters::Next(e, a[1], true, a[0]);

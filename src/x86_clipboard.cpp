@@ -140,7 +140,7 @@ struct Application::ClipboardContext final : Win98Clipboard::Environment {
     // of the keyboard driver, whose tables differ from CharToOem's
     // (src/win98_keyboard_xlat.h); without them, through the code pages.
     void TranslateText(const unsigned char*src,unsigned char*dst,bool to_oem)override {
-        if(Win98Ansi::Active() && app.system_locale.oem==936) {
+        if(Win98Ansi::Active() && app.system_locale.oem==Win98Ansi::chinesePage) {
             // ANSI and OEM are the same DBCS page on Simplified Chinese 98.
             do { *dst++ = *src; } while (*src++);
             return;
@@ -409,7 +409,7 @@ void Application::PublishClipboard() {
                 unsigned c;
                 if(format==UnicodeFormat)c=unsigned(d->bytes[i*2]|d->bytes[i*2+1]<<8);
                 else {
-                    const auto &page=format==7 && system_locale.oem!=936 ? oem : ClipboardAnsi();
+                    const auto &page=format==7 && system_locale.oem!=Win98Ansi::chinesePage ? oem : ClipboardAnsi();
                     unsigned code=d->bytes[i];
                     if(page.Multibyte() && Win98Ansi::Pair(d->bytes+i,limit-i))
                         code=(code<<8)|d->bytes[++i];

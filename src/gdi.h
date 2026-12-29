@@ -243,6 +243,7 @@ bool ObjectExists(HGDIOBJ);
 bool IsPrivateDefault(HGDIOBJ);
 HGDIOBJ FullHandle(HGDIOBJ); // the handle a word names, zero for none
 void ShutdownBitmaps(); // Native provider teardown after application DCs are released.
+void EndSession(); // After the last application and USER have released their handles.
 // A process ends. A DIB section it made and another task owns by now
 // (SetObjectOwner) outlives it; its bits move out of the memory of the dying
 // process into bytes of their own. context is the DibLease context.
@@ -266,6 +267,7 @@ HFONT CreateFontMemory(const unsigned char *, unsigned length);
 HFONT CreateFontOutline(const DibText::Font &);
 // lfQuality of the LOGFONT a font object was made of (font smoothing:
 // ANTIALIASED_QUALITY 4 asks for it, NONANTIALIASED_QUALITY 3 refuses it).
+void SetFontCharset(HFONT, unsigned charset);
 void SetFontQuality(HFONT, unsigned quality);
 // A font over an FNT image that outlives every handle (the font catalogue of
 // src/gdi_font_catalog.cpp); the bytes are not copied.

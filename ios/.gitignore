@@ -1,0 +1,17 @@
+xcuserdata/
+*.xcuserstate
+DerivedData/
+*.ipa
+*.xcarchive/
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.cer
+*.pem
+*.xcresult/
+*.zip
+*.iso
+*.registry
+C/
+__pycache__/

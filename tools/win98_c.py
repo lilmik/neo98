@@ -49,7 +49,8 @@ NOT_READY = ("No Windows 98 installation at {folder}. Run setup first:\n"
 
 def ansi_codec(folder):
     marker = Path(folder) / ".neo98-ansi"
-    return "cp936" if marker.is_file() and marker.read_bytes() == b"936\n" else "cp1252"
+    page = marker.read_bytes() if marker.is_file() else b""
+    return {b"936\n": "cp936", b"950\n": "cp950"}.get(page, "cp1252")
 
 
 def metadata_name(name):
@@ -172,7 +173,8 @@ def _path(names: list[str], folder: Path | None) -> Path | None:
         names.sort(key=lambda n: unicodedata.normalize("NFC", n) != n)
         name = next((n for n in names if unicodedata.normalize("NFC", n).upper() == upper and not metadata_name(n)), None)
         if name is None:
-            long = _aliases(current, "cp936" if ansi_codec(folder) == "cp936" else "latin-1").get(upper)
+            codec = ansi_codec(folder)
+            long = _aliases(current, codec if codec != "cp1252" else "latin-1").get(upper)
             # Sidecar names are guest bytes; the host spells them as the code
             # points of the same numbers (tools/host_volume.h ToHost).
             name = next((n for n in names if long is not None and

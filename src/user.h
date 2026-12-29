@@ -577,6 +577,8 @@ unsigned MessageClock();
 void SetJournalPlayback(bool installed);
 bool JournalPlaybackQuiet();
 bool PostMessage(HWND, unsigned message, unsigned wparam, unsigned lparam);
+bool PostDbcsCharacter(HWND, unsigned character);
+bool CharacterPending(HWND);
 void PostQuitMessage(unsigned code);
 // Original USER decisions on our per-thread queues. The provider answers
 // a queue token for a thread that has one and zero for a thread that has not.
@@ -860,7 +862,16 @@ using HostScanout = bool (*)(void *, const unsigned char *, bool read);
 // A provider may also lend completed, tightly packed BGRA pixels for the
 // duration of a synchronous presentation. Null requests the normal read.
 using HostScanoutView = const unsigned char *(*)(const unsigned char *, int width, int height);
-void SetHostScanoutProvider(void *, HostScanout, HostScanoutView = nullptr);
+// Release a host view of ScreenBits before replacing the screen or provider.
+// Does not cover application-owned flip chains or overlays.
+using HostScreenRelease = void (*)(const unsigned char *);
+void SetHostScanoutProvider(void *, HostScanout, HostScanoutView = nullptr, HostScreenRelease = nullptr);
+// Hosts with an independent last-completed frame may consume the mode
+// surface directly, including its palette and a separate cursor. Pixels()
+// always remains a synchronous snapshot for guest reads or a fallback.
+void SetHostDirectPresentation(bool);
+bool PresentationBusy();
+bool PresentationSurface();
 bool DeferScreenRead();
 // Pixels dimensions follow the desktop mode, defaulting to 800x600. Rows
 // are contiguous 32-bit pixels.

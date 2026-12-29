@@ -30,9 +30,12 @@ template <class E> U Copy(E &e, U descriptor, U flags, U source, U count, U outp
     U cursor = source, destination = output, written = 0;
     auto read = [&]() -> U {
         U ch = e.Read8(cursor);
-        // a lead byte of a multibyte descriptor takes the next byte.
-        if (multibyte && e.HasTable(descriptor, LeadTable) && e.TableWord(descriptor, LeadTable, ch))
+        // Neither a size query nor a conversion may read a dangling lead
+        // byte's trail outside the caller's explicit byte count.
+        if (multibyte && e.HasTable(descriptor, LeadTable) && e.TableWord(descriptor, LeadTable, ch)) {
+            if (end - cursor < 2) return ~0u;
             ch = ((ch << 8) | e.Read8(cursor + 1)) & 65535;
+        }
         return ch;
     };
     auto map = [&](U ch) -> U {
@@ -47,6 +50,7 @@ template <class E> U Copy(E &e, U descriptor, U flags, U source, U count, U outp
         // count only.
         while (cursor < end) {
             const U ch = read();
+            if (ch == ~0u) return written;
             written += map(ch) < 256 ? 1 : 2;
             cursor += ch < 256 ? 1 : 2;
         }
@@ -54,10 +58,9 @@ template <class E> U Copy(E &e, U descriptor, U flags, U source, U count, U outp
     }
 
     while (cursor < end && destination < last) {
-        if (e.HasTable(descriptor, LeadTable) && e.TableWord(descriptor, LeadTable, e.Read8(cursor)) &&
-            cursor + 1 >= end)
-            return written;
-        const U ch = read(), mapped = map(ch), bytes = mapped < 256 ? 1 : 2;
+        const U ch = read();
+        if (ch == ~0u) return written;
+        const U mapped = map(ch), bytes = mapped < 256 ? 1 : 2;
         written += bytes;
         if (bytes == 2) {
             if (last - 1 > destination) { e.Write8(destination, mapped >> 8); e.Write8(destination + 1, mapped); }
@@ -79,11 +82,11 @@ template <class E> U Map(E &e, U descriptor, U flags, U source, U count, U outpu
     if (flags & 0x300) {
         scratch = e.Scratch(count);
         if (!scratch) { e.Error(OutOfMemory); return 0; }
-        e.Case(flags & 0x100, source, count, scratch, count);
+        count = e.Case(flags & 0x100, source, count, scratch, count);
         mapped = true;
         flags &= ~U(0x300);
     }
-    const U from = mapped && capacity ? scratch : source;
+    const U from = mapped ? scratch : source;
     U result = ~0u;
     switch (flags) {
     case Hiragana:
@@ -92,17 +95,17 @@ template <class E> U Map(E &e, U descriptor, U flags, U source, U count, U outpu
         if (capacity < count) { e.Error(InsufficientBuffer); result = 0; break; }
         result = Copy(e, descriptor, flags, from, count, output, capacity);
         break;
+    // A single character may need both a kana and a width mapping. Copy
+    // applies the descriptor's kana delta before its width table. Office XP
+    // also requests case conversion here (0x600100 on a Chinese system).
     case Halfwidth:
     case Fullwidth:
-        if (e.Multibyte(descriptor) && e.CodePage(descriptor) == 932) { e.Unported("LCMapStringA code page 932 width route"); result = 0; break; }
-        result = Copy(e, descriptor, flags, from, count, output, capacity);
-        break;
     case Hiragana | Halfwidth:
     case Katakana | Halfwidth:
     case Hiragana | Fullwidth:
     case Katakana | Fullwidth:
-        e.Unported("LCMapStringA two-transform copier BFFBDFA0");
-        result = 0;
+        if (e.Multibyte(descriptor) && e.CodePage(descriptor) == 932) { e.Unported("LCMapStringA code page 932 width route"); result = 0; break; }
+        result = Copy(e, descriptor, flags, from, count, output, capacity);
         break;
     default:
         break; // with EDI still -1

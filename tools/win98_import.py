@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Make a machine of Neo98 out of a Windows folder of a real PC, or a ZIP of one.
 
+    python3 tools/win98_import.py FOLDER/C --export BACKUP.zip
     python3 tools/win98_import.py SOURCE --target FOLDER/C
 
 The source is only read: the machine is a copy (on APFS a clone, which takes no
@@ -13,7 +14,7 @@ files".
 import argparse
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import shutil
 import signal
 import stat
@@ -23,10 +24,9 @@ import tempfile
 import time
 import zipfile
 import win98_c
-
-# What the host needs to start the desktop. HoldsWindows in
-# tools/host_setup.mm looks for the same files.
-REQUIRED = ('WINDOWS/EXPLORER.EXE', 'WINDOWS/SYSTEM.DAT', 'WINDOWS/USER.DAT', 'WINDOWS/FONTS/VGAFIX.FON')
+import win98_package
+import win98_source
+from win98_package import REQUIRED, validate
 
 
 def spelled(root, name):
@@ -49,14 +49,6 @@ def capitals(root):
             wanted = Path(root, *parts[:depth])
             found = spelled(root, '/'.join(parts[:depth]))
             if found and found != wanted: found.rename(wanted)
-
-
-def validate(root):
-    root = Path(root)
-    missing = [name for name in REQUIRED if not (root / name).is_file()]
-    if missing:
-        raise RuntimeError('Windows 98 files missing: ' + ', '.join(missing))
-    return root
 
 
 def unlock(root):
@@ -96,7 +88,7 @@ def copy_folder(source, target):
 
 def import_machine(source, target):
     source, target = Path(source).resolve(), Path(target).absolute()
-    if target.exists() or win98_c.journal(target).exists():
+    if os.path.lexists(target) or os.path.lexists(win98_c.journal(target)):
         raise RuntimeError(f'Destination folder already exists: {target}')
     if source.is_dir():
         # Before anything is made: the destination could lie in the source.
@@ -104,31 +96,37 @@ def import_machine(source, target):
         if missing: raise RuntimeError('Windows 98 files missing: ' + ', '.join(missing))
         if target.resolve().is_relative_to(source):
             raise RuntimeError('The destination must not be inside the source folder.')
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='.neo98-import-', dir=target.parent) as temporary:
-        staging = Path(temporary) / 'C'
+    # A new system folder can be published in one rename, journal included.
+    # Also support legacy callers adding a drive to an existing directory.
+    new_system = target.name == 'C' and not os.path.lexists(target.parent)
+    base = target.parent.parent if new_system else target.parent
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.neo98-import-', dir=base) as work:
+        temporary = Path(work) / 'machine'
+        temporary.mkdir(mode=0o700)
+        staging = temporary / 'C'
         if source.is_dir():
             print('setup: copying Windows 98', flush=True)
             copy_folder(source, staging)
             journal = win98_c.journal(source)
-            if journal.is_file(): shutil.copy2(journal, Path(temporary) / 'C.registry')
+            if journal.is_file(): shutil.copy2(journal, temporary / 'C.registry')
         else:
             print('setup: checking and extracting the ZIP', flush=True)
-            extracted = Path(temporary) / 'zip'
-            with zipfile.ZipFile(source) as archive:
-                for item in archive.infolist():
-                    path = PurePosixPath(item.filename)
-                    mode = item.external_attr >> 16
-                    if path.is_absolute() or '..' in path.parts or '\\' in item.filename or stat.S_ISLNK(mode):
-                        raise RuntimeError('The ZIP contains an unsafe path.')
-                archive.extractall(extracted)
-            candidates = [p.parent for p in extracted.rglob('*')
-                          if p.name.upper() == 'WINDOWS' and p.is_dir() and spelled(p, 'EXPLORER.EXE')]
-            if len(candidates) != 1:
-                raise RuntimeError('The ZIP must contain exactly one Windows 98 drive C:.')
-            shutil.move(str(candidates[0]), staging)
-            journal = win98_c.journal(candidates[0])
-            if journal.is_file(): shutil.copy2(journal, Path(temporary) / 'C.registry')
+            extracted = Path(work) / 'zip'
+            with win98_source.open_zip(source, system=True) as archive:
+                win98_package.check_archive(archive, temporary)
+                if win98_package.MANIFEST in archive.namelist():
+                    win98_package.unpack_package(archive, temporary)
+                else:
+                    archive.extractall(extracted)
+            if extracted.exists():
+                candidates = [p.parent for p in extracted.rglob('*')
+                              if p.name.upper() == 'WINDOWS' and p.is_dir() and spelled(p, 'EXPLORER.EXE')]
+                if len(candidates) != 1:
+                    raise RuntimeError('The ZIP must contain exactly one Windows 98 drive C:.')
+                shutil.move(str(candidates[0]), staging)
+                journal = win98_c.journal(candidates[0])
+                if journal.is_file(): shutil.copy2(journal, temporary / 'C.registry')
         capitals(staging)
         validate(staging)
         # An imported original gets the same host settings as an ISO install.
@@ -139,7 +137,7 @@ def import_machine(source, target):
             import win98_glide_driver
             import win98_short_names
             print('setup: preparing Windows 98', flush=True)
-            journal = Path(temporary) / 'C.registry'
+            journal = temporary / 'C.registry'
             win98_folder.cleanup(staging, staging, journal)
             try:
                 win98_time_zone.apply(staging, journal)
@@ -161,9 +159,28 @@ def import_machine(source, target):
             (staging / win98_c.MARKER).write_text(json.dumps({'imported': True, 'checksums': count,
                 'created': time.strftime('%Y-%m-%dT%H:%M:%S')}, indent=2) + '\n')
         (staging / win98_c.PRISTINE_MANIFEST).unlink(missing_ok=True)
-        os.rename(staging, target)
-        journal = Path(temporary) / 'C.registry'
-        if journal.is_file(): os.rename(journal, win98_c.journal(target))
+        journal = temporary / 'C.registry'
+        if journal.is_file():
+            marker = win98_c.legacy_read(staging / win98_c.MARKER)
+            record = json.loads(marker.read_text())
+            if isinstance(record, dict) and 'registry_journal' in record:
+                record['registry_journal'] = str(win98_c.journal(target))
+                marker.write_text(json.dumps(record, indent=2) + '\n')
+        if new_system:
+            if os.path.lexists(target.parent):
+                raise RuntimeError(f'Destination already exists: {target.parent}')
+            os.rename(temporary, target.parent)
+        else:
+            if os.path.lexists(target) or os.path.lexists(win98_c.journal(target)):
+                raise RuntimeError(f'Destination already exists: {target}')
+            have_journal = journal.is_file()
+            try:
+                if have_journal: os.rename(journal, win98_c.journal(target))
+                os.rename(staging, target)
+            except BaseException:
+                if have_journal and staging.exists() and not journal.exists() and win98_c.journal(target).is_file():
+                    os.rename(win98_c.journal(target), journal)
+                raise
     print(f'setup: Windows 98 ready in {target}', flush=True)
 
 
@@ -178,16 +195,21 @@ def stop_on_terminate():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('source', type=Path)
-    parser.add_argument('--target', type=Path, required=True, help='drive C: of the new machine')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--target', type=Path, help='drive C: of the new machine')
+    mode.add_argument('--export', type=Path, help='save the source drive C: as a new system ZIP')
     args = parser.parse_args(argv)
     stop_on_terminate()
     try:
-        import_machine(args.source, args.target)
+        if args.export:
+            win98_package.export_machine(args.source, args.export)
+        else:
+            import_machine(args.source, args.target)
         return 0
     except KeyboardInterrupt:
         print('setup: cancelled', flush=True)
         return 2
-    except (RuntimeError, OSError, zipfile.BadZipFile) as error:
+    except (RuntimeError, OSError, ValueError, OverflowError, zipfile.BadZipFile) as error:
         print(f'setup: ERROR: {error}', flush=True)
         return 1
 

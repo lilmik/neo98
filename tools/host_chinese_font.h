@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-// Use the user's own SimSun. At Windows UI sizes prefer the hand-drawn
+// Use the installed SimSun or MingLiU. At Windows UI sizes prefer the hand-drawn
 // monochrome strikes from the font's EBLC/EBDT tables over scaled outlines.
 namespace HostChineseFont {
 struct Face {
@@ -43,7 +43,17 @@ inline bool Glyph(unsigned unicode, unsigned pixels, DibDbcs::Glyph &out) {
         if (FT_Set_Pixel_Sizes(face, 0, pixels)) return false;
         font.height = pixels;
     }
-    const FT_UInt index = FT_Get_Char_Index(face, unicode);
+    FT_UInt index = FT_Get_Char_Index(face, unicode);
+    // SimSun may contain full-width kana only. Keep the CP932 character
+    // and advance, but fit its full-width counterpart into the half cell.
+    const bool compress = !index && unicode >= 0xff61 && unicode <= 0xff9f;
+    if (compress) {
+        static constexpr char16_t kana[] =
+            u"。「」、・ヲァィゥェォャュョッーアイウエオカキクケコサシスセソ"
+            u"タチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン゛゜";
+        static_assert(std::size(kana) == 64);
+        index = FT_Get_Char_Index(face, kana[unicode - 0xff61]);
+    }
     if (!index || FT_Load_Glyph(face, index, FT_LOAD_RENDER | FT_LOAD_MONOCHROME | FT_LOAD_TARGET_MONO)) return false;
     const auto slot = face->glyph;
     const auto &bitmap = slot->bitmap;
@@ -59,7 +69,7 @@ inline bool Glyph(unsigned unicode, unsigned pixels, DibDbcs::Glyph &out) {
             if (unsigned(x0 + int(x)) >= pixels) continue;
             const bool ink = bitmap.pixel_mode == FT_PIXEL_MODE_MONO ?
                 (line[x / 8] & (0x80 >> (x & 7))) != 0 : line[x] >= 128;
-            if (ink) out.Set(x0 + x, y0 + y);
+            if (ink) out.Set(compress ? (x0 + x) / 2 : x0 + x, y0 + y);
         }
     }
     entry.glyph = out; entry.key = key;
@@ -69,19 +79,22 @@ template<class Read> bool Load(Read read, std::string &error) {
     Face &font = Font();
     font.Reset();
     if (!Win98Ansi::Active()) return true;
-    if ((!read("C:\\WINDOWS\\FONTS\\SIMSUN.TTF", font.bytes) &&
-         !read("C:\\WINDOWS\\FONTS\\SIMSUN.TTC", font.bytes)) ||
+    const bool taiwan = Win98Ansi::chinesePage == 950;
+    const bool found = taiwan ? read("C:\\WINDOWS\\FONTS\\MINGLIU.TTC", font.bytes)
+                              : read("C:\\WINDOWS\\FONTS\\SIMSUN.TTF", font.bytes) ||
+                                read("C:\\WINDOWS\\FONTS\\SIMSUN.TTC", font.bytes);
+    if (!found ||
         FT_Init_FreeType(&font.library) ||
         FT_New_Memory_Face(font.library, font.bytes.data(), font.bytes.size(), 0, &font.face) ||
         FT_Select_Charmap(font.face, FT_ENCODING_UNICODE)) {
         font.Reset();
-        error = "Cannot load the Simplified Chinese Windows SimSun font.";
+        error = taiwan ? "Cannot load the Windows MingLiU font." : "Cannot load the Windows SimSun font.";
         return false;
     }
     DibDbcs::Glyph test;
     if (!Glyph(0x4e2d, 12, test)) {
         font.Reset();
-        error = "Cannot read Chinese glyphs from SimSun.";
+        error = "Cannot read Chinese glyphs from the installed font.";
         return false;
     }
     DibDbcs::rasterize = Glyph;

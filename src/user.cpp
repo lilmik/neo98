@@ -5985,6 +5985,19 @@ bool PostMessage(HWND h, unsigned msg, unsigned wp, unsigned lp)
     event=InputEvent{};event.target=h?WindowThread(h):active_thread;event.process=h?WindowProcess(h):active_process;
     return true;
 }
+bool PostDbcsCharacter(HWND h, unsigned character)
+{
+    // A partial WM_CHAR pair would consume the next keystroke as its trail.
+    // Posting here does not dispatch, so reserve room for both bytes first.
+    if (queued + 2 > QueueSize || !h || character < 256 || character > 0xffff) return false;
+    return PostMessage(h, 0x102, character >> 8, 1) && PostMessage(h, 0x102, character & 255, 1);
+}
+bool CharacterPending(HWND h)
+{
+    for (unsigned i = 0; i < queued; ++i)
+        if (queue[i].hwnd == h && queue[i].message == 0x102) return true;
+    return false;
+}
 void PostQuitMessage(unsigned code)
 {
     auto &task=CurrentMetadata();
@@ -8113,7 +8126,7 @@ bool Render()
     USER_PROFILE(UserRender);
     // Preserve the last complete desktop before any owner-draw callbacks
     // yield to the host in the middle of this pass.
-    if (!scanout_bits && !exclusive_mode && !ScreenModeActive()) MaterializeScreen();
+    if (!host_direct_presentation && !scanout_bits && !exclusive_mode && !ScreenModeActive()) MaterializeScreen();
     const int render_save=Gdi::SaveDC(screen);
     if(!render_save)return false;
     USER_TRACE("RENDER dirty=%u\n", dirty ? 1u : 0u);

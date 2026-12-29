@@ -19,6 +19,10 @@ inline bool CommitChineseText(const char *utf8)
     // Windows 98 WordPad's RICHED20.DLL interprets the whole WM_CHAR
     // value as a UTF-16 code unit even for its ANSI window class.
     const bool wide = Win98Ansi::Same(klass, "RichEdit20A") || Win98Ansi::Same(klass, "RichEdit20W");
+    // Office's ANSI editors read just the low byte of each WM_CHAR.
+    const bool byteStream = Win98Ansi::Same(klass, "_WwF") || Win98Ansi::Same(klass, "_WwG") ||
+                            Win98Ansi::Same(klass, "EXCEL7") || Win98Ansi::Same(klass, "XLMAIN") ||
+                            Win98Ansi::Same(klass, "paneClassDC");
     bool sent = false;
     const std::string text = HostVolume::ToGuest(utf8);
     for (size_t i = 0; i < text.size(); ++i) {
@@ -26,9 +30,11 @@ inline bool CommitChineseText(const char *utf8)
         if (code < 32 || code == 127) continue;
         if (Win98Ansi::Pair(text.data()+i, unsigned(text.size()-i)))
             code = (code << 8) | (unsigned char)text[++i];
-        // Keep each DBCS character atomic for undo and text limits.
+        // Native controls consume a packed pair, RichEdit a UTF-16 code unit.
         if (wide && code >= 128) code = Win98Ansi::dbcs.Wide(code);
-        if (!User::PostMessage(window, 0x102, code, 1)) break;
+        if (byteStream && code > 255) {
+            if (!User::PostDbcsCharacter(window, code)) break;
+        } else if (!User::PostMessage(window, 0x102, code, 1)) break;
         sent = true;
     }
     return sent;
