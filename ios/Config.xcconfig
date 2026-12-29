@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 SDKROOT = iphoneos
 SUPPORTED_PLATFORMS = iphoneos iphonesimulator
-IPHONEOS_DEPLOYMENT_TARGET = 16.0
+// Optional iPadOS 15 compatibility build gets its own C/C++ object tree.
+NEO98_IOS15 = NO
+NEO98_MIN_IOS_NO = 16.0
+NEO98_MIN_IOS_YES = 15.0
+NEO98_SUFFIX_YES = -15
+IPHONEOS_DEPLOYMENT_TARGET = $(NEO98_MIN_IOS_$(NEO98_IOS15))
+NEO98_CORE_DIR = $(PLATFORM_NAME)$(NEO98_SUFFIX_$(NEO98_IOS15))
 TARGETED_DEVICE_FAMILY = 1,2
 ARCHS = arm64
 SUPPORTS_MACCATALYST = NO
@@ -27,7 +33,15 @@ INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPo
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
 SWIFT_OBJC_BRIDGING_HEADER = Neo98/Bridge.h
-OTHER_LDFLAGS = $(inherited) "$(PROJECT_DIR)/../build/ios/$(PLATFORM_NAME)/libNeo98Core.a" -lc++ -lz -liconv -framework Metal -framework CoreVideo -framework Flutter -framework AudioToolbox -framework AVFAudio
+// Only explicit experimental builds link a different ARM64 interpreter.
+NEO98_TCI_VARIANT = DEFAULT
+NEO98_CORE_DEFAULT = libNeo98Core.a
+NEO98_CORE_COMBINED = tci-lab/libNeo98-combined.a
+NEO98_CORE_ASM = tci-lab/libNeo98-asm.a
+NEO98_CORE_REGS = tci-lab/libNeo98-regs.a
+NEO98_CORE_ASM_REGS = tci-lab/libNeo98-asm-regs.a
+NEO98_CORE_LIBRARY = $(NEO98_CORE_$(NEO98_TCI_VARIANT))
+OTHER_LDFLAGS = $(inherited) "$(PROJECT_DIR)/../build/ios/$(NEO98_CORE_DIR)/$(NEO98_CORE_LIBRARY)" -lc++ -lz -liconv -framework Metal -framework CoreVideo -framework Flutter -framework AudioToolbox -framework AVFAudio
 DEAD_CODE_STRIPPING = YES
 
 FRAMEWORK_SEARCH_PATHS = $(inherited) "$(BUILT_PRODUCTS_DIR)"

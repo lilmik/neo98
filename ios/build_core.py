@@ -24,19 +24,22 @@ def xcrun(sdk, *args):
     return subprocess.check_output(['xcrun', '--sdk', sdk, *args], text=True).strip()
 
 
-def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False, tci_lab=False):
+def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False, tci_lab=False, tci_arm64=False):
+    tci_lab = tci_lab or tci_arm64
     if tci_lab and (core_only or profile_demo or profile_system):
         raise ValueError('The TCI lab requires an uninstrumented full core')
     if (profile_demo or profile_system) and (sdk != 'macosx' or core_only or (profile_demo and profile_system)):
         raise ValueError('Choose one profiler and the full macosx mobile runtime')
-    out = OUT / sdk
+    ios15 = sdk != 'macosx' and os.getenv('NEO98_IOS15') == 'YES'
+    out = OUT / (sdk + ('-15' if ios15 else ''))
     out.mkdir(parents=True, exist_ok=True)
     os.chdir(out)
     from unicorn_dependencies import ensure
     ensure("unicorn")
     arm64_table()
     sysroot = xcrun(sdk, '--show-sdk-path')
-    target = ['-target', TRIPLE[sdk], '-isysroot', sysroot]
+    triple = TRIPLE[sdk].replace('ios16.0', 'ios15.0') if ios15 else TRIPLE[sdk]
+    target = ['-target', triple, '-isysroot', sysroot]
     common = [*target, '-O2', '-DNDEBUG', '-fno-omit-frame-pointer',
               '-fvisibility=hidden', f'-ffile-prefix-map={ROOT}=.', '-gline-tables-only']
     cpp = ['-std=c++17', '-DNEO98_RUNTIME_CONTENT', '-DNEO98_NO_REGISTRY_IMAGE',
@@ -85,7 +88,7 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
         compile_one(ROOT/'src'/f'{name}.cpp', 'runtime', cpp)
     if not core_only:
         from dependencies import prepare
-        prepare(compile_one, cpp, out)
+        prepare(compile_one, cpp, out, sdk)
         if device_tests:
             # Reuse desktop pixel expectations on the physical GPU. Some
             # fixtures call Begin inside assert, even in the Release app.
@@ -99,7 +102,7 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
     ninja += [f'build {library}: archive ' + ' '.join(objects), f'default {library}']
     if tci_lab:
         from tci_variants import archives
-        ninja += archives(out, lab_inputs, objects, profile=sdk == 'macosx')
+        ninja += archives(out, lab_inputs, objects, profile=sdk == 'macosx', arm64=tci_arm64)
     Path('build.ninja').write_text('\n'.join(ninja) + '\n')
     subprocess.run(['ninja', '-j', str(jobs), '-k', '8'], check=True)
 
@@ -111,6 +114,8 @@ if __name__ == '__main__':
     parser.add_argument('--core-only', action='store_true')
     parser.add_argument('--profile-demo', action='store_true', help='separate macOS demo measurement library')
     parser.add_argument('--profile-system', action='store_true', help='separate macOS system measurement library')
-    parser.add_argument('--tci-lab', action='store_true', help='also build isolated non-JIT experiment libraries')
+    lab = parser.add_mutually_exclusive_group()
+    lab.add_argument('--tci-arm64', action='store_true', help='compare precompiled ARM64 dispatch and resident registers')
+    lab.add_argument('--tci-lab', action='store_true', help='also build isolated non-JIT experiment libraries')
     args = parser.parse_args()
-    build(args.sdk, args.jobs, args.core_only, args.profile_demo, args.profile_system, args.tci_lab)
+    build(args.sdk, args.jobs, args.core_only, args.profile_demo, args.profile_system, args.tci_lab, args.tci_arm64)

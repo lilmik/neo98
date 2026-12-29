@@ -437,13 +437,13 @@ def prepare_dos(compile_one, cpp, out):
     compile_one(ROOT/'tools/host_dos_vm.cpp', 'mobile', [*cpp, '-DNEO98_STATIC_DOS'])
 
 
-def prepare(compile_one, cpp, out):
+def prepare(compile_one, cpp, out, sdk):
     fetch()
     prepare_unicorn(compile_one, out)
     prepare_dos(compile_one, cpp, out)
     compile_one(ROOT/'tools/host_metal.mm', 'mobile', [*cpp, '-fobjc-arc'])
     compile_one(HERE/'runtime/MetalDisplay.mm', 'mobile', [*cpp, '-fobjc-arc'])
-    if out.name in ('iphoneos', 'iphonesimulator'):
+    if sdk in ('iphoneos', 'iphonesimulator'):
         compile_one(HERE/'runtime/Audio.mm', 'mobile', [*cpp, '-fobjc-arc'])
     compile_one(ROOT/'src/d3d_shader_msl.cpp', 'mobile', cpp)
     ft = out/'freetype-VER-2-14-1'

@@ -83,7 +83,7 @@
             buildActionMask = 2147483647;
             files = ();
             inputPaths = ();
-            outputPaths = ("$(PROJECT_DIR)/../build/ios/$(PLATFORM_NAME)/libNeo98Core.a");
+            outputPaths = ("$(PROJECT_DIR)/../build/ios/$(NEO98_CORE_DIR)/$(NEO98_CORE_LIBRARY)");
             name = "Compile Neo98 and x86 interpreter";
             runOnlyForDeploymentPostprocessing = 0;
             shellPath = /bin/sh;

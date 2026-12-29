@@ -196,10 +196,11 @@ def interpreter(code, fuse, thread):
 
 
 VARIANTS = ('tci', 'super', 'tcti', 'combined')
+ARM_VARIANTS = ('combined', 'asm', 'regs', 'asm-regs')
 FUSED_LENGTHS = {'n98_load_addi_ext': 3, 'n98_add_ext': 2, 'n98_movi_store': 2}
 
 
-def archives(out, inputs, objects, profile):
+def archives(out, inputs, objects, profile, arm64=False):
     """Keep the original archive intact. Replace only matching objects in copies."""
     from dependencies import write
     rules = []
@@ -216,7 +217,12 @@ def archives(out, inputs, objects, profile):
     original = tci.read_text()
     emit = compile_lab('emit', 'tcg.c', emitter(tcg.read_text()))
     sources = {name: interpreter(original, name != 'tcti', name != 'super') for name in VARIANTS[1:]}
-    if profile:
+    if arm64:
+        from tci_arm64 import specialize
+        base = sources['combined']
+        sources = {'combined': base, 'asm': specialize(base, True, False),
+                   'regs': specialize(base, False, True), 'asm-regs': specialize(base, True, True)}
+    elif profile:
         from tci_profile import instrument
         sources['profile'] = instrument(original)
         sources['fusion-profile'] = instrument(sources['super'], FUSED_LENGTHS)

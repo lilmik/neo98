@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 from tci_checks import verify
-from tci_variants import VARIANTS, FUSED_LENGTHS
+from tci_variants import ARM_VARIANTS, FUSED_LENGTHS, VARIANTS
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -33,11 +33,11 @@ def escape(path):
     return str(path).replace('$', '$$').replace(' ', '$ ').replace(':', '$:')
 
 
-def build(profile=False, system=False):
+def build(profile=False, system=False, variants=VARIANTS):
     LAB.mkdir(parents=True, exist_ok=True)
-    libraries = {'tci': CORE}
-    for name in (*VARIANTS[1:], *(['profile', 'fusion-profile'] if profile else [])):
-        libraries[name] = BASE / 'tci-lab' / f'libNeo98-{name}.a'
+    libraries = {}
+    for name in (*variants, *(['profile', 'fusion-profile'] if profile else [])):
+        libraries[name] = CORE if name == 'tci' else BASE / 'tci-lab' / f'libNeo98-{name}.a'
     ninja = [
         'rule compile',
         '  command = $cc $flags -MMD -MF $out.d -c $in -o $out',
@@ -62,10 +62,10 @@ def build(profile=False, system=False):
                 ninja.append('  extra = -framework CoreVideo -framework IOSurface -framework ImageIO -framework CoreGraphics')
     write(LAB / 'build.ninja', '\n'.join(ninja) + '\n')
     subprocess.run(['ninja', '-j', '4', '--quiet'], cwd=LAB, check=True)
-    return {name: libraries[name] for name in VARIANTS}
+    return {name: libraries[name] for name in variants}
 
 
-def desktop(source, profile):
+def desktop(source, profile, variants=VARIANTS, prefix=''):
     """Optional end-to-end check, outside the timed microbenchmarks."""
     source = source.resolve()
     if (source in LAB.parents or source == LAB or LAB in source.parents or
@@ -73,7 +73,7 @@ def desktop(source, profile):
         raise ValueError('Expected an installed Win98 C directory outside the output tree')
     journal = source.with_name(source.name + '.registry')
     sessions = {}
-    for name in (*VARIANTS, *(['profile'] if profile else [])):
+    for name in (*variants, *(['profile'] if profile else [])):
         with tempfile.TemporaryDirectory(dir=LAB) as tmp:
             drive = Path(tmp) / 'C'
             shutil.copytree(source, drive)
@@ -93,7 +93,7 @@ def desktop(source, profile):
                 mount, ready = (r['wall_ms'] for r in stages[:2])
                 print(f'{name} boot {boot}: mount {mount:.1f} ms, desktop after mount {ready:.1f} ms, '
                       f'CPU {cpu:.1f} ms', flush=True)
-        write(LAB / 'system.json', json.dumps(sessions, indent=2) + '\n')
+        write(LAB / f'{prefix}system.json', json.dumps(sessions, indent=2) + '\n')
 
 
 def show_profile(path, output):
@@ -140,28 +140,31 @@ def benchmark(name, scale, profile=None):
     return {row.pop('name'): row for row in rows}
 
 
-def check(rows, baseline):
+def check(rows, baseline, reference='tci'):
     for case in CASES:
         for key in ('checksum', 'iterations'):
             if rows[case][key] != baseline[case][key]:
-                raise ValueError(f'{case} {key} differs from TCI')
+                raise ValueError(f'{case} {key} differs from {reference}')
 
 
-def summary(rounds):
+def summary(rounds, variants=VARIANTS):
     # Compute ratios within each round so transient clock changes affect
     # paired comparisons less. Give each workload equal weight.
     result = {}
     if len(rounds) == 1:
         print('Smoke check only. Use 4 or more paired rounds for performance comparisons.')
-    print('CPU throughput vs TCI (paired medians, positive = faster)')
-    print(f'{"workload":12} {"TCI/ms":>8} {"super":>10} {"tcti":>10} {"combined":>10}')
+    reference = variants[0]
+    label = 'TCI' if reference == 'tci' else reference
+    width = max(8, len(label) + 3)
+    print(f'CPU throughput vs {label} (paired medians, positive = faster)')
+    print(f'{"workload":12} {label + "/ms":>{width}}' + ''.join(f' {name:>10}' for name in variants[1:]))
     for case in (*CASES, 'geomean'):
         row = {}
-        baseline = statistics.median(r['tci'][case]['cpu_ns'] for r in rounds) / 1e6 if case in CASES else None
-        line = f'{case:12} ' + (f'{baseline:8.2f}' if baseline else ' ' * 8)
-        for name in VARIANTS[1:]:
+        baseline = statistics.median(r[reference][case]['cpu_ns'] for r in rounds) / 1e6 if case in CASES else None
+        line = f'{case:12} ' + (f'{baseline:{width}.2f}' if baseline else ' ' * width)
+        for name in variants[1:]:
             ratios = [statistics.geometric_mean(
-                r['tci'][k]['cpu_ns'] / r[name][k]['cpu_ns']
+                r[reference][k]['cpu_ns'] / r[name][k]['cpu_ns']
                 for k in (CASES if case == 'geomean' else [case])) for r in rounds]
             median = statistics.median(ratios)
             row[name] = dict(ratio=median, low=min(ratios), high=max(ratios),
@@ -180,8 +183,11 @@ def main(args):
         args.verify = True
     if not 1 <= args.rounds <= 100 or not 1 <= args.scale <= 100:
         raise ValueError('rounds and scale must be between 1 and 100')
-    subprocess.run([sys.executable, HERE / 'build_core.py', 'macosx', '--tci-lab'], cwd=ROOT, check=True)
-    libraries = build(args.profile, bool(args.drive))
+    variants = ARM_VARIANTS if args.arm64 else VARIANTS
+    prefix = 'arm64-' if args.arm64 else ''
+    target = '--tci-arm64' if args.arm64 else '--tci-lab'
+    subprocess.run([sys.executable, HERE / 'build_core.py', 'macosx', target], cwd=ROOT, check=True)
+    libraries = build(args.profile, bool(args.drive), variants)
     tests = verify(LAB, libraries) if args.verify else []
     if tests:
         print(f'{len(tests)} CPU checks passed on all {len(libraries)} variants')
@@ -191,19 +197,19 @@ def main(args):
     # and each ordered pair through adjacent positions in four rounds.
     rounds = []
     for i in range(args.rounds):
-        order = [VARIANTS[(i + j) % 4] for j in (0, 1, 3, 2)]
+        order = [variants[(i + j) % 4] for j in (0, 1, 3, 2)]
         runs = {name: benchmark(name, args.scale) for name in order}
         for name in runs:
-            check(runs[name], runs['tci'])
+            check(runs[name], runs[variants[0]], variants[0])
         rounds.append(runs)
     if args.profile:
         check(profiled, rounds[0]['tci'] if args.scale == 1 else benchmark('tci', 1))
-    results = dict(rounds=rounds, scale=args.scale, checks=tests, summary=summary(rounds))
-    report = LAB / ('smoke.json' if args.quick else 'results.json')
+    results = dict(rounds=rounds, scale=args.scale, checks=tests, summary=summary(rounds, variants))
+    report = LAB / (prefix + ('smoke.json' if args.quick else 'results.json'))
     write(report, json.dumps(results, indent=2) + '\n')
     print(report, flush=True)
     if args.drive:
-        desktop(args.drive, args.profile)
+        desktop(args.drive, args.profile, variants, prefix)
 
 
 if __name__ == '__main__':
@@ -212,7 +218,9 @@ if __name__ == '__main__':
     mode.add_argument('--quick', action='store_true', help='one smoke round and all CPU checks')
     mode.add_argument('--rounds', type=int, default=4, help='use 1 for smoke testing, multiples of 4 for comparisons')
     p.add_argument('--scale', type=int, default=1, help='multiply loop iterations (1..100)')
-    p.add_argument('--profile', action='store_true', help='separate diagnostic run, always at scale 1')
+    experiment = p.add_mutually_exclusive_group()
+    experiment.add_argument('--profile', action='store_true', help='separate diagnostic run, always at scale 1')
+    experiment.add_argument('--arm64', action='store_true', help='compare ARM64 dispatch and register caching against combined')
     p.add_argument('--verify', action='store_true', help='also run the short CPU correctness tests')
     p.add_argument('--drive', type=Path, help='also exercise Win98 desktop and accessories on temporary copies')
     try:

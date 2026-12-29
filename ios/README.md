@@ -109,7 +109,7 @@ open "$RELAY"
 
 源码保存在 [lilmik/neo98 的 ipad 分支](https://github.com/lilmik/neo98/tree/ipad)。独立检出可运行 `git clone --branch ipad --single-branch https://github.com/lilmik/neo98.git neo98-ipad`。仓库包含 Flutter 界面、Xcode 项目、运行层、测试脚本和项目图标。开发签名由本机 Xcode 提供。请另行备份系统包和使用后的应用数据。
 
-已在 Apple Silicon Mac 上使用 Xcode 27.3、Flutter 3.35.7、Dart 3.9.2、Python 3 和 Ninja 构建。应用目标为 arm64 的 iOS 和 iPadOS 16.0 及以上版本。XCUITest 目标最低为 17.0。首次构建需预取 Flutter 引擎、Dart 包以及 [dependencies.py](dependencies.py) 与 [unicorn/dependencies.json](../unicorn/dependencies.json) 指定的源码。首次完成后 Xcode 会复用缓存。
+已在 Apple Silicon Mac 上使用 Xcode 27.3、Flutter 3.35.7、Dart 3.9.2、Python 3 和 Ninja 构建。默认应用目标为 arm64 的 iOS 和 iPadOS 16.0 及以上版本。可以单独生成[最低系统为 15.0 的兼容构建](#ipad-air-兼容构建)。XCUITest 目标最低为 17.0。首次构建需预取 Flutter 引擎、Dart 包以及 [dependencies.py](dependencies.py) 与 [unicorn/dependencies.json](../unicorn/dependencies.json) 指定的源码。首次完成后 Xcode 会复用缓存。
 
 在仓库根目录运行下列命令。Xcode 找不到 Flutter 时，请在构建设置中将 `FLUTTER_ROOT` 指向 Flutter SDK 根目录。
 
@@ -150,6 +150,28 @@ Windows 程序通过 Winsock 和 WSOCK2.VXD 使用与 Mac 版共用的 [POSIX �
 
 解释器还对十种常见的相邻操作直接分派。例如，64 位寄存器加法后紧接着 32 位零扩展时，直接进入相应处理程序。每条操作仍按原顺序执行，保留访存、异常和指令预算语义。这项改动不生成可执行代码。
 
+### iPad Air 兼容构建
+
+Xcode 设置 `NEO98_IOS15=YES` 会把应用与运行核心的部署目标一起降至 15.0。对应的 C/C++ 对象存放在 `build/ios/iphoneos-15/` 或 `build/ios/iphonesimulator-15/`，与默认构建分开。保留 Flutter、Metal、音频和输入接口。系统版本与解释器可以分别选择。
+
+| `NEO98_TCI_VARIANT` | 运行核心 |
+| --- | --- |
+| `DEFAULT` | 默认的 Unicorn TCI |
+| `COMBINED` | 静态融合和直接线程化 |
+| `ASM` | 在 COMBINED 上增加 ARM64 汇编分派和部分宿主读写 |
+| `REGS` | 在 COMBINED 上增加寄存器常驻与操作数特化 |
+| `ASM_REGS` | 同时试用上述两项优化 |
+
+在仓库根目录运行以下命令可以构建无签名的 Air 测试包。用于设备安装时，按[真机说明](DEVICE.md)选择设备和签名团队，并移除 `CODE_SIGNING_ALLOWED=NO`。安装前先核对系统版本。
+
+```sh
+xcodebuild -project ios/Neo98.xcodeproj -scheme Neo98 -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath build/ios/Air15Build \
+  NEO98_IOS15=YES NEO98_TCI_VARIANT=ASM_REGS CODE_SIGNING_ALLOWED=NO build
+```
+
+[初代 Air 的型号](https://support.apple.com/zh-cn/108043)为 A1474、A1475 和 A1476。[Apple 的系统发布记录](https://support.apple.com/zh-cn/100100)中，初代 Air 属于 iOS 12 系列，Air 2 属于 iPadOS 15 系列。初代无法使用此构建。现有 Flutter 引擎最低要求 iOS 13，Xcode 27.3 提供的 iPhoneOS SDK 最低部署目标是 15.0。iOS 12 还需要处理单窗口生命周期、旧输入接口、异步任务、文件系统以及 Metal 的差异。
+
 ### TCI 快速验证
 
 在 Apple 芯片 Mac 的仓库根目录运行。首次会构建移动核心和测试程序，后续由 Ninja 增量编译。日常检查只需要第一条命令，不需要 Windows、游戏、模拟器或真机。
@@ -167,6 +189,15 @@ python3 ios/benchmark_tci.py --drive /path/to/system/C
 输出在 `build/ios/tci-lab/`。快速检查写入 `smoke.json`，正式对照写入 `results.json`，包含每轮 CPU 时间、墙钟时间、校验值和汇总。计数文件为 `profile.json` 和 `fusion-profile.json`。可选的系统测试写入 `system.json` 和 `system-profile.json`。再次执行同种测试会更新相应文件。
 
 在需要交叉编译时运行 `python3 ios/build_core.py iphoneos --tci-lab` 或 `python3 ios/build_core.py iphonesimulator --tci-lab`。实验库单独放在 `build/ios/<SDK>/tci-lab/`，文件名为 `libNeo98-super.a`、`libNeo98-tcti.a` 和 `libNeo98-combined.a`。现有 Xcode 工程继续链接默认的 `libNeo98Core.a`。
+
+### ARM64 寄存器与汇编对照
+
+```sh
+python3 ios/benchmark_tci.py --arm64 --quick
+python3 ios/benchmark_tci.py --arm64 --verify --rounds 12 --scale 3
+```
+
+`--arm64` 使用 `combined` 为基线，比较 `asm`、`regs` 和 `asm-regs`。输出文件名增加 `arm64-` 前缀。可追加 `--drive` 验证桌面，原始字节码的 `--profile` 模式继续用上一节的命令。只交叉编译静态库时可用 `python3 ios/build_core.py iphoneos --tci-arm64`。
 
 ### 系统级性能测试
 
