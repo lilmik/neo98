@@ -23,6 +23,7 @@
 #include "win98_pifmgr.h"
 #include "win98_ne_image.h"
 #include "dos_vm_truetype.h"
+#include "dos_vm_dbcs.h"
 #include "sound.h"
 #include "dos_vm_sound.h"
 #include <string.h>
@@ -1853,8 +1854,7 @@ bool Application::DosVmTextCells(const unsigned short *cells, unsigned columns, 
     auto &d = *dos_vm;
     const auto *provider = DosVm::Current();
     const auto *face = static_cast<const DosVmState::Face *>(raster);
-    static const unsigned palette[16] = {0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xaa5500, 0xaaaaaa,
-                                         0x555555, 0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55, 0xffffff};
+    const auto &palette = DosVmDbcs::Palette;
     const unsigned width = columns * fw, height = rows * fh;
     if (width != d.width || height != d.height || d.scale != 1 || !d.pixels)
     {
@@ -1891,6 +1891,7 @@ bool Application::DosVmTextCells(const unsigned short *cells, unsigned columns, 
                     out[x] = on ? fg : bg;
                 }
         }
+    DosVmDbcs::Draw(cells, columns, rows, d.pixels, width, height);
     unsigned column = 0, row = 0, start = 0, end = 0, lines = 0;
     if (provider->TextCursor && provider->TextCursor(provider->owner, d.session, column, row, start, end, lines) && lines &&
         !(start & 0x20) && start <= end && column < columns && row < rows && !d.cursor_phase)
@@ -1957,6 +1958,17 @@ void Application::DosVmScale()
             unsigned *out = d.pixels + (size_t)y * width;
             for (unsigned x = 0; x < width; ++x) out[x] = row[x * d.raw_width / width];
         }
+    // Standalone DOS, Alt+Enter and the WOAFont fallback display VGA
+    // pixels. ScreenText refuses graphics modes. Keep those frames intact.
+    if (!d.text_picture && DosVmDbcs::Enabled() && d.session)
+    {
+        const auto *provider = DosVm::Current();
+        unsigned columns = 0, rows = 0;
+        static unsigned short cells[80 * 50];
+        if (provider && provider->ScreenText &&
+            provider->ScreenText(provider->owner, d.session, columns, rows, cells, 80 * 50))
+            DosVmDbcs::Draw(cells, columns, rows, d.pixels, width, height);
+    }
     if (d.selected && d.text_columns && d.text_rows)
     {
         // The marked block, inverted, in cells of the text mode.

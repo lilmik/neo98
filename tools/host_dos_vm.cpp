@@ -16,6 +16,7 @@
 // the machine. The runner thread of this file does exactly that and nothing
 // else. Everything the guest touches is a copy behind a mutex.
 #include "host_dos_vm.h"
+#include "../src/win98_ansi.h"
 #include "../src/sound_synth.h"
 #include "../src/sound.h"
 #include "dosbox_pure_neo98.h"
@@ -2383,7 +2384,17 @@ bool KeptEntry(const Volume::Entry &entry, Neo98DbpEntry &out)
     out = Neo98DbpEntry();
     const char *name = entry.alias[0] ? entry.alias : entry.name;
     if (strlen(name) > 12) return false;
-    for (unsigned i = 0; name[i]; ++i) out.name[i] = char(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+    for (unsigned i = 0; name[i]; ++i)
+    {
+        if (Win98Ansi::Pair(name + i))
+        {
+            // A GBK or Big5 trail byte may look like a lowercase letter.
+            out.name[i] = name[i];
+            ++i;
+            out.name[i] = name[i];
+        }
+        else out.name[i] = char(name[i] >= 'a' && name[i] <= 'z' ? name[i] - 32 : name[i]);
+    }
     snprintf(out.long_name, sizeof out.long_name, "%s", entry.name);
     out.attributes = entry.attributes & 0x3f;
     out.size = entry.size;

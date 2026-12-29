@@ -584,6 +584,46 @@ final class Neo98UITests: XCTestCase {
         waitForWindow("Progman")
     }
 
+    func testDosChineseDirectory() {
+        func keys(_ codes: [Int]) {
+            for code in codes { element("desktop.key.\(code)").tap() }
+        }
+        func directories(_ mode: String, shot: String) {
+            func waitForPrompt() {
+                var since: Date?
+                wait(display, for: mode, timeout: 35) { item in
+                    guard let value = item.value as? String,
+                          value.hasPrefix("tty|") || value.hasPrefix("ttyGrab|"),
+                          value.hasSuffix("|" + mode) else {
+                        since = nil
+                        return false
+                    }
+                    if since == nil { since = Date() }
+                    return Date().timeIntervalSince(since!) >= 1
+                }
+            }
+            waitForPrompt()
+            keys([67, 68, 32, 220, 87, 73, 78, 68, 79, 87, 83, 13]) // CD \WINDOWS
+            // Shift+8 types * on the portrait keyboard. Capture each listing
+            // separately so a long second result cannot scroll off the first.
+            for ext in ["PIF", "BMP"] {
+                keys([68, 73, 82, 32, 16, 56, 190] + ext.utf8.map { Int($0) } + [13])
+                waitForPrompt()
+                capture(shot + "-" + ext)
+            }
+            keys([69, 88, 73, 84, 13]) // EXIT
+            waitForWindow("Progman", settle: 2)
+        }
+
+        halfWidthDesktop()
+        openProgram("desktop.dos")
+        directories("DOS", shot: "ChineseDosWindow")
+        shutdownDialog()
+        keys([40, 40, 13]) // Third radio button, restart in MS-DOS mode.
+        directories("MS-DOS mode", shot: "ChineseDosStandalone")
+        wait(display, for: "return to portrait desktop") { $0.label.contains("820 × 615") }
+    }
+
     func testDos() {
         launchDesktop()
         openProgram("desktop.dos")

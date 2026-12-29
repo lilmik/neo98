@@ -10,7 +10,7 @@ out=build/ios/tests
 mkdir -p "$out"
 xcrun swiftc ios/Neo98/RelativeMouse.swift ios/tests/test_relative_mouse.swift -o "$out/test_relative_mouse"
 "$out/test_relative_mouse"
-for source in ios/tests/test_mobile_charset.cpp ios/tests/test_ddraw_rows.cpp ios/tests/test_indexed_surface.cpp \
+for source in ios/tests/test_mobile_charset.cpp ios/tests/test_dos_dbcs.cpp ios/tests/test_ddraw_rows.cpp ios/tests/test_indexed_surface.cpp \
               ios/tests/test_hardware_keyboard.cpp ios/tests/test_volume_keys.cpp ios/tests/test_simulator_window.cpp ios/tests/test_simulator_canvas.cpp \
               ios/tests/test_cpu_*.cpp \
               tools/test_cpu_nested_run.cpp tools/test_cpu_code_flush.cpp \

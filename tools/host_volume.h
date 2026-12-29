@@ -303,6 +303,10 @@ class Layered;
 class Drive final : public Volume::Backend
 {
     friend class Layered;
+    // A plain installation can also supply DOS with its Windows names.
+    // Both VM threads then use this drive's directory and handle caches.
+    using Guard = std::lock_guard<std::recursive_mutex>;
+    std::recursive_mutex gate;
 
   public:
     // `root` is created when it is missing. A read-only drive (a CD-ROM) never
@@ -330,6 +334,7 @@ class Drive final : public Volume::Backend
     bool Volatile() override { return true; }
     U Stamp(const char *directory) override
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(directory, place, true) || !EnterFresh(place.relative, place.host))
             return ~0u;
@@ -337,6 +342,7 @@ class Drive final : public Volume::Backend
     }
     bool Find(const char *absolute, Volume::Entry &out) override
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(absolute, place, true) || !place.record)
             return false;
@@ -345,6 +351,7 @@ class Drive final : public Volume::Backend
     // The host file behind a guest path; empty when there is none.
     std::string HostFile(const char *absolute)
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(absolute, place, true) || (place.record ? place.record->tombstone : !place.relative.empty()))
             return std::string();
@@ -352,6 +359,7 @@ class Drive final : public Volume::Backend
     }
     bool Child(const char *directory, U index, Volume::Entry &out) override
     {
+        Guard guard(gate);
         Place place;
         if (!Locate(directory, place, !index))
             return false;
@@ -364,6 +372,7 @@ class Drive final : public Volume::Backend
     }
     U Read(const char *absolute, U offset, void *buffer, U size, U &done) override
     {
+        Guard guard(gate);
         done = 0;
         Place place;
         if (!Locate(absolute, place) || !place.record || place.record->tombstone)
@@ -379,6 +388,7 @@ class Drive final : public Volume::Backend
     }
     U Write(const char *absolute, U offset, const void *buffer, U size, U &done) override
     {
+        Guard guard(gate);
         done = 0;
         if (!writable)
             return 19;
@@ -396,6 +406,7 @@ class Drive final : public Volume::Backend
     }
     U Resize(const char *absolute, U size) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Place place;
@@ -408,6 +419,7 @@ class Drive final : public Volume::Backend
     }
     U Create(const char *absolute, U attributes, bool directory, Volume::Entry &out) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Provision(absolute);
@@ -471,6 +483,7 @@ class Drive final : public Volume::Backend
     }
     U Remove(const char *absolute, bool directory, bool tombstone) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         // A tombstone for an entry of the read-only tree may be the first
@@ -527,6 +540,7 @@ class Drive final : public Volume::Backend
     }
     U Rename(const char *source, const char *destination) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         // The directory the entry moves into may so far exist only in the
@@ -610,6 +624,7 @@ class Drive final : public Volume::Backend
     void Below(Drive *lower) { below = lower; }
     bool Import(const char *absolute) override
     {
+        Guard guard(gate);
         if (!writable || !below)
             return false;
         Place place, source;
@@ -634,6 +649,7 @@ class Drive final : public Volume::Backend
     }
     U SetAttributes(const char *absolute, U attributes) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Place place;
@@ -657,6 +673,7 @@ class Drive final : public Volume::Backend
     }
     U SetTimes(const char *absolute, const Files::TimeStamp *times) override
     {
+        Guard guard(gate);
         if (!writable)
             return 19;
         Place place;
@@ -696,6 +713,7 @@ class Drive final : public Volume::Backend
     U Serial() override { return serial; }
     void Flush() override
     {
+        Guard guard(gate);
         for (auto &entry : folders)
             if (entry.second.dirty)
                 Save(entry.second);

@@ -204,6 +204,10 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     HostDosVm::Drive dosDrive{'C', mountedDrive.c_str()};
     if (auto *layer = HostVolume::Layer('C'); layer && Volume::Mounted('C') == layer)
         dosDrive = {'C', layer->BelowRoot().c_str(), false, layer->Root().c_str(), layer->Foreign()};
+    else if (Win98Ansi::Active())
+        // A direct DOSBox folder exposes UTF-8 names and cuts aliases at
+        // arbitrary byte boundaries. Use the same DOS names as Explorer.
+        dosDrive.volume = Volume::Mounted('C');
     HostDosVm::Install(logLine, &dosDrive, 1);
     if (!bootDos) {
         Win98Wininit::Run(Files::System(), logLine);
