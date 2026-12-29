@@ -15,6 +15,10 @@
 #include "x86_state_parts.h"
 #include "linux_shared_memory.h"
 #include "win98_ansi.h"
+#if defined(NEO98_MOBILE) && defined(__APPLE__)
+#include <cstdlib>
+#include <new>
+#endif
 #if defined(__APPLE__) || defined(__linux__)
 #include <string.h>
 #include <sys/mman.h>
@@ -34,10 +38,17 @@ namespace
 // at its offset, because processes have different images at one address there;
 // all its sections then move by one distance (Application::SessionImageWindow).
 unsigned char *session_window = nullptr;
+#if defined(NEO98_MOBILE) && defined(__APPLE__)
+bool use_block_storage = false;
+#endif
 unsigned char *WindowStorage(unsigned address, unsigned size)
 {
     if (!session_window)
     {
+#if defined(NEO98_MOBILE) && defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__)
+        // Reproduce a constrained device in the macOS mobile runtime tests.
+        if (std::getenv("NEO98_TEST_NO_SESSION_WINDOW")) return nullptr;
+#endif
         // A saved state knows the window by its name (src/x86_state.cpp).
         void *reserved = MachineState::ReserveWindow("session arena", 1ull << 32);
         if (!reserved) return nullptr;
@@ -373,7 +384,7 @@ unsigned Application::SessionImageWindow(unsigned base, unsigned bytes)
     const auto taken = [&](unsigned first) {
         for (const auto &block : session_blocks)
         {
-            if (!block.kind || !block.host) continue;
+            if (!block.kind || !block.host || block.storage) continue;
             const unsigned long long begin = (WindowOffset(block.host) - block.image_rva) & ~(Granularity - 1);
             const unsigned extent = block.image_rva + block.size > block.image_size ? block.image_rva + block.size
                                                                                     : block.image_size;
@@ -417,7 +428,22 @@ Application::SessionBlock *Application::CreateSessionBlock(unsigned kind, unsign
         // with larger pages than the guest's 4 KiB (FEXCore on Apple silicon) shares whole host pages, and each of them then
         // maps the right bytes to the right guest addresses.
 #if defined(__APPLE__) || defined(__linux__)
-        unsigned char *storage = nullptr, *host = WindowStorage(window ? window : address, size);
+        unsigned char *storage = nullptr, *host = nullptr;
+#if defined(NEO98_MOBILE) && defined(__APPLE__)
+        // Older iPads may have no contiguous 4 GiB virtual range. Unicorn
+        // maps each shared block separately, so its backing need not be
+        // adjacent to other blocks. Keep guest offsets and ownership intact.
+        if (!use_block_storage) host = WindowStorage(window ? window : address, size);
+        if (!host && ProcessCpuBackend() == CpuBackend::Unicorn)
+        {
+            use_block_storage = true;
+            storage = new (std::nothrow) unsigned char[size + Granularity - 1]();
+            if (!storage) return nullptr;
+            host = storage + ((address - reinterpret_cast<uintptr_t>(storage)) & (Granularity - 1));
+        }
+#else
+        host = WindowStorage(window ? window : address, size);
+#endif
         if (!host) return nullptr;
 #else
         (void)window;
@@ -771,6 +797,7 @@ void Application::ResetSessionArena()
     // splits future screen leases across old VM protection boundaries.
     if (session_window && !munmap(session_window, 1ull << 32))
         session_window = nullptr;
+    use_block_storage = false;
 #endif
     session_plan = {};
     session_retire_clock = 0;
@@ -860,7 +887,7 @@ void Application::ShareImageSections(unsigned module)
         char name[NameBytes];
         block_name(i, name);
         const auto *block = FindSessionSection(base + sections[i].rva, RoundPages(sections[i].size), name, stamp);
-        if (block) window = WindowOffset(block->host) - sections[i].rva;
+        if (block && !block->storage) window = WindowOffset(block->host) - sections[i].rva;
     }
 #endif
     if (window == ~0u) window = SessionImageWindow(base, m.pe->SizeOfImage());

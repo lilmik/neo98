@@ -113,6 +113,10 @@ with tempfile.TemporaryDirectory(prefix='outputs-', dir=test.parent) as tmp:
                    check=True, cwd=tmp, timeout=90)
 
 with tempfile.TemporaryDirectory(prefix='display-', dir=test.parent) as tmp:
+    subprocess.run([test, '--disposable-copy', copy_drive(tmp)], check=True, cwd=tmp,
+                   env=dict(os.environ, NEO98_TEST_NO_SESSION_WINDOW='1'), timeout=180)
+
+with tempfile.TemporaryDirectory(prefix='display-', dir=test.parent) as tmp:
     drive = copy_drive(tmp)
     subprocess.run([test, '--disposable-copy', drive], check=True, cwd=tmp)
     count = int(os.environ.get('NEO98_TEST_CYCLES', '0'))
