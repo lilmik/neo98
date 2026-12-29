@@ -107,9 +107,10 @@ python3 ios/benchmark_system.py --drive /path/to/system/C --out build/ios/result
 
 ```sh
 python3 ios/benchmark_graphics.py --out build/ios/results/metal-draws
-python3 ios/benchmark_graphics.py --drive /path/to/system/C --out build/ios/results/graphics --repeat 3
+python3 ios/benchmark_graphics.py --drive /path/to/system/C --out build/ios/results/graphics --repeat 3 --verify-locks
 ```
 
+- 可选的 `--verify-locks` 在计时结束后另外构建带计数器的运行层。它用 [Direct3D 纹理用例](tests/test_texture_locks.c) 检查不访问、只读锁、可写锁和写入不同颜色四种情况下的贴图与上传次数。每项使用独立副本，C 盘根目录需留出 `N98LCK.EXE` 和 `N98LCK.OK` 这两个文件名。
 - [Metal 小批量绘制](tests/benchmark_metal_draws.mm)每组绘制 1,024 个 8 × 8 的矩形，在一个通道内分别测试固定状态、逐次换纹理与管线、逐次换视口与颜色。预热 4 次，取之后 31 次的中位数。输出提交线程 CPU 耗时、提交经过时间和包含回读的总时间，单位为微秒。每次都检查完整图像。还会在 0、64、512、2,048 张纹理下单独计时 1,024 次无关的 CPU 写入通知。
 - [DirectDraw](tests/benchmark_ddraw.c)在原系统内通过 `BltFast` 复制 32 × 32 和 255 × 191 的图像，对照普通复制和源色键复制。每组预热 3 次，统计 128 次调用的平均微秒数，含客体代码和驱动调用。Surface 创建、锁定、像素校验和屏幕呈现均在这段计时之外。
 - 运行结果在 `summary.json`，带每次样本和中位数。计时请关闭 Metal API 验证并避开编译与并行的界面测试。诊断版采样和指标解释见[性能排查](PERFORMANCE.md)。单项数据不能直接换算成游戏 FPS。

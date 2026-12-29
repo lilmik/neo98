@@ -48,6 +48,26 @@
 
 移动端可以随签名应用预编译常见解释器操作，把 PE 模块中高频入口、导入信息和其他只读元数据作为可丢弃的本地缓存。键要包含模块内容、偏移、解释器版本和执行模式。地址重定位、权限变化、自改代码、缓存损坏和版本不匹配都应回到实时解码。带宿主指针的 TCI 数据不能原样跨进程复用。用系统挂载、应用首开、第二次启动和游戏稳定阶段分别测量，避免把编译时间当成全部执行时间。
 
+### 5. 从只读锁复用扩展到局部纹理上传
+
+旧版 [DirectDraw 驱动](../src/x86_ddhal.cpp)会把 [DDLOCK_READONLY](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-idirectdrawsurface7-lock) 传给同步逻辑，但 `HalLock` 和 `HalUnlock` 都会增加表面版本号。[Metal 纹理缓存](../tools/host_metal.mm)检查版本号，未命中时会重新分配并上传普通二维纹理及其多级图像。移动版现对单次配对、标志明确的离屏纹理只读锁保留版本号。下一步应统计各类可写锁的实际上传字节和转换时间。
+
+[DXVK 的修改区域](https://github.com/doitsujin/dxvk/blob/master/src/d3d9/d3d9_common_texture.h#L403-L437)按层合并，可在[解锁后决定上传范围](https://github.com/doitsujin/dxvk/blob/master/src/d3d9/d3d9_device.cpp#L4824-L4869)。Win98 可优先从 Lock、Blt、TexBlt 已知的矩形入手。[AddDirtyRect](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2adddirtyrect) 限于 DirectX 8.1 及以后版本，当前 DP2 解析器只核对其长度。旧版 DirectDraw 和 Direct3D 不能依赖它。
+
+只读锁仍需看到 GPU 完整写入的结果。可写锁、无法配对的解锁、共享源地址及 GDI 访问要保守处理。复用像素还要求目标资源已有正确的旧像素且 GPU 不再使用它。调色板和色键改变、多级纹理、压缩块对齐、跨面写入或更新历史缺失时，先保留原路径。
+
+### 6. 先量跨架构调用成本，再决定是否把命令交给第二个线程
+
+Neo98 的 [DrawPrimitives2](../src/x86_ddhal.cpp) 已经接收成批命令。应分开统计进入驱动的次数、每批指令数、顶点和索引传递的字节、参数解码时间和 Metal 提交时间。若相同接口的大量小调用或反复转换占主导，可参考 [FEX 的宿主调用封装](https://github.com/FEX-Emu/FEX/blob/main/ThunkLibs/README.md)，在公共接口一次完成转换，合并同一批内重复的参数处理。
+
+只有当编码成本明显，而且 CPU 有可并行执行的工作时，才试验 [DXVK 的有界命令队列](https://github.com/doitsujin/dxvk/blob/master/src/dxvk/dxvk_cs.cpp#L112-L128)。当前顶点、索引和命令数据可能指向下一次调用就要复用的内存。异步提交须保证其生命周期，保留原有顺序、回读、回调和出错行为，计入队列新增的拷贝、内存和输入延迟。对每帧只有少量绘制或频繁读回的程序，保留同步提交作为对照。
+
+### 7. 用代表性工作负载指导解释器编译
+
+[CPython](https://github.com/python/cpython/blob/main/Makefile.pre.in#L814-L836) 在构建中执行训练任务，再按采集结果重新编译。可用 [Clang 的 PGO](https://clang.llvm.org/docs/UsersManual.html#profile-guided-optimization) 对 Neo98 的 TCI 解释器进行相同试验。这只调整应用自带的 ARM64 函数，不需要分发 Windows 文件或把翻译过的机器码写入系统盘。
+
+选择开机、GDI、输入、2D 和 3D 等多类代表性工作负载。一部分用于训练，留出独立的验证程序。分别比较每单位工作消耗的线程 CPU 时间、运行时间、卡顿次数和包大小。在不同程序上方向不一致时，维持默认构建。记录工具链和源码版本，版本变化后重建训练数据。
+
 ## 读懂开发版数据
 
 [开发版采样](runtime/MobileProfile.h)在诊断构建中启用。[统计脚本](ipad_demo.py)去掉初始阶段，保留原始累计计数和按呈现次数归一化的指标。旧日志缺少新字段时保持缺失。

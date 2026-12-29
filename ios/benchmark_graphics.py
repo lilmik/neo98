@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Measure the mobile Metal backend and, with a Win98 drive, guest DirectDraw blits."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -56,16 +57,22 @@ def draws(binary):
     return values
 
 
-def blits(binary, source):
-    with tempfile.TemporaryDirectory(dir=binary.parent) as tmp:
+@contextmanager
+def disposable_drive(source, directory):
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
         drive = Path(tmp) / 'C'
         # The app writes its registry journal alongside this disposable drive.
         shutil.copytree(source, drive)
         journal = source.with_name(source.name + '.registry')
         if journal.is_file():
             shutil.copyfile(journal, drive.with_suffix('.registry'))
+        yield drive
+
+
+def blits(binary, source):
+    with disposable_drive(source, binary.parent) as drive:
         shutil.copyfile(binary.parent / 'N98BLT.EXE', drive / 'N98BLT.EXE')
-        subprocess.run([binary, '--disposable-copy', drive], cwd=tmp, check=True,
+        subprocess.run([binary, '--disposable-copy', drive], cwd=drive.parent, check=True,
                        env=dict(os.environ, NEO98_CPU='unicorn'), timeout=180)
         raw = (drive / 'N98BLT.DAT').read_bytes()
     if len(raw) != 56:
@@ -78,12 +85,42 @@ def blits(binary, source):
     return {key: tick * 1e6 / frequency / count for key, tick in zip(keys, ticks)}
 
 
-def measure(source, out, repeat):
+def check_texture_locks(directory, source):
+    """Validate real Lock calls and rendered pixels outside the timed binaries."""
+    subprocess.run([sys.executable, 'ios/build_core.py', 'macosx', '--profile-demo', '-j', '3'],
+                   cwd=ROOT, check=True)
+    host = directory / 'locks'
+    subprocess.run(['xcrun', 'clang++', '-std=c++17', '-fobjc-arc', '-O2', '-Wl,-dead_strip',
+                    '-DNEO98_VERIFY_TEXTURE_LOCKS', '-Iios/runtime', 'ios/tests/benchmark_ddraw.mm',
+                    BUILD / 'macosx/libNeo98Demo.a', '-lz', '-framework', 'Foundation',
+                    '-framework', 'Metal', '-framework', 'CoreVideo', '-framework', 'IOSurface',
+                    '-framework', 'CoreGraphics', '-framework', 'ImageIO', '-o', host], cwd=ROOT, check=True)
+    results = {}
+    for mode, expected in [('unmodified', 1), ('read_only', 1), ('writable', 16), ('change_color', 16)]:
+        with disposable_drive(source, directory) as drive:
+            subprocess.run(['i686-w64-mingw32-gcc', '-O1', '-nostartfiles', '-mwindows', f'-DMODE={mode}',
+                            '-Wl,-e,_mainCRTStartup,--no-insert-timestamp,--subsystem,windows:4.0',
+                            'ios/tests/test_texture_locks.c', '-lddraw', '-ldxguid', '-luuid', '-luser32',
+                            '-lkernel32', '-o', drive / 'N98LCK.EXE'], cwd=ROOT, check=True)
+            output = subprocess.check_output([host, '--disposable-copy', drive], cwd=drive.parent, text=True,
+                                             env=dict(os.environ, NEO98_CPU='unicorn'), timeout=180)
+            rows = [line for line in output.splitlines() if line.startswith('textures ')]
+            if not (drive / 'N98LCK.OK').is_file() or rows != [f'textures 16 {expected} 0']:
+                raise ValueError(f'Lock regression in {mode}, expected {expected} texture misses, got {rows}')
+            results[mode] = int(rows[0].split()[2])
+    return results
+
+
+def measure(source, out, repeat, verify_locks=False):
+    if verify_locks and not source:
+        raise ValueError('--verify-locks requires --drive')
     if source:
         if not (source / 'WINDOWS/EXPLORER.EXE').is_file() or out == source or source in out.parents:
             raise ValueError('Choose a Win98 C directory and a separate output directory')
         if any(item.name.upper() in ('N98BLT.EXE', 'N98BLT.DAT') for item in source.iterdir()):
             raise ValueError('The test needs unused N98BLT.EXE and N98BLT.DAT paths on C')
+        if verify_locks and any(item.name.upper() in ('N98LCK.EXE', 'N98LCK.OK') for item in source.iterdir()):
+            raise ValueError('The test needs unused N98LCK.EXE and N98LCK.OK paths on C')
     if repeat < 1:
         raise ValueError('Use at least one repetition')
     out.mkdir(parents=True, exist_ok=False)
@@ -98,6 +135,9 @@ def measure(source, out, repeat):
             medians = {key: statistics.median(row[key] for row in samples) for key in samples[0]}
             report[name] = dict(medians=medians, samples=samples)
             print(name, json.dumps(medians, indent=2))
+        if verify_locks:
+            report['texture_misses'] = check_texture_locks(binaries, source)
+            print('texture misses over 16 draws', report['texture_misses'])
     (out / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
 
 
@@ -106,9 +146,10 @@ if __name__ == '__main__':
     parser.add_argument('--drive', type=Path, help='Optional installed Win98 C directory for the DirectDraw test')
     parser.add_argument('--out', type=Path, required=True, help='New private output directory')
     parser.add_argument('--repeat', type=int, default=3)
+    parser.add_argument('--verify-locks', action='store_true', help='Also check read-only and writable textures')
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        measure(args.drive.resolve() if args.drive else None, args.out.resolve(), args.repeat)
+        measure(args.drive.resolve() if args.drive else None, args.out.resolve(), args.repeat, args.verify_locks)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

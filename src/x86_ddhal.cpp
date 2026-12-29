@@ -21,9 +21,9 @@
 // keeps the render and texture stage states of each context, and hands the
 // primitives to the backend with the state they run under. The backend keeps
 // a render target on the GPU between batches and writes it back into the
-// bytes when the CPU is about to look (Sync). The device is not a
-// transform-and-lighting device: D3DIM transforms, lights and clips, and the
-// vertices arrive in screen space.
+// bytes when the CPU is about to look (Sync). The backend advertises its
+// transform and lighting support. Pre-transformed vertices still arrive in
+// screen space.
 // The numbers and their sources are in src/win98_ddhal.h.
 #include "win98_ddhal.h"
 #ifdef NEO98_MOBILE
@@ -181,6 +181,12 @@ struct Application::HalSurface
 {
     unsigned handle = 0, lcl = 0, local = 0, generation = 1, palette = 0;
     bool legacy_handle = false;
+#ifdef NEO98_MOBILE
+    // Unlock carries no access flags. Only a single, paired read-only lock
+    // may preserve the converted texture. Overlapping locks are conservative.
+    bool single_read_lock = false;
+    unsigned active_locks = 0;
+#endif
     unsigned legacy_references = 0;
     // A copy of the records in the driver's own memory, for a surface whose
     // records live only as long as CreateSurfaceEx; lcl names the copy.
@@ -2323,11 +2329,27 @@ unsigned Application::HalLock(unsigned data)
         }
         User::LockScreen(process_id, thread);
     }
-    // Whatever the caller writes through the pointer is new to the
-    // rasterizer; GetDC locks through here as well.
-    if (auto *s = HalSurfaceByLcl(lcl)) ++s->generation;
-    // DDLOCK_READONLY (10h) promises no write; anything else may write.
-    if (ok) HalSync(view.bits, !(Read32(data + D::LockFlags) & 0x10));
+    // DDLOCK_READONLY promises no writes. GetDC also takes this path.
+    const unsigned lock_flags = ok ? Read32(data + D::LockFlags) : 0;
+#ifdef NEO98_MOBILE
+    // Reject conflicting WRITEONLY, NOOVERWRITE and DISCARDCONTENTS.
+    const bool read_only = (lock_flags & (0x10 | 0x20 | 0x1000 | 0x2000)) == 0x10;
+#else
+    const bool read_only = (lock_flags & 0x10) != 0;
+#endif
+    if (auto *s = HalSurfaceByLcl(lcl))
+    {
+#ifdef NEO98_MOBILE
+        if (s->active_locks != ~0u) ++s->active_locks;
+        s->single_read_lock = read_only && s->active_locks == 1 &&
+            !screen && view.bits && !view.depth && !s->shadow &&
+            (Read32(lcl + H::SurfaceLocal::Caps) & H::DDSCAPS_TEXTURE);
+        if (!s->single_read_lock)
+#endif
+            ++s->generation;
+    }
+    // A read still needs any writes made by the GPU to be visible.
+    if (ok) HalSync(view.bits, !read_only);
     // A frame is a lock that covers at least half of the surface the monitor
     // is reading; a sprite or a dirty rectangle is not. This is the rule of
     // DciBeginAccess on the emulation path, with the lock rectangle of
@@ -2364,7 +2386,16 @@ unsigned Application::HalUnlock(unsigned data)
 {
     namespace D = H::Data;
     const unsigned lcl = Read32(data + D::Surface);
-    if (auto *s = HalSurfaceByLcl(lcl)) ++s->generation;
+    if (auto *s = HalSurfaceByLcl(lcl))
+    {
+#ifdef NEO98_MOBILE
+        const bool preserve = s->single_read_lock && s->active_locks == 1;
+        s->single_read_lock = false;
+        if (s->active_locks) --s->active_locks;
+        if (!preserve)
+#endif
+            ++s->generation;
+    }
     Gpu::Surface view;
     const bool viewed = HalSurfaceView(lcl, view);
     const bool visible = viewed && view.bits == User::ScanoutBits();
