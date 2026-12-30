@@ -62,6 +62,12 @@ class _Neo98AppState extends State<Neo98App> {
         )),
       ),
       builder: (context, navigator) {
+        // The status bar is hidden. In portrait, don't reserve its entire
+        // former row for a camera cutout or block taps in the guest there.
+        if (MediaQuery.orientationOf(context) == Orientation.portrait) {
+          return MediaQuery.removePadding(
+              context: context, removeTop: true, child: navigator!);
+        }
         // In landscape iPadOS can send Flutter a second tap at (0, 0)
         // after a toolbar tap. Keep the status bar outside the dismiss
         // barrier of newly opened sheets. Taps in the app still dismiss.

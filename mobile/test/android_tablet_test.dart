@@ -482,7 +482,9 @@ void main() {
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(800, 1280);
-      t.view.viewPadding = const FakeViewPadding(bottom: 16);
+      t.view.viewPadding = const FakeViewPadding(top: 105, bottom: 16);
+      t.view.padding = const FakeViewPadding(top: 105, bottom: 16);
+      addTearDown(t.view.resetPadding);
       addTearDown(t.view.resetViewPadding);
       addTearDown(t.view.resetPhysicalSize);
       addTearDown(t.view.resetDevicePixelRatio);
@@ -502,6 +504,9 @@ void main() {
       expect(find.byType(TextField), findsNothing);
       expect(t.testTextInput.isVisible, isFalse);
       final shownRect = t.getRect(viewport);
+      expect(shownRect.top, 0);
+      expect(t.getTopLeft(find.byType(Texture)).dy, 0);
+      expect(t.getBottomRight(find.byType(PortraitControls)).dy, 1280 - 16);
 
       await t.tap(find.text('Esc'));
       await t.pump();
@@ -515,8 +520,8 @@ void main() {
       expect(find.byType(TextField), findsNothing);
       expect(t.testTextInput.isVisible, isFalse);
       final hiddenRect = t.getRect(viewport);
-      expect(hiddenRect.top, greaterThan(shownRect.top + 40));
-      expect((hiddenRect.center.dy - 640).abs(), lessThan(180));
+      expect(hiddenRect.top, 0);
+      expect(t.getTopLeft(find.byType(Texture)).dy, 0);
 
       // Inset changes alone never create an editor or show the system IME.
       for (final inset in <double>[0, 180, 420]) {

@@ -592,7 +592,9 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 final surface = IgnorePointer(
                   ignoring: blocked,
                   child: GuestSurface(
-                      key: _surface, model: model, alignTop: controls),
+                      key: _surface,
+                      model: model,
+                      alignTop: portrait || controls),
                 );
                 const viewportKey = ValueKey('desktop.viewport');
                 final content = Stack(fit: StackFit.expand, children: [
@@ -601,7 +603,8 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                     if (useFullSlot)
                       SizedBox.expand(key: viewportKey, child: surface)
                     else
-                      Center(
+                      Align(
+                        alignment: Alignment.topCenter,
                         child: AspectRatio(
                           key: viewportKey,
                           aspectRatio: output.aspectRatio,

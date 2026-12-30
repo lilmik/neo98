@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neo98_mobile/desktop.dart';
 import 'package:neo98_mobile/main.dart';
+import 'package:neo98_mobile/portrait_controls.dart';
 import 'package:neo98_mobile/runtime.dart';
 
 class FakePort implements RuntimePort {
@@ -666,18 +667,36 @@ void main() {
     ]);
   });
 
-  testWidgets(
-      'portrait puts the display against the safe top and sends PC keys',
+  testWidgets('portrait iPad taps in the top inset reach the guest', (t) async {
+    const padding = FakeViewPadding(top: 24, bottom: 20);
+    t.view.padding = padding;
+    t.view.viewPadding = padding;
+    addTearDown(t.view.resetPadding);
+    addTearDown(t.view.resetViewPadding);
+    final port = await show(t, desktop: true, size: const Size(800, 1200));
+    expect(
+        t.getBottomLeft(find.byType(PortraitControls)).dy, closeTo(1180, .001));
+    await t.tapAt(const Offset(400, 12));
+    await t.pump(const Duration(milliseconds: 120));
+    expect(port.args('pointer'), [
+      [400, 12, 0],
+      [400, 12, 1],
+      [400, 12, 0],
+    ]);
+  },
+      variant:
+          const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS}));
+
+  testWidgets('portrait keeps the display at the top and sends PC keys',
       (t) async {
     t.view.padding = const FakeViewPadding(top: 24, bottom: 20);
     addTearDown(t.view.resetPadding);
     final port = await show(t, desktop: true, size: const Size(820, 1180));
     final picture = find.byType(Texture);
     final pad = find.byKey(const ValueKey('trackpad'));
-    expect(
-        (t.getTopLeft(picture) - const Offset(0, 24)).distance, lessThan(.001));
+    expect(t.getTopLeft(picture).distance, lessThan(.001));
     expect(t.getSize(picture).height, closeTo(615, .001));
-    expect(t.getTopLeft(find.byTooltip('系统库')).dy, greaterThanOrEqualTo(639));
+    expect(t.getTopLeft(find.byTooltip('系统库')).dy, greaterThanOrEqualTo(615));
     expect(t.getTopLeft(pad).dx,
         greaterThan(t.getTopRight(find.text('Enter')).dx));
     expect(t.getCenter(find.text('左键')).dx,
@@ -714,11 +733,12 @@ void main() {
     await port.callback!(
         'frame', {'width': 640, 'height': 400, 'halfWidth': true});
     await t.pumpAndSettle();
-    expect(t.getTopLeft(picture).dy, closeTo(24, .001));
+    expect(t.getTopLeft(picture).dy, closeTo(0, .001));
     expect(t.getSize(picture).aspectRatio, closeTo(1.6, .001));
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
     expect(pad, findsNothing);
+    expect(t.getTopLeft(picture).dy, closeTo(0, .001));
     expect(find.byType(EditableText), findsNothing);
     expect(find.text('Esc'), findsNothing);
     await t.tap(find.byTooltip('键盘'));
