@@ -5742,6 +5742,9 @@ bool KeyEventHotKeys(InputPacket &p)
     if (p.kind != 1) return false;
     if (p.display_generation != display_generation) return true;
     p.hot_keys_done = true;
+    // Close Program suspends the shell. Do not post shortcuts that would
+    // fire in another window when the normal queues resume.
+    if (system_input_thread) return false;
     return ShellKeyInput(p) || HotKeyInput(p);
 }
 bool NeedsErase(HWND h){auto *w=Find(h);return w&&w->erase_pending;}
@@ -6903,6 +6906,9 @@ bool HardwareInputUnread(unsigned pid)
     {
         const auto &e = input_events[i];
         if (!e.genuine || (pid && e.process != pid)) continue;
+        // The shell may share our PID but cannot consume its backlog
+        // until the system dialog closes. Preserve order on the live queue.
+        if (system_input_thread && e.target != system_input_thread) continue;
         const unsigned m = queue[i].message;
         const bool transition = (m >= 0x100 && m <= 0x109) || (m >= 0x201 && m <= 0x20d) || (m >= 0xa1 && m <= 0xad);
         if (transition && (!queue[i].hwnd || IsWindow(queue[i].hwnd))) return true;
@@ -7790,7 +7796,8 @@ void RouteInput(const InputPacket &p, void *context, InputFocus callback, InputA
         return;
     // USER consults the hot-key list before the keystroke is routed and
     // swallows it on a hit.
-    if ((!p.hot_keys_done && (ShellKeyInput(p) || HotKeyInput(p))) || WindowHotKeyInput(p)) return;
+    if (!system_input_thread &&
+        ((!p.hot_keys_done && (ShellKeyInput(p) || HotKeyInput(p))) || WindowHotKeyInput(p))) return;
     if (const HWND target = KeyboardWindow()) PostInput(p, target, p.message, p.key, p.parameter);
 }
 void KeyboardRaw(unsigned vk, unsigned character, bool down, unsigned scan, bool extended)

@@ -207,27 +207,26 @@ unsigned Application::EndTaskDialog(unsigned owner)
     if (!bytes)
     {
         Fail("EndTask: USER.EXE dialog resource 11 is missing");
-        return TaskEnded;
+        return TaskFailed;
     }
     auto *converted = new unsigned char[4 * size + 64];
-    if (!converted) { last_error = 8; return TaskEnded; }
+    if (!converted) { last_error = 8; return TaskFailed; }
     unsigned length = 0;
-    unsigned answer = TaskEnded;
     if (!ConvertDialogTemplate(bytes, size, converted, 4 * size + 64, length))
     {
         delete[] converted;
         Fail("EndTask: the USER.EXE dialog template does not read");
-        return TaskEnded;
+        return TaskFailed;
     }
     if (owner && !User::IsWindow(owner)) owner = 0;
     const unsigned hwnd = CreateDialogTemplate(converted, length, owner, EndTaskDialogProcedure, 0, true);
     delete[] converted;
-    if (!hwnd) return TaskEnded;
+    if (!hwnd) return TaskFailed;
     const bool kept = recorded && PushHostFrame(HostEndTaskDialog, hwnd);
     if (kept) GiveTail(TailRecord);
     const unsigned result = RunModal(hwnd, kept);
     if (kept) PopHostFrame();
-    return result == 2 || result == 3 || result == 4 ? result : TaskEnded;
+    return result == 2 || result == 3 || result == 4 ? result : TaskFailed;
 }
 unsigned Application::ConfirmEndTask(unsigned owner, unsigned task, bool recorded)
 {
@@ -285,7 +284,9 @@ void Application::RequestCtrlAltDelete()
     // to the foreground application's queue. Repeated requests share its box.
     if (close_program_active)
     {
-        if (close_program_window) RequestForeground(close_program_window);
+        // Keep a nested End Task confirmation above its disabled owner.
+        if (close_program_window && User::WindowThread(User::GetForegroundWindow()) != close_program_system_thread)
+            RequestForeground(close_program_window);
         return;
     }
     if (close_program_pending) return;
@@ -509,7 +510,11 @@ unsigned Application::CloseProgramDialogMessage(unsigned hwnd, unsigned message,
         // Windows 98 chooses EndTask flags 0Eh for a responsive window:
         // request WM_CLOSE, do not wait, and do not show the secondary box.
         const bool responsive = window && !(item & HungWindowItem);
-        const unsigned args[] = {window, pid, 0, responsive ? TaskCloseFirst | TaskNoWait | TaskNoUserInterface : 0u};
+        // With no close-first flag, EndTask uses the HWND only as the
+        // confirmation owner. Other queues are frozen, so keep that box
+        // above Close Program. The explicit PID still names the target.
+        const unsigned args[] = {responsive ? window : hwnd, pid, 0,
+                                 responsive ? TaskCloseFirst | TaskNoWait | TaskNoUserInterface : 0u};
         const bool kept = TakeTail() == TailRecord && PushHostFrame(HostCloseProgramMessage, hwnd);
         if (kept) GiveTail(TailFresh);
         const unsigned answer = UserSessionApi("EndTask", args);
@@ -1378,7 +1383,13 @@ unsigned Application::UserSessionApi(ApiName name, const unsigned *a)
                 unsigned target = hwnd;
                 for (unsigned step = 0; step < User::WindowCapacity; ++step)
                 {
-                    const unsigned owned = User::OwnedWindow(target);
+                    // Hidden helpers (e.g. Explorer tooltips) are not the
+                    // modal popup in front of the selected task. Walk the
+                    // visible owned windows in z-order, not allocation order.
+                    unsigned owned = User::GetTopWindow(0);
+                    while (owned && (User::Owner(owned) != target || !User::IsVisible(owned) ||
+                                     User::WindowProcess(owned) != task))
+                        owned = User::GetWindow(owned, 2); // GW_HWNDNEXT
                     if (!owned || owned == target) break;
                     target = owned;
                 }

@@ -173,6 +173,8 @@ class _PortraitControlsState extends State<PortraitControls>
       ));
 
   void _shortcut(int vk, int modifiers) {
+    // A finger still holding a modifier must not latch it on release.
+    _beginChord();
     _consumeOnce();
     widget.model.key(vk, modifiers);
   }

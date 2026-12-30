@@ -1659,6 +1659,55 @@ void main() {
     ]);
   });
 
+  testWidgets('shortcuts consume one-shot modifiers and preserve Shift lock',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    await t.tap(find.text('Shift'));
+    for (final label in ['Ctrl', 'Alt']) {
+      final finger = await t.startGesture(t.getCenter(find.text(label)));
+      await t.pump(const Duration(milliseconds: 500));
+      await finger.up();
+    }
+    await t.tap(find.text('Win+R'));
+    await t.pump();
+    expect(find.text('1'), findsOneWidget);
+    expect(port.args('key'), [
+      for (final vk in [16, 17, 18]) [vk, 0x100],
+      for (final vk in [16, 17, 18]) [vk, 0x200],
+      [82, 8],
+    ]);
+
+    final shift = await t.startGesture(t.getCenter(find.text('⇧')));
+    await t.pump(const Duration(milliseconds: 500));
+    await shift.up();
+    await t.tap(find.text('Shift+F10'));
+    await t.pump();
+    expect(find.text('!'), findsOneWidget);
+    await t.tap(find.text('Shift'));
+    expect(port.args('key').skip(7), [
+      [161, 0x100],
+      [121, 1],
+      [161, 0x200],
+    ]);
+  });
+
+  testWidgets('a modifier held through a shortcut releases on finger up',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final ctrl = await t.startGesture(t.getCenter(find.text('Ctrl')));
+    await t.pump(const Duration(milliseconds: 500));
+    await t.tap(find.text('Ctrl+Esc'));
+    await ctrl.up();
+    await t.tap(find.text('A'));
+    expect(port.args('key'), [
+      [17, 0x100],
+      [27, 2],
+      [17, 0x200],
+      [65, 0x100],
+      [65, 0x200],
+    ]);
+  });
+
   testWidgets('portrait latched and locked modifiers release on background',
       (t) async {
     final port = await show(t, desktop: true, size: const Size(820, 1180));

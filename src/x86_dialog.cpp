@@ -727,7 +727,7 @@ unsigned Application::ResumeHostCall()
         ++t.host_resume_at;
         const unsigned result = RunModal(frame.a, true);
         PopHostFrame();
-        return result == 2 || result == 3 || result == 4 ? result : 3;
+        return result == 2 || result == 3 || result == 4 ? result : 2;
     }
     case HostCloseProgram:
     {

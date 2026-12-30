@@ -11,13 +11,13 @@ import tempfile
 
 def verify(log):
     frames = log.split('NEO98 HOST tops foreground=')[1:]
-    if len(frames) != 12 or 'menu-script quit ok' not in frames[-1]:
+    if len(frames) != 18 or 'menu-script quit ok' not in frames[-1]:
         raise RuntimeError('Session stopped before the final Start menu check')
 
     def visible(frame, klass):
         return set(re.findall(r'HOST top id=(\w+) visible=1 .*? class=' + re.escape(klass) + ' title=', frame))
 
-    first, both, dialog, closed, reopened, menu = frames[6:]
+    first, both, dialog, closed, reopened, menu = frames[6:12]
     for index, klass in [(0, '#32768'), (3, 'BaseBar')]:
         popup, interrupted, cancelled = frames[index:index + 3]
         if not visible(popup, klass) or visible(popup, '#32770'):
@@ -29,6 +29,22 @@ def verify(log):
         for shell in ('Progman', 'Shell_TrayWnd'):
             if not visible(popup, shell) or visible(popup, shell) != visible(cancelled, shell) or visible(popup, shell) != visible(first, shell):
                 raise RuntimeError(f'{shell} changed during the menu interruption')
+    shutdown, parent, confirm, back, restored, clean = frames[12:]
+    shutdown_id = shutdown.split()[0]
+    if shutdown_id not in visible(shutdown, '#32770'):
+        raise RuntimeError('Alt+F4 did not open a desktop dialog')
+    if restored.split()[0] != shutdown_id or visible(restored, '#32770') != {shutdown_id}:
+        raise RuntimeError('Did not return to the original shutdown prompt')
+    box = visible(parent, '#32770') - {shutdown_id}
+    extra = visible(confirm, '#32770') - box - {shutdown_id}
+    if len(box) != 1 or len(extra) != 1 or confirm.split()[0] not in extra:
+        raise RuntimeError('End Task confirmation did not take foreground')
+    if visible(back, '#32770') - {shutdown_id} != box or back.split()[0] not in box:
+        raise RuntimeError('Escape did not restore Close Program')
+    if visible(clean, '#32770') or visible(clean, 'BaseBar') or visible(clean, 'ExploreWClass'):
+        raise RuntimeError('A suspended shell shortcut fired after cancellation')
+    if visible(clean, 'CabinetWClass') != visible(first, 'CabinetWClass'):
+        raise RuntimeError('Explorer windows changed behind Close Program')
     survivor = visible(first, 'CabinetWClass')
     if len(survivor) != 1 or len(visible(both, 'CabinetWClass')) != 2:
         raise RuntimeError('Expected two separate Explorer folder windows')
@@ -57,7 +73,17 @@ def main():
         r'guestopen=C:\WINDOWS\SYSTEM', 'idle=1600', 'tops=1',
         r'guestopen=C:\WINDOWS', 'idle=1400', 'tops=1', 'menu=ctrl-alt-delete', 'idle=480', 'tops=1',
         'key=d', 'idle=800', 'tops=1', 'menu=ctrl-alt-delete', 'idle=550', 'tops=1',
-        'key=1b', 'idle=350', 'ctrl=1b', 'idle=500', 'tops=1', 'menu=quit',
+        'key=1b', 'idle=350', 'ctrl=1b', 'idle=500', 'tops=1',
+        'key=1b', 'idle=350', 'click=930,650', 'idle=350',
+        'keydown=a4', 'key=73', 'keyup=a4', 'idle=850', 'tops=1',
+        # Interrupt shutdown. The last row must be a background process on
+        # the test desktop. Cancel both prompts, never terminate it.
+        'menu=ctrl-alt-delete', 'idle=600', 'tops=1',
+        'keydown=5b', 'key=52', 'keyup=5b', 'idle=200',
+        'keydown=5b', 'key=45', 'keyup=5b', 'idle=200',
+        'key=23', 'idle=250', 'key=d', 'idle=650', 'tops=1',
+        'menu=ctrl-alt-delete', 'idle=250', 'key=1b', 'idle=450', 'tops=1',
+        'key=1b', 'idle=600', 'tops=1', 'key=1b', 'idle=900', 'tops=1', 'menu=quit',
     ]
     with tempfile.TemporaryDirectory(prefix='neo98-close-') as private:
         root = Path(private)
@@ -76,7 +102,7 @@ def main():
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=75, check=True)
         verify(result.stdout.decode('latin1'))
         print('PASS: Close Program interrupted desktop and Start menus, Escape cancelled, folder closed, '
-              'other folder and shell survived, Close Program and Start reopened')
+              'other folder and shell survived, Close Program and Start reopened, End Task cancelled')
 
 
 if __name__ == '__main__':

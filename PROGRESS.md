@@ -1,8 +1,18 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 01:51（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 02:06（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 快捷键混用回归
+
+第 34 版基线，安卓模拟器在桌面 Alt+F4 → Ctrl+Alt+Del → 结束 ctfmon.exe 后停在灰色任务框，宿主进程仍在。单独 Ctrl+Alt+Del 能看到二次确认。资源管理器也能复现点结束后窗口仍在。
+
+第 35 版阶段验收。共用 USER 层让二次确认归属系统对话框，仅显式确认才终止任务。响应正常时沿同进程可见窗口发送 WM_CLOSE。暂停的队列不阻塞系统输入，避免在后台排队执行桌面热键。Flutter 快捷栏处理按住修饰键再触发组合键的松手状态，95 项测试通过。
+
+安卓模拟器已手动覆盖快捷栏八项。关机框上连续调用 Ctrl+Alt+Del，确认或取消后可返回，重新核对任务列表、开始菜单和资源管理器。额外检查 Alt+F4 关闭资源管理器后 Ctrl+Alt+Del 关闭运行窗口，Ctrl+Esc 仍可用。未在真机部署。
+
+Mac 独立副本用 `tools/test_close_program_folder.py` 检查 18 个窗口快照。测试前需保持桌面空闲，并让任务列表末行有一个后台任务供取消确认。宿主挂载的安装光盘会自动弹出安装程序，本次仅在临时测试应用中移除自动挂载助手进行隔离。未更改宿主挂载和用户系统。下一步若要核对完整原版行为，需在原版 Win98 对照任务枚举、无响应超时、重复 Ctrl+Alt+Del 和 Alt+Tab 切换顺序。Neo98 目前仍按进程去重，重复 Ctrl+Alt+Del 不强制重启。
 
 ## 第 34 版 · 双指滚轮灵敏度
 
