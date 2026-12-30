@@ -504,8 +504,10 @@ void main() {
       expect(find.byType(TextField), findsNothing);
       expect(t.testTextInput.isVisible, isFalse);
       final shownRect = t.getRect(viewport);
-      expect(shownRect.top, 0);
-      expect(t.getTopLeft(find.byType(Texture)).dy, 0);
+      final library = find.byTooltip('系统库');
+      expect(t.getTopLeft(library).dy, 3);
+      expect(shownRect.top, kMinInteractiveDimension + 6);
+      expect(t.getTopLeft(find.byType(Texture)).dy, shownRect.top);
       expect(t.getBottomRight(find.byType(PortraitControls)).dy, 1280 - 16);
 
       await t.tap(find.text('Esc'));
@@ -520,8 +522,9 @@ void main() {
       expect(find.byType(TextField), findsNothing);
       expect(t.testTextInput.isVisible, isFalse);
       final hiddenRect = t.getRect(viewport);
-      expect(hiddenRect.top, 0);
-      expect(t.getTopLeft(find.byType(Texture)).dy, 0);
+      expect(hiddenRect.top, shownRect.top);
+      expect(t.getTopLeft(library).dy, 3);
+      expect(t.getTopLeft(find.byType(Texture)).dy, shownRect.top);
 
       // Inset changes alone never create an editor or show the system IME.
       for (final inset in <double>[0, 180, 420]) {

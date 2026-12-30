@@ -169,9 +169,7 @@ void main() {
     final boot = port.args('start').single as Map;
     expect([boot['width'], boot['height']], [820, 615]);
     expect(t.getSize(find.byType(Texture)), const Size(820, 615));
-    final top = t.getTopLeft(find.byType(Texture));
-    expect(top.dx, 0);
-    expect(top.dy, 0);
+    expect(t.getTopLeft(find.byType(Texture)), const Offset(0, 54));
     t.view.physicalSize = const Size(1180, 820);
     await t.pumpAndSettle();
     expect(port.args('resize'), [
@@ -182,6 +180,9 @@ void main() {
     t.view.physicalSize = const Size(820, 1180);
     await t.pumpAndSettle();
     expect(port.args('resize').last, [820, 615]);
+    await port.callback!('frame', {'width': 820, 'height': 615});
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(find.byType(Texture)), const Offset(0, 54));
     expect(port.args('start'), hasLength(1));
   });
 
@@ -667,7 +668,8 @@ void main() {
     ]);
   });
 
-  testWidgets('portrait iPad taps in the top inset reach the guest', (t) async {
+  testWidgets('portrait iPad reserves the top inset for the toolbar',
+      (t) async {
     const padding = FakeViewPadding(top: 24, bottom: 20);
     t.view.padding = padding;
     t.view.viewPadding = padding;
@@ -676,7 +678,11 @@ void main() {
     final port = await show(t, desktop: true, size: const Size(800, 1200));
     expect(
         t.getBottomLeft(find.byType(PortraitControls)).dy, closeTo(1180, .001));
+    expect(t.getTopLeft(find.byType(Texture)), const Offset(0, 54));
     await t.tapAt(const Offset(400, 12));
+    await t.pump(const Duration(milliseconds: 120));
+    expect(port.args('pointer'), isEmpty);
+    await t.tapAt(const Offset(400, 66));
     await t.pump(const Duration(milliseconds: 120));
     expect(port.args('pointer'), [
       [400, 12, 0],
@@ -687,16 +693,18 @@ void main() {
       variant:
           const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS}));
 
-  testWidgets('portrait keeps the display at the top and sends PC keys',
+  testWidgets('portrait keeps the display below the toolbar and sends PC keys',
       (t) async {
     t.view.padding = const FakeViewPadding(top: 24, bottom: 20);
     addTearDown(t.view.resetPadding);
     final port = await show(t, desktop: true, size: const Size(820, 1180));
     final picture = find.byType(Texture);
     final pad = find.byKey(const ValueKey('trackpad'));
-    expect(t.getTopLeft(picture).distance, lessThan(.001));
+    expect(t.getTopLeft(picture), offsetMoreOrLessEquals(const Offset(0, 54)));
     expect(t.getSize(picture).height, closeTo(615, .001));
-    expect(t.getTopLeft(find.byTooltip('系统库')).dy, greaterThanOrEqualTo(615));
+    for (final label in ['系统库', '打开程序', '系统快捷键', '捕获键鼠', '键盘', '暂停', '全屏']) {
+      expect(t.getCenter(find.byTooltip(label)).dy, closeTo(27, .001));
+    }
     expect(t.getTopLeft(pad).dx,
         greaterThan(t.getTopRight(find.text('Enter')).dx));
     expect(t.getCenter(find.text('左键')).dx,
@@ -733,17 +741,18 @@ void main() {
     await port.callback!(
         'frame', {'width': 640, 'height': 400, 'halfWidth': true});
     await t.pumpAndSettle();
-    expect(t.getTopLeft(picture).dy, closeTo(0, .001));
+    expect(t.getTopLeft(picture).dy, closeTo(54, .001));
     expect(t.getSize(picture).aspectRatio, closeTo(1.6, .001));
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
     expect(pad, findsNothing);
-    expect(t.getTopLeft(picture).dy, closeTo(0, .001));
+    expect(t.getTopLeft(picture).dy, closeTo(54, .001));
     expect(find.byType(EditableText), findsNothing);
     expect(find.text('Esc'), findsNothing);
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
     expect(pad, findsOneWidget);
+    expect(t.getTopLeft(picture).dy, closeTo(54, .001));
     expect(t.takeException(), isNull);
   });
 

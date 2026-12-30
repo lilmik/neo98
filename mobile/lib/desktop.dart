@@ -658,12 +658,11 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                   return content;
                 });
                 final desktop = Column(children: [
-                  if (!_full && !portrait) _toolbar(box.maxWidth),
+                  if (!_full) _toolbar(box.maxWidth),
                   if (controls)
                     SizedBox(height: height, child: screen)
                   else
                     Expanded(child: screen),
-                  if (portrait) _toolbar(box.maxWidth),
                   if (controls)
                     Expanded(
                       child: blocked
