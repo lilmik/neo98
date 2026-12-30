@@ -261,6 +261,9 @@ unsigned Application::EndTaskDialogMessage(unsigned hwnd, unsigned message, unsi
 
 namespace {
 bool close_program_pending = false, close_program_active = false;
+// USER HWNDs include a generation and fit in 16 bits. Keep process-only
+// rows as bare PIDs (also used by existing saved dialogs).
+constexpr unsigned CloseWindowItem = 0x80000000u, HungWindowItem = 0x40000000u;
 unsigned close_program_window = 0;
 unsigned close_program_previous = 0;
 unsigned close_program_system_thread = 0;
@@ -401,13 +404,21 @@ unsigned Application::CloseProgramDialogMessage(unsigned hwnd, unsigned message,
         unsigned seen[Win98SessionArena::HolderCapacity] = {}, used = 0;
         User::WindowSnapshot(0, windows, User::WindowCapacity, count);
         const unsigned text = Allocate(260);
-        auto add = [&](unsigned pid, const char *title) {
+        auto add = [&](unsigned pid, const char *title, unsigned window = 0) {
+            // The system dialog runs inside the root process. Never offer
+            // its hidden helper windows as a process termination target.
+            if (!window && pid == process_id) return;
             if (!pid || !title[0] || !text || used == Win98SessionArena::HolderCapacity) return;
             for (unsigned i = 0; i < used; ++i) if (seen[i] == pid) return;
             seen[used++] = pid;
             Store(text, title, strlen(title) + 1);
             const unsigned index = Send(list, 0x180, 0, text); // LB_ADDSTRING
-            if (index != ~0u && index != ~1u) Send(list, 0x19a, index, pid);
+            if (index == ~0u || index == ~1u) return;
+            // Sample before the user spends time in the modal dialog. While
+            // it is up, even a healthy application's queue stops advancing.
+            const bool hung = window && pid != process_id && ThreadHung(User::WindowThread(window), TaskWaitLimit);
+            const unsigned item = window ? CloseWindowItem | (hung ? HungWindowItem : 0) | window : pid;
+            Send(list, 0x19a, index, item);
         };
         for (unsigned pass = 0; pass < 2; ++pass)
             for (unsigned i = 0; i < count; ++i)
@@ -425,7 +436,7 @@ unsigned Application::CloseProgramDialogMessage(unsigned hwnd, unsigned message,
                         if (process && process->process_id == User::WindowProcess(window))
                         { snprintf(title, sizeof title, "%s", process->program_name); break; }
                 }
-                add(User::WindowProcess(window), title);
+                add(User::WindowProcess(window), title, User::IsVisible(window) ? window : 0);
             }
         // The original adds tasks without suitable windows by executable name.
         for (auto *process : session_processes)
@@ -452,15 +463,18 @@ unsigned Application::CloseProgramDialogMessage(unsigned hwnd, unsigned message,
     {
         const unsigned index = Send(list, 0x188, 0, 0);
         if (index == ~0u) return 1;
-        const unsigned pid = Send(list, 0x199, index, 0);
-        unsigned window = 0, windows[User::WindowCapacity], count = 0;
-        User::WindowSnapshot(0, windows, User::WindowCapacity, count);
-        for (unsigned i = 0; i < count; ++i)
-            if (User::WindowProcess(windows[i]) == pid && windows[i] != hwnd && User::IsVisible(windows[i]))
-            { window = windows[i]; break; }
+        // Do not re-enumerate by PID. The tray, desktop and folder can all
+        // belong to the same process, and z-order has changed since WM_INITDIALOG.
+        const unsigned item = Send(list, 0x199, index, 0);
+        if (!item || item == ~0u) return 1;
+        const unsigned window = item & CloseWindowItem ? item & 0xffffu : 0;
+        if (window && (!User::IsWindow(window) || !User::IsVisible(window))) return 1;
+        const unsigned pid = window ? User::WindowProcess(window) : item;
+        if (!pid || (!window && pid == process_id)) return 1;
         // Windows 98 chooses EndTask flags 0Eh for a responsive window:
         // request WM_CLOSE, do not wait, and do not show the secondary box.
-        const unsigned args[] = {window, pid, 0, window ? 14u : 0u};
+        const bool responsive = window && !(item & HungWindowItem);
+        const unsigned args[] = {window, pid, 0, responsive ? TaskCloseFirst | TaskNoWait | TaskNoUserInterface : 0u};
         const bool kept = TakeTail() == TailRecord && PushHostFrame(HostCloseProgramMessage, hwnd);
         if (kept) GiveTail(TailFresh);
         const unsigned answer = UserSessionApi("EndTask", args);
@@ -1336,7 +1350,13 @@ unsigned Application::UserSessionApi(ApiName name, const unsigned *a)
                 // a task that is already leaving answers 5.
                 if (TaskEnding(task)) return TaskAlreadyEnding;
                 const unsigned close[] = {target, 0x10, 0, 0};
-                Api("PostMessageA", close);
+                const bool posted = Api("PostMessageA", close) != 0;
+                // CAD suspends application threads until the dialog returns.
+                // A responsive window cannot process WM_CLOSE until then.
+                // Do not fall through to TerminateSelf on the dialog stack.
+                if (close_program_system_thread && ThreadId() == close_program_system_thread &&
+                    (flags & TaskNoWait) && (flags & TaskNoUserInterface))
+                    return posted ? TaskEnded : TaskFailed;
                 if (!(flags & TaskNoWait))
                 {
                     // 100 ms once, then 200 ms steps, up to 20 s.

@@ -1,8 +1,16 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:35（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:45（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 关闭文件夹时整个会话退出
+
+OPPO 已从第 19 版同签名原位更新至 0.1.3（20），首次安装时间不变。Neo98 已在前台，交给用户自行验证。未更新 iPad 或日用 Mac 应用。
+
+- 本机简中系统副本复现。旧版 Ctrl+Alt+Del 结束文件夹时按 PID 重选窗口，并在发送 WM_CLOSE 后立即终止承载桌面、任务栏和关闭程序对话框的进程，日志为会话退出码 0。
+- 共用 USER 层保存实际窗口句柄。对正常窗口只投递关闭请求，退出系统对话框后让应用处理。独立进程中判为无响应的窗口走确认路径，未单独实测无响应分支。
+- 本机独立副本实测回车和鼠标点击，结束 Windows 文件夹后同进程 System 文件夹、桌面和任务栏仍在，能再调出并取消关闭程序，Ctrl+Esc 能打开开始菜单。回归命令为 `python3 tools/test_close_program_folder.py <Mac可执行文件> <闲置的系统目录>`。没有在 OPPO 上代替用户操作 Win98。
 
 ## 平板单指组合键
 
