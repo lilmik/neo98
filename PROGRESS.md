@@ -1,12 +1,14 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-30 23:52（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:12（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **平板 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
 
-## CPU-Z 连续跑分
+## CPU-Z 连续跑分（已暂停）
 
-[五轮成绩、计数器与复测方法](docs/CPUZ-BENCH-ZH-CN.md)　A14、M2、OPPO 各 5 轮已完成。A14 两项 CV 都低于 5%，已恢复常规版。OPPO 第 4 轮异常后恢复，未捕获定位所需的线程数据。Mac 已实现通用静态桌面复用并验证减少重复提交，打包版 CPU / FPU 中位数变化 +0.22% / +4.40%，CV 为 6.27% / 5.24%。未通过稳定性目标，仅供手动开启，保留原安装和跨平台优化。下阶段重点是控制宿主负载，复现异常并对照线程时间。
+[五轮成绩、计数器与复测方法](docs/CPUZ-BENCH-ZH-CN.md)　A14、M2、OPPO 各 5 轮已完成。A14 两项 CV 都低于 5%，已恢复常规版。OPPO 第 4 轮异常后恢复，未捕获定位所需的线程数据。Mac 已实现通用静态桌面复用并验证减少重复提交，打包版 CPU / FPU 中位数变化 +0.22% / +4.40%，CV 为 6.27% / 5.24%。未通过稳定性目标，仅供手动开启，保留原安装和跨平台优化。
+
+按用户要求暂停，待明确恢复后再继续。保留三个方向供后续参考，包括宿主线程调度、CPU 执行与显示提交解耦、跨平台性能监测。恢复时先控制宿主负载，复现异常并对照线程时间。
 
 ## iPad 与 Mac 同步
 
