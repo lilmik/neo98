@@ -58,6 +58,7 @@ void neo98_pointer(int x, int y, unsigned b) { backend.record("ptr " + number(x)
 void neo98_trackpad(int x, int y, unsigned b) { backend.record("pad " + number(x) + " " + number(y) + " " + number(b)); }
 void neo98_scroll(int x, int y) { backend.record("wheel " + number(x) + " " + number(y)); }
 void neo98_hardware_key(unsigned x, int d) { backend.record("hid " + number(x) + " " + number(d)); }
+void neo98_arrow(unsigned x, int d) { backend.record("arrow " + number(x) + " " + number(d)); }
 void neo98_release_input() { backend.record("release"); }
 int neo98_text_ready() { backend.onWorker(); ++backend.textChecks; return backend.textReady; }
 int neo98_master_volume() { backend.onWorker(); ++backend.volumeChecks; return backend.volume; }
@@ -105,6 +106,23 @@ void input() {
                     "hid 4 1", "hid 5 1", "pump"});
     b.step();
     backend.expect({"hid 4 0", "hid 5 0", "pump"});
+
+    b.send(N98SessionArrow, 39, 0, 1);
+    b.send(N98SessionArrow, 38, 0, 1);
+    b.send(N98SessionHardware, 39, 0, 1);
+    b.send(N98SessionArrow, 39);
+    b.send(N98SessionArrow, 38);
+    b.send(N98SessionHardware, 39);
+    b.step();
+    backend.expect({"arrow 39 1", "arrow 38 1", "hid 39 1", "pump"});
+    b.step();
+    backend.expect({"arrow 39 0", "arrow 38 0", "hid 39 0", "pump"});
+    b.send(N98SessionArrow, 38, 0, 1);
+    b.send(N98SessionArrow, 38);
+    b.step();
+    n98_session_release(b.session);
+    b.step();
+    backend.expect({"arrow 38 1", "pump", "release", "pump"});
 
     // The second edge is still in the worker batch at the focus change.
     b.send(N98SessionHardware, 4, 0, 1);

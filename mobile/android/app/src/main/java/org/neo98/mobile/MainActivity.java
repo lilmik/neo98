@@ -10,8 +10,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.view.Display;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
+import android.view.ViewGroup;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -62,12 +66,19 @@ public final class MainActivity extends FlutterActivity {
     private Surface surface;
     private boolean surfaceAllowed;
     private boolean resumed, focused;
+    private boolean capturing, pointerLocked;
+    private View captureView;
+    private final CapturedKeyboard capturedKeyboard = new CapturedKeyboard();
+    private int capturedButtons, flutterButtons;
+    private float capturedX, capturedY, capturedVertical, capturedHorizontal;
     private String stopped = "";
     private String cpuMode;
+    private int compatibility = 7;
     private Map<String, Object> volume = new HashMap<>();
     private MethodChannel.Result pendingPicker;
     private AtomicBoolean importCancellation;
 
+    private static native void nativeCompatibility(int flags);
     private native long nativeCreate();
     private native void nativeDestroy(long host);
     private native long[] nativeStatus(long host);
@@ -93,14 +104,31 @@ public final class MainActivity extends FlutterActivity {
         // Flutter draws focus for its own controls. Android's default highlight
         // otherwise tints the entire guest and toolbar after a hardware key.
         View flutterView = findViewById(FLUTTER_VIEW_ID);
-        if (flutterView != null) flutterView.setDefaultFocusHighlightEnabled(false);
+        if (flutterView != null) {
+            flutterView.setDefaultFocusHighlightEnabled(false);
+            captureView = flutterView;
+            captureView.setOnCapturedPointerListener(this::capturedPointer);
+            // The framework propagates capture changes through the view tree.
+            // A non-interactive observer leaves Flutter's own layout intact.
+            ViewGroup content = findViewById(android.R.id.content);
+            View observer = new View(this) {
+                @Override public void onPointerCaptureChange(boolean hasCapture) {
+                    super.onPointerCaptureChange(hasCapture);
+                    pointerCaptureChanged(hasCapture);
+                }
+            };
+            observer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            content.addView(observer, new ViewGroup.LayoutParams(0, 0));
+        }
     }
 
     @Override public void configureFlutterEngine(FlutterEngine engine) {
         super.configureFlutterEngine(engine);
         flutterEngine = engine;
+        compatibility = getPreferences(MODE_PRIVATE).getInt("compatibility", 7) & 7;
         host = nativeCreate();
         if (host != 0) {
+            nativeCompatibility(compatibility);
             cpuMode = nativeCpuMode(host, getPreferences(MODE_PRIVATE).getBoolean("reuse", false));
             nativeForeground(host, resumed && focused);
             if (!active().isEmpty()) stopped = "Windows 已关闭";
@@ -140,11 +168,112 @@ public final class MainActivity extends FlutterActivity {
     }
 
     private void updateForeground() {
+        if (!resumed || !focused) setCapture(false);
         if (host != 0) nativeForeground(host, resumed && focused);
-        if (!resumed || !focused) send("capture", captureState());
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (host != 0) {
+            CapturedKeyboard.Route route = capturedKeyboard.route(event, capturing,
+                    (usage, down) -> nativeInput(host, "hardware", new long[]{usage, down ? 1 : 0}),
+                    () -> setCapture(false));
+            if (route == CapturedKeyboard.Route.CAPTURED) return true;
+            if (route == CapturedKeyboard.Route.ANDROID) return false;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void setCapture(boolean requested) {
+        boolean enable = false;
+        if (requested && host != 0 && resumed && focused) {
+            long[] status = nativeStatus(host);
+            enable = status[RUNNING] != 0 && status[READY] != 0 && status[PAUSED] == 0;
+        }
+        if (capturing != enable || requested) {
+            capturedKeyboard.clear();
+            resetCapturedMouse();
+            flutterButtons = 0;
+            if (host != 0) nativeRelease(host);
+        }
+        capturing = enable;
+        if (captureView != null) {
+            if (enable) {
+                captureView.requestFocus();
+                captureView.requestPointerCapture();
+                pointerLocked = captureView.hasPointerCapture();
+            } else {
+                pointerLocked = false;
+                captureView.releasePointerCapture();
+            }
+        }
+        send("capture", captureState());
+    }
+
+    private void resetCapturedMouse() {
+        capturedButtons = 0;
+        capturedX = capturedY = capturedVertical = capturedHorizontal = 0;
+    }
+
+    private void pointerCaptureChanged(boolean locked) {
+        if (locked && !capturing) {
+            if (captureView != null) captureView.releasePointerCapture();
+            return;
+        }
+        if (pointerLocked == locked) return;
+        pointerLocked = locked;
+        if (!locked) {
+            if (capturedButtons != 0 && host != 0)
+                nativeInput(host, "trackpad", new long[]{0, 0, flutterButtons});
+            resetCapturedMouse();
+        }
+        send("capture", captureState());
+    }
+
+    private static float boundedMotion(float value) {
+        return Float.isFinite(value) ? Math.max(-32767, Math.min(32767, value)) : 0;
+    }
+
+    private boolean capturedPointer(View view, MotionEvent event) {
+        if (!capturing || host == 0 || !view.hasPointerCapture()) return false;
+        // Raw touchpad capture can report contact positions instead of deltas.
+        // Only the relative mouse source has the motion semantics we need.
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE)) {
+            view.releasePointerCapture();
+            return true;
+        }
+        if (!pointerLocked) pointerCaptureChanged(true);
+        int action = event.getActionMasked();
+        int buttons = action == MotionEvent.ACTION_CANCEL ? 0 : event.getButtonState() & 7;
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_HOVER_MOVE) {
+            for (int i = 0; i < event.getHistorySize(); ++i) {
+                capturedX += boundedMotion(event.getHistoricalX(i));
+                capturedY += boundedMotion(event.getHistoricalY(i));
+            }
+            capturedX += boundedMotion(event.getX());
+            capturedY += boundedMotion(event.getY());
+        }
+        int dx = (int)boundedMotion(capturedX), dy = (int)boundedMotion(capturedY);
+        capturedX -= dx;
+        capturedY -= dy;
+        if (dx != 0 || dy != 0 || capturedButtons != buttons) {
+            capturedButtons = buttons;
+            nativeInput(host, "trackpad", new long[]{dx, dy, buttons | flutterButtons});
+        }
+        if (action == MotionEvent.ACTION_SCROLL) {
+            capturedVertical += boundedMotion(event.getAxisValue(MotionEvent.AXIS_VSCROLL) * 120);
+            capturedHorizontal += boundedMotion(event.getAxisValue(MotionEvent.AXIS_HSCROLL) * 120);
+            int vertical = (int)capturedVertical, horizontal = (int)capturedHorizontal;
+            capturedVertical -= vertical;
+            capturedHorizontal -= horizontal;
+            if (vertical != 0 || horizontal != 0)
+                nativeInput(host, "scroll", new long[]{vertical, horizontal});
+        }
+        if (action == MotionEvent.ACTION_CANCEL) resetCapturedMouse();
+        return true;
     }
 
     private void closeHost() {
+        setCapture(false);
         if (channel != null) channel.setMethodCallHandler(null);
         if (importCancellation != null) importCancellation.set(true);
         pendingPicker = null;
@@ -159,8 +288,8 @@ public final class MainActivity extends FlutterActivity {
 
     private Map<String, Object> captureState() {
         Map<String, Object> state = new HashMap<>();
-        state.put("enabled", false);
-        state.put("locked", false);
+        state.put("enabled", capturing);
+        state.put("locked", pointerLocked);
         return state;
     }
 
@@ -194,7 +323,9 @@ public final class MainActivity extends FlutterActivity {
         state.put("programs", Arrays.asList(catalog).subList(2, catalog.length));
         state.put("texture", texture == null ? -1L : texture.id());
         state.put("screenPlane", false);
-        state.put("supportsPointerLock", false);
+        state.put("supportsPointerLock", captureView != null);
+        state.put("hostReservedKeys", true);
+        state.put("compatibility", compatibility);
         state.put("touchAsMouse", false);
         state.put("ready", status[READY] != 0);
         state.put("paused", status[PAUSED] != 0);
@@ -331,6 +462,7 @@ public final class MainActivity extends FlutterActivity {
         boolean created = texture == null;
         try {
             if (created) createTexture(width, height);
+            nativeCompatibility(compatibility);
             int action = nativeStart(host, folder.getName(), new File(folder, "C").getAbsolutePath(),
                     width, height, startup, ids.toArray(new String[0]), paths.toArray(new String[0]), surface);
             if (action == BOOT_INVALID) throw new IOException("切换系统前请先保存工作并重新打开 Neo98。");
@@ -384,7 +516,7 @@ public final class MainActivity extends FlutterActivity {
                     stopped = event == EVENT_REBOOT ? "正在重新启动 Windows" :
                             message == null || message.length == 0 ? "Windows 已关闭" :
                                     new String(message, StandardCharsets.UTF_8);
-                    send("capture", captureState());
+                    setCapture(false);
                     send(event == EVENT_REBOOT ? "reboot" : "stopped", stopped);
                     break;
                 default: break;
@@ -402,6 +534,17 @@ public final class MainActivity extends FlutterActivity {
             if (host == 0) throw new IOException("请先关闭另一个 Neo98 会话。");
             switch (call.method) {
                 case "state": result.success(state()); break;
+                case "compatibility": {
+                    if (nativeStatus(host)[RUNNING] != 0 ||
+                            !(call.arguments instanceof Integer flags) || flags < 0 || flags > 7) {
+                        throw new IOException("请先关闭 Windows，再调整兼容性设置。");
+                    }
+                    compatibility = flags;
+                    getPreferences(MODE_PRIVATE).edit().putInt("compatibility", flags).apply();
+                    nativeCompatibility(flags);
+                    result.success(state());
+                    break;
+                }
                 case "cpuMode": {
                     if (cpuMode == null || cpuMode.equals("fallback") ||
                             !("auto".equals(call.arguments) || "reuse".equals(call.arguments))) {
@@ -430,19 +573,22 @@ public final class MainActivity extends FlutterActivity {
                 case "start": start(call.arguments, result); break;
                 case "pause":
                     boolean paused = !Boolean.FALSE.equals(call.arguments);
+                    if (paused) setCapture(false);
                     nativePause(host, paused);
-                    if (paused) send("capture", captureState());
                     result.success(null);
                     break;
                 case "capture":
-                    // Flutter consumes the physical and virtual inputs itself.
-                    // Keeping native capture disabled leaves those events enabled.
-                    nativeRelease(host);
-                    send("capture", captureState());
+                    setCapture(Boolean.TRUE.equals(call.arguments));
                     result.success(captureState());
                     break;
-                case "releaseInput": nativeRelease(host); result.success(null); break;
-                case "resize": case "hardware": case "scroll": case "pointer": case "trackpad": case "key":
+                case "releaseInput":
+                    capturedKeyboard.clear();
+                    resetCapturedMouse();
+                    flutterButtons = 0;
+                    nativeRelease(host);
+                    result.success(null);
+                    break;
+                case "resize": case "hardware": case "arrow": case "scroll": case "pointer": case "trackpad": case "key":
                     if (call.arguments instanceof List<?> list && (list.size() == 2 || list.size() == 3)) {
                         long[] values = new long[list.size()];
                         boolean valid = true;
@@ -451,7 +597,13 @@ public final class MainActivity extends FlutterActivity {
                             if (!(item instanceof Integer || item instanceof Long)) { valid = false; break; }
                             values[i] = ((Number)item).longValue();
                         }
-                        if (valid) nativeInput(host, call.method, values);
+                        if (valid && values.length == 3 && values[2] >= 0 && values[2] <= 7 &&
+                                (call.method.equals("pointer") || call.method.equals("trackpad"))) {
+                            flutterButtons = (int)values[2];
+                            values[2] |= capturedButtons;
+                        }
+                        if (valid && !(capturing && call.method.equals("hardware")))
+                            nativeInput(host, call.method, values);
                     }
                     result.success(null);
                     break;

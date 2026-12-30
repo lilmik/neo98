@@ -450,6 +450,11 @@ Java_org_neo98_mobile_MainActivity_nativeRelease(JNIEnv *, jobject, jlong handle
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_org_neo98_mobile_MainActivity_nativeCompatibility(JNIEnv *, jclass, jint flags) {
+    n98_set_compatibility(uint32_t(flags));
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_org_neo98_mobile_MainActivity_nativeInput(JNIEnv *env, jobject, jlong handle, jstring method,
         jlongArray values) {
     auto *b = bridge(handle);

@@ -111,7 +111,7 @@ void main() {
       ..state.addAll({'cpuMode': 'auto', 'active': 'tablet', 'paused': true});
     final model = await _show(t, port);
     expect(t.widget<PopupMenuButton<CpuMode>>(_picker).enabled, isFalse);
-    expect(find.text('关机后可切换引擎及分辨率。切换系统请重新打开 Neo98。'), findsOneWidget);
+    expect(find.text('关机后可切换引擎、分辨率及兼容性设置。切换系统请重新打开 Neo98。'), findsOneWidget);
     await t.tap(find.text('FEX · 自动'));
     await t.pumpAndSettle();
     expect(find.text('兼容（REUSE）'), findsNothing);

@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The General MIDI software synthesizer. See src/sound_synth.h for its capabilities and limits.
-// Three things happen here and nothing else happens here:
-// the channels Sixteen of them, with the power-on state of General MIDI:
-// program 0, volume 100, expression 127, pan 64, no bend,
-// a bend range of two semitones. Channel 10, the tenth, is
-// the percussion channel: its key is an instrument and not a
-// pitch.
-// the voices Thirty-two, each a square, a triangle or a noise generator
-// with an attack, a decay, a sustain and a release. Which of
-// the three a note takes comes from the General MIDI family
-// of the program, which is the program number divided by
-// eight.
-// the render One pass over the voices per output frame, in the output
-// format of the mixer. Everything is integer arithmetic; the
-// phase is a 32 bit accumulator and the step of a key is a
-// table entry, so a note costs an addition and a shift.
+// MIDI messages update channel state and 32 voices. DLS sample regions use
+// fixed-point PCM positions and their own envelopes. The oscillator fallback
+// keeps the original General MIDI family map when no sample region exists.
 #include "sound_synth.h"
 #include "sound.h"
+#include "sound_dls.h"
+#include <type_traits>
 namespace Sound
 {
 namespace
 {
+DlsBank midi_bank;
+uint32_t midi_bank_stamp = 0; // deterministic for a bank across saved states
+constexpr unsigned DlsWave = 3;
+constexpr unsigned DlsLevel = 1u << 24;
+
 // The phase step of every MIDI key at the output rate of the mixer:
 // round(440 * 2^((key - 69) / 12) * 2^32 / 44100). Key 69 is 440 Hz, and the
 // table is the only place where a frequency is written down.
@@ -68,6 +63,70 @@ unsigned Step(unsigned milliseconds)
     const unsigned frames = milliseconds * OutputRate / 1000;
     return frames ? (0x10000u / frames ? 0x10000u / frames : 1u) : 0x10000u;
 }
+// A high resolution envelope gives long DLS decays and releases their full
+// duration (the oscillator envelope deliberately retains its old resolution).
+unsigned DlsStep(unsigned milliseconds)
+{
+    const auto frames = uint64_t(milliseconds) * OutputRate / 1000;
+    return frames ? unsigned(std::max<uint64_t>(1, DlsLevel / frames)) : DlsLevel;
+}
+
+unsigned ScaleTime(unsigned milliseconds, int timecents, unsigned source)
+{
+    if (!milliseconds || !timecents) return milliseconds;
+    const double scaled = milliseconds * std::exp2(double(timecents) * source / (1200.0 * 127.0));
+    return unsigned(std::min(scaled + 0.5, 120000.0));
+}
+
+unsigned SampleStep(const DlsRegion &region, unsigned key, unsigned bend, unsigned range)
+{
+    const double cents = (int(key) - int(region.root_note)) * 100.0 + region.fine_tune +
+                         (int(bend) - 8192) * (100.0 * range / 8192.0);
+    const double frames = region.sample_rate * std::exp2(cents / 1200.0) / OutputRate;
+    return unsigned(std::clamp(frames * 65536.0 + 0.5, 1.0, double(UINT32_MAX)));
+}
+
+unsigned PitchEnvelopeStep(unsigned base, unsigned level, int depth)
+{
+    const int cents = int(std::clamp(int64_t(level) * depth / DlsLevel, int64_t(-4800), int64_t(4800)));
+    if (!cents) return base;
+    int whole = cents / 100;
+    int fraction = cents % 100;
+    if (fraction < 0) { --whole; fraction += 100; }
+    // Interpolate adjacent semitones using the existing frequency table. The
+    // pitch envelope then needs no transcendental math inside the frame loop.
+    const uint64_t low = NoteStep[69 + whole], high = NoteStep[70 + whole];
+    const uint64_t ratio = low + (high - low) * unsigned(fraction) / 100;
+    const uint64_t step = uint64_t(base) * ratio / NoteStep[69];
+    return unsigned(std::clamp<uint64_t>(step, 1, UINT32_MAX));
+}
+
+void AdvancePitch(unsigned &level, unsigned &envelope, unsigned attack,
+                  unsigned decay, unsigned sustain, unsigned release)
+{
+    switch (envelope)
+    {
+    case 0:
+        level += attack;
+        if (level >= DlsLevel) { level = DlsLevel; envelope = 1; }
+        break;
+    case 1:
+        if (level <= sustain + decay) { level = sustain; envelope = 2; }
+        else level -= decay;
+        break;
+    case 2: break;
+    default: level = level <= release ? 0 : level - release; break;
+    }
+}
+
+int Interpolate(const DlsRegion &region, unsigned frame, unsigned next,
+                unsigned fraction, unsigned channel)
+{
+    const int first = region.Sample(frame, channel);
+    const int second = region.Sample(next, channel);
+    return first + int(int64_t(second - first) * fraction / 65536);
+}
+
 inline unsigned Clip(unsigned value, unsigned limit) { return value > limit ? limit : value; }
 inline int Clamp(int value)
 {
@@ -76,6 +135,25 @@ inline int Clamp(int value)
     return value;
 }
 } // namespace
+
+static_assert(std::is_trivially_copyable<Synth>::value, "Synth state must remain self-contained");
+
+bool LoadMidiBank(std::vector<uint8_t> bytes)
+{
+    // The file fingerprint is only an internal bank identity. Saved voices
+    // can resume against the same bank without storing a host PCM address.
+    midi_bank_stamp = 0;
+    if (bytes.empty())
+    {
+        midi_bank.Clear();
+        return true;
+    }
+    uint32_t stamp = 2166136261u;
+    for (uint8_t byte : bytes) stamp = (stamp ^ byte) * 16777619u;
+    if (!midi_bank.Load(std::move(bytes))) return false;
+    midi_bank_stamp = stamp ? stamp : 1;
+    return true;
+}
 
 void Synth::Reset()
 {
@@ -96,7 +174,9 @@ void Synth::AllNotesOff()
 bool Synth::Sounding() const
 {
     for (const auto &voice : voices)
-        if (voice.used) return true;
+        if (voice.used && (voice.wave < DlsWave ||
+            (voice.bank_stamp == midi_bank_stamp && midi_bank.ById(voice.wave - DlsWave + 1))))
+            return true;
     return false;
 }
 
@@ -124,7 +204,13 @@ void Synth::Retune(unsigned channel)
     for (auto &voice : voices)
     {
         if (!voice.used || voice.channel != channel || channel == 9) continue;
-        voice.step = StepOf(channels[channel], voice.key);
+        const Channel &state = channels[channel];
+        if (voice.wave < DlsWave) voice.step = StepOf(state, voice.key);
+        else if (voice.bank_stamp == midi_bank_stamp)
+        {
+            if (const auto *region = midi_bank.ById(voice.wave - DlsWave + 1))
+                voice.step = SampleStep(*region, voice.key, state.bend, state.bend_range);
+        }
     }
 }
 
@@ -181,6 +267,35 @@ void Synth::NoteOn(unsigned channel, unsigned key, unsigned velocity)
     slot->velocity = velocity;
     slot->age = ++clock;
     slot->noise = 0x1234abcdu + key * 2654435761u;
+    const DlsRegion *region = midi_bank.Select(state.program, key, velocity, channel == 9, state.bank);
+    if (region)
+    {
+        // Exclusive groups, such as closed and open hi-hats, choke the
+        // other notes in the same group on this channel.
+        if (region->key_group)
+            for (auto &voice : voices)
+            {
+                if (&voice == slot || !voice.used || voice.channel != channel ||
+                    voice.wave < DlsWave || voice.bank_stamp != midi_bank_stamp) continue;
+                const auto *other = midi_bank.ById(voice.wave - DlsWave + 1);
+                if (other && other->instrument_id == region->instrument_id &&
+                    other->key_group == region->key_group) voice.used = false;
+            }
+        slot->wave = DlsWave + region->id - 1;
+        slot->bank_stamp = midi_bank_stamp;
+        slot->noise = 0;
+        slot->step = SampleStep(*region, key, channel == 9 ? 8192 : state.bend, state.bend_range);
+        slot->attack = DlsStep(ScaleTime(region->attack_ms, region->attack_velocity_timecents, velocity));
+        slot->decay = DlsStep(ScaleTime(region->decay_ms, region->decay_key_timecents, key));
+        slot->sustain = region->sustain_q16 << 8;
+        slot->release = DlsStep(region->release_ms);
+        slot->pitch_attack = DlsStep(ScaleTime(region->pitch_attack_ms,
+                                             region->pitch_attack_velocity_timecents, velocity));
+        slot->pitch_decay = DlsStep(ScaleTime(region->pitch_decay_ms, region->pitch_decay_key_timecents, key));
+        slot->pitch_sustain = region->pitch_sustain_q16 << 8;
+        slot->pitch_release = DlsStep(region->pitch_release_ms);
+        return;
+    }
     if (channel == 9)
     {
         const Percussion hit = PercussionOf(key);
@@ -232,6 +347,8 @@ void Synth::Controller(unsigned channel, unsigned number, unsigned value)
     Channel &state = channels[channel];
     switch (number)
     {
+    case 0: state.bank_select = (state.bank_select & 127u) | (value << 7); break;
+    case 32: state.bank_select = (state.bank_select & 0x3f80u) | value; break;
     case 7: state.volume = value; break;
     case 10: state.pan = value; break;
     case 11: state.expression = value; break;
@@ -281,7 +398,10 @@ void Synth::ShortMessage(unsigned message)
     case 0x90: NoteOn(channel, data1, data2); break;
     case 0xa0: break; // polyphonic aftertouch changes nothing in this synth
     case 0xb0: Controller(channel, data1, data2); break;
-    case 0xc0: channels[channel].program = data1; break;
+    case 0xc0:
+        channels[channel].program = data1;
+        channels[channel].bank = channels[channel].bank_select;
+        break;
     case 0xd0: break; // channel aftertouch, likewise
     case 0xe0:
         channels[channel].bend = data1 | (data2 << 7);
@@ -310,6 +430,14 @@ void Synth::Render(short *out, unsigned frames)
     {
         if (!voice.used) continue;
         const Channel &state = channels[voice.channel];
+        const DlsRegion *region = nullptr;
+        if (voice.wave >= DlsWave)
+        {
+            if (voice.bank_stamp == midi_bank_stamp)
+                region = midi_bank.ById(voice.wave - DlsWave + 1);
+            if (!region) { voice.used = false; continue; }
+        }
+        const unsigned full_level = region ? DlsLevel : 0x10000u;
         // The gain of this voice, in units of 1/16384: the velocity, the
         // channel volume, the expression controller and the master volume.
         unsigned gain = 6000;
@@ -317,7 +445,9 @@ void Synth::Render(short *out, unsigned frames)
         gain = (unsigned)((unsigned long long)gain * Clip(state.volume, 127) / 127);
         gain = (unsigned)((unsigned long long)gain * Clip(state.expression, 127) / 127);
         gain = (unsigned)((unsigned long long)gain * Clip(master, 0x4000) / 0x4000);
-        const unsigned pan = Clip(state.pan, 127);
+        if (region) gain = unsigned(uint64_t(gain) * region->gain_q16 / 65536);
+        const int region_pan = region ? region->pan * 64 / 500 : 0;
+        const unsigned pan = unsigned(std::clamp(int(state.pan) + region_pan, 0, 127));
         const unsigned left_gain = pan <= 64 ? 256u : 256u * (127 - pan) / 63;
         const unsigned right_gain = pan >= 64 ? 256u : 256u * pan / 64;
         for (unsigned f = 0; f < frames; ++f)
@@ -327,7 +457,7 @@ void Synth::Render(short *out, unsigned frames)
             {
             case 0:
                 voice.level += voice.attack;
-                if (voice.level >= 0x10000) { voice.level = 0x10000; voice.envelope = 1; }
+                if (voice.level >= full_level) { voice.level = full_level; voice.envelope = 1; }
                 break;
             case 1:
                 if (voice.level <= voice.sustain + voice.decay)
@@ -347,9 +477,40 @@ void Synth::Render(short *out, unsigned frames)
             }
             if (!voice.used) break;
             if (voice.envelope == 2 && !voice.level) { voice.used = false; break; }
+            int value = 0;
+            if (region)
+            {
+                if (voice.phase >= region->frames) { voice.used = false; break; }
+                const unsigned frame = voice.phase;
+                const unsigned loop_end = region->loop_start + region->loop_length;
+                unsigned next = std::min(frame + 1, region->frames - 1);
+                if (region->loop_length && frame + 1 == loop_end) next = region->loop_start;
+                const int left_sample = Interpolate(*region, frame, next, voice.noise, 0);
+                const int right_sample = region->channels == 2 ?
+                    Interpolate(*region, frame, next, voice.noise, 1) : left_sample;
+                const int left = int(int64_t(left_sample) * gain * voice.level / (32768ll * DlsLevel));
+                const int right = int(int64_t(right_sample) * gain * voice.level / (32768ll * DlsLevel));
+                out[f * 2] = short(Clamp(out[f * 2] + left * int(left_gain) / 256));
+                out[f * 2 + 1] = short(Clamp(out[f * 2 + 1] + right * int(right_gain) / 256));
+
+                unsigned step = voice.step;
+                if (region->pitch_depth_cents)
+                {
+                    if (voice.envelope == 3) voice.pitch_envelope = 3;
+                    AdvancePitch(voice.pitch_level, voice.pitch_envelope, voice.pitch_attack,
+                                 voice.pitch_decay, voice.pitch_sustain, voice.pitch_release);
+                    step = PitchEnvelopeStep(step, voice.pitch_level, region->pitch_depth_cents);
+                }
+                const uint64_t position = (uint64_t(frame) << 16) + voice.noise + step;
+                voice.phase = unsigned(position >> 16);
+                voice.noise = unsigned(position & 65535);
+                if (region->loop_length && voice.phase >= loop_end)
+                    voice.phase = region->loop_start + (voice.phase - region->loop_start) % region->loop_length;
+                else if (voice.phase >= region->frames) { voice.used = false; break; }
+                continue;
+            }
             const unsigned previous = voice.phase;
             voice.phase += voice.step;
-            int value = 0;
             if (voice.wave == 0) value = voice.phase < 0x80000000u ? 32767 : -32768;
             else if (voice.wave == 1)
             {

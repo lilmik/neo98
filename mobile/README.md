@@ -1,6 +1,6 @@
 # Neo98 移动界面
 
-[下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.1) · [安装、校验与发布](RELEASE.md) · [近期验证](../PROGRESS.md)
+[下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.2) · [安装、校验与发布](RELEASE.md) · [近期验证](../PROGRESS.md)
 
 这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 已在两种系统页大小的模拟器和一台 ARM64 平板上验证。鸿蒙待接入。
 
@@ -27,7 +27,7 @@ cmake --build build/mobile-core --parallel
 ctest --test-dir build/mobile-core --output-on-failure
 ```
 
-八组测试都可以在没有 Flutter、Windows 文件、GPU 或扬声器的环境中运行。图形测试用内存中的目标验证异步和同步交付、复用、回退与重试。音频测试将 [Win98 混音器](../src/sound_mixer.cpp) 的实际输出与平台回调逐样本对照。快捷方式测试检查安装识别和原文件保护。测试中的替代设备不会访问麦克风或播放声音。
+13 组测试可以在没有 Flutter、Windows 文件、GPU 或扬声器的环境中运行。图形测试用内存中的目标验证异步和同步交付、复用、回退与重试。音频测试将 [Win98 混音器](../src/sound_mixer.cpp) 的实际输出与平台回调逐样本对照，用合成数据检查乐器选择、循环、变速、旧时序恢复及无音色库回退。输入测试检查方向键保持、取消及关闭窗口后的消息处理。测试不会访问麦克风或播放声音。
 
 `neo98_mobile_video` 编译 Windows 显示适配代码并依赖 `neo98_mobile_core`。运行完整系统还要链接配套的 Windows 引擎、[Runtime.h](core/Runtime.h) 其余入口和目标平台的输出后端。
 
@@ -80,6 +80,7 @@ Android 和 Linux 共用 [Vulkan 渲染器](../tools/host_vulkan.cpp)，各自�
 | `remove` | 系统 ID | 只允许移除未运行的副本，返回状态 |
 | `resolution` | `Resolution.key` | 保存下一次启动的桌面尺寸选项 |
 | `cpuMode` | `auto` 或 `reuse` | 仅双引擎宿主支持。关闭 Windows 后切换并返回完整状态。宿主返回 `fallback` 表示设备只能用 REUSE。缺少该字段时隐藏选项 |
+| `compatibility` | 0 至 7 的位掩码 | 在关机后保存。位 0 保持方向键按下，位 1 优先加载已有 GM.DLS，位 2 处理前台全屏窗口的 Alt+F4。默认三项均开 |
 | `resize` | `[width, height]` | 在 Windows 线程调整活动桌面。独占模式下缓存最新尺寸，返回桌面后应用 |
 | `start` | `id`、`width`、`height`、`programs` 和可选的 `program` | 启动系统或返回已有会话，返回状态。`programs` 将程序 ID 映射到 C 盘内的相对路径。宿主校验 `program` 指定的启动程序 |
 | `pause` | bool | 暂停或恢复。宿主另行处理前后台切换 |
@@ -87,6 +88,7 @@ Android 和 Linux 共用 [Vulkan 渲染器](../tools/host_vulkan.cpp)，各自�
 | `pointer` | `[x, y, buttons]` | Windows 像素坐标和鼠标键掩码，左键为 1，右键为 2，释放为 0 |
 | `trackpad` | `[dx, dy, buttons]` | 从 Windows 当前指针位置起算的相对位移。按键掩码同上，合并移动事件时累加位移，保留每次按下和释放 |
 | `key` | `[vk, flags]` | 虚拟键按下并释放，Shift、Ctrl、Alt、Win 的掩码依次为 1、2、4、8。单独的左右 Win 使用 0x5B、0x5C。无修饰键的 0xAD、0xAE、0xAF 分别切换 Win98 主静音、减小音量、增大音量。宿主将 Ctrl+Alt+Del 和 Alt+Tab 交给 Win98 系统处理 |
+| `arrow` | `[vk, down]` | 虚拟方向键 37 至 40 的按下与释放。与实体键独立计数，丢失焦点时释放 |
 | `hardware` | `[usage, down]` | USB 键盘页的按键编号，1 按下，0 释放。捕获时改由原生窗口接收 |
 | `scroll` | `[vertical, horizontal]` | 垂直和水平滚轮增量 |
 | `capture`、`releaseInput` | 布尔值、无 | 前者请求或取消键鼠捕获，后者释放按下的键和鼠标按钮。指针锁定状态由宿主单独报告 |

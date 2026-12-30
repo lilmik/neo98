@@ -22,6 +22,7 @@ class FakePort implements RuntimePort {
     ],
     'panel': [2360, 1640],
     'resolution': '800 × 600',
+    'compatibility': 7,
     'active': '',
     'programs': ['notepad', 'dos', 'excel'],
     'texture': -1,
@@ -49,6 +50,8 @@ class FakePort implements RuntimePort {
     switch (method) {
       case 'resolution':
         state['resolution'] = arguments!;
+      case 'compatibility':
+        state['compatibility'] = arguments!;
       case 'screenPlane':
         state['screenPlane'] = arguments!;
         return arguments as bool;
@@ -250,6 +253,70 @@ void main() {
     await t.pumpAndSettle();
     expect(port.args('resize').last, [820, 615]);
     expect(port.args('start'), hasLength(1));
+  });
+
+  testWidgets('compatibility options persist and lock until shutdown',
+      (t) async {
+    final fake = FakePort()..state['hostReservedKeys'] = true;
+    final port = await show(t, fake: fake, size: const Size(320, 568));
+    Finder chip(String label) =>
+        find.ancestor(of: find.text(label), matching: find.byType(ChoiceChip));
+    Future<void> choose(String label) async {
+      await t.ensureVisible(chip(label));
+      await t.tap(chip(label));
+      await t.pumpAndSettle();
+    }
+
+    await t.tap(find.byTooltip('兼容性设置'));
+    await t.pumpAndSettle();
+    expect(t.widget<ChoiceChip>(chip('持续按住')).selected, isTrue);
+    expect(t.widget<ChoiceChip>(chip('系统 GM.DLS 优先')).selected, isTrue);
+    expect(t.widget<ChoiceChip>(chip('请求关闭窗口')).selected, isTrue);
+    await choose('重复点按（兼容旧版）');
+    await choose('内置合成');
+    await choose('原始按键');
+    expect(port.args('compatibility'), [6, 4, 0]);
+    expect(t.widget<ChoiceChip>(chip('原始按键')).selected, isTrue);
+    await t.tap(find.text('完成'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.text('启动 Windows'));
+    await t.tap(find.text('启动 Windows'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('系统库'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('兼容性设置'));
+    await t.pumpAndSettle();
+    expect(t.widget<ChoiceChip>(chip('重复点按（兼容旧版）')).selected, isTrue);
+    expect(t.widget<ChoiceChip>(chip('持续按住')).onSelected, isNull);
+    expect(port.args('compatibility'), [6, 4, 0]);
+    fake.state['stopped'] = 'Windows 已关闭';
+    fake.state['paused'] = false;
+    fake.state['ready'] = false;
+    await port.callback!('stopped', 'Windows 已关闭');
+    await t.pumpAndSettle();
+    expect(t.widget<ChoiceChip>(chip('持续按住')).onSelected, isNotNull);
+    await choose('持续按住');
+    expect(port.args('compatibility'), [6, 4, 0, 1]);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('legacy direction option sends repeated key taps until release',
+      (t) async {
+    final fake = FakePort()..state['compatibility'] = 6;
+    final port =
+        await show(t, fake: fake, desktop: true, size: const Size(430, 932));
+    final up = await t.startGesture(t.getCenter(find.text('↑')));
+    expect(port.args('key'), [
+      [38, 0]
+    ]);
+    await t.pump(const Duration(milliseconds: 750));
+    await up.up();
+    final taps = port.args('key');
+    expect(taps.length, greaterThan(1));
+    expect(taps, everyElement([38, 0]));
+    await t.pump(const Duration(seconds: 2));
+    expect(port.args('key'), taps);
+    expect(port.args('arrow'), isEmpty);
   });
 
   testWidgets('a stopped guest powers on from either screen and can reboot',
@@ -495,11 +562,29 @@ void main() {
     expect(args['programs']['elemarts'], 'Elemarts/FT.exe');
     expect(find.byTooltip('打开程序'), findsNothing);
     for (final label in ['←', '↑', '↓', '→', 'Esc', '确认']) {
-      await t.tap(find.text(label));
+      await t.tapAt(t.getCenter(find.text(label)));
       await t.pump();
     }
+    expect(port.args('arrow'), [
+      for (final vk in [37, 38, 40, 39]) ...[
+        [vk, 1],
+        [vk, 0]
+      ],
+    ]);
     expect(port.args('key'), [
-      for (final vk in [37, 38, 40, 39, 27, 13]) [vk, 0]
+      [27, 0],
+      [13, 0]
+    ]);
+    final left = await t.startGesture(t.getCenter(find.text('←')));
+    final up = await t.startGesture(t.getCenter(find.text('↑')));
+    await t.pump(const Duration(seconds: 1));
+    await left.up();
+    await up.cancel();
+    expect(port.args('arrow').sublist(8), [
+      [37, 1],
+      [38, 1],
+      [37, 0],
+      [38, 0]
     ]);
     await t.tap(find.byTooltip('系统库'));
     await t.pumpAndSettle();
@@ -555,14 +640,95 @@ void main() {
         await t.tap(find.text(arrow));
         await t.pump();
       }
-      expect(port.args('key'), [
-        [38, 0],
-        [37, 0],
-        [40, 0],
-        [39, 0]
+      expect(port.args('arrow'), [
+        for (final vk in [38, 37, 40, 39]) ...[
+          [vk, 1],
+          [vk, 0]
+        ],
       ]);
+      expect(port.args('key'), isEmpty);
     });
   }
+
+  testWidgets(
+      'portrait arrows hold independently and release on exit or cancel',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(430, 932));
+    Offset center(String label) => t.getCenter(find.text(label));
+    final left = await t.startGesture(center('←'));
+    final up = await t.startGesture(center('↑'));
+    await t.pump(const Duration(seconds: 2));
+    expect(port.args('arrow'), [
+      [37, 1],
+      [38, 1]
+    ]);
+    await left.moveTo(center('Space'));
+    await t.pump();
+    expect(port.args('arrow'), [
+      [37, 1],
+      [38, 1],
+      [37, 0]
+    ]);
+    await left.up();
+    await up.cancel();
+    await t.pump();
+    expect(port.args('arrow'), [
+      [37, 1],
+      [38, 1],
+      [37, 0],
+      [38, 0]
+    ]);
+    expect(port.args('key'), isEmpty);
+    expect(port.args('hardware'), isEmpty);
+
+    await t.tap(find.text('Shift'));
+    await t.tap(find.text('↑'));
+    expect(port.args('key'), [
+      [38, 1]
+    ]);
+    expect(port.args('arrow'), hasLength(4));
+    await t.tap(find.text('↑'));
+    expect(port.args('arrow').sublist(4), [
+      [38, 1],
+      [38, 0]
+    ]);
+  });
+
+  testWidgets('portrait arrows release on keyboard, background and pause',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(430, 932));
+    Future<TestGesture> hold() => t.startGesture(t.getCenter(find.text('→')));
+    final keyboard = await hold();
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    await keyboard.up();
+    expect(port.args('arrow'), [
+      [39, 1],
+      [39, 0]
+    ]);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+
+    final background = await hold();
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    expect(port.args('arrow').sublist(2), [
+      [39, 1],
+      [39, 0]
+    ]);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await background.up();
+    await t.pump();
+
+    final pause = await hold();
+    await t.tap(find.byTooltip('暂停'));
+    await t.pumpAndSettle();
+    await pause.up();
+    expect(port.args('arrow').sublist(4), [
+      [39, 1],
+      [39, 0]
+    ]);
+  });
 
   testWidgets(
       'portrait puts the display against the safe top and sends PC keys',
@@ -797,6 +963,8 @@ void main() {
       [46, 6]
     ]);
     await t.tap(find.text('A'));
+    await t.tap(find.bySemanticsIdentifier('desktop.shortcut.0.91'));
+    await t.pump();
     for (final label in [
       'Alt+Tab',
       'Ctrl+Esc',
@@ -811,6 +979,7 @@ void main() {
     expect(port.args('key'), [
       [46, 6],
       [65, 0],
+      [91, 0],
       [9, 4],
       [27, 2],
       [82, 8],
@@ -822,7 +991,7 @@ void main() {
     await t.pump();
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
     await t.pumpAndSettle();
-    expect(port.args('key'), hasLength(8));
+    expect(port.args('key'), hasLength(9));
     expect(port.args('hardware'), [
       [40, 1],
       [40, 0]
@@ -941,6 +1110,36 @@ void main() {
     await t.sendKeyUpEvent(win);
     expect(port.args('key'), hasLength(3));
     expect(port.args('hardware'), isEmpty);
+  });
+
+  testWidgets('Android leaves reserved Win and Alt+Tab with the host',
+      (t) async {
+    final fake = FakePort()..state['hostReservedKeys'] = true;
+    final port = await show(t, desktop: true, fake: fake);
+    await t.sendKeyEvent(LogicalKeyboardKey.metaLeft);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.tab);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    expect(port.args('key'), isEmpty);
+    expect(port.args('hardware'), [
+      [0xe2, 1],
+      [0xe2, 0]
+    ]);
+    await t.tap(find.byTooltip('捕获键鼠'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Win/Alt+Tab 由系统保留'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.metaLeft);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.tab);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    expect(port.args('key'), isEmpty);
+    expect(port.args('hardware'), hasLength(2));
+    await t.tap(find.bySemanticsIdentifier('desktop.shortcut.0.91'));
+    await t.tap(find.text('Alt+Tab'));
+    expect(port.args('key'), [
+      [91, 0],
+      [9, 4]
+    ]);
   });
 
   testWidgets('host Start shortcut only targets an active Win98 desktop',
@@ -1511,6 +1710,27 @@ void main() {
     await t.pumpAndSettle();
     expect(port.args('capture'), [true, false]);
     await mouse.removePointer();
+  });
+
+  testWidgets('capture transitions cancel a pending guest long press', (t) async {
+    final port = await show(t, desktop: true);
+    final center = t.getCenter(find.byType(Texture));
+    final pending = await t.startGesture(center);
+    await t.pump(const Duration(milliseconds: 300));
+    await port.callback!('capture', {'enabled': true, 'locked': true});
+    await t.pump(const Duration(milliseconds: 300));
+    await pending.up();
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('pointer').map((e) => (e as List).last), everyElement(0));
+
+    // An intentional new touch still produces a right click under capture.
+    final start = port.args('pointer').length;
+    final held = await t.startGesture(center);
+    await t.pump(const Duration(milliseconds: 500));
+    await t.pump(const Duration(milliseconds: 100));
+    await held.up();
+    expect(port.args('pointer').sublist(start).map((e) => (e as List).last),
+        [0, 2, 0]);
   });
 
   testWidgets('game mode switches preserve the monitor, controls and hit map',

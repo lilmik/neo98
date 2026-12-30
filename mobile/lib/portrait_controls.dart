@@ -20,6 +20,7 @@ class SystemShortcuts extends StatelessWidget {
   static const _items = [
     ('Ctrl+Alt+Del', '关闭程序', 46, 6),
     ('Alt+Tab', '切换窗口', 9, 4),
+    ('Win', '开始菜单', 91, 0),
     ('Ctrl+Esc', '开始菜单', 27, 2),
     ('Win+R', '运行', 82, 8),
     ('Win+E', '资源管理器', 69, 8),
@@ -75,7 +76,7 @@ class SystemShortcuts extends StatelessWidget {
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: SizedBox(
-              width: math.max(700.0, box.maxWidth),
+              width: math.max(790.0, box.maxWidth),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: Row(
@@ -173,8 +174,15 @@ class _PortraitControlsState extends State<PortraitControls> {
         primary: vk == 13,
         active: active,
         special: special,
-        repeat: vk == 8 || vk == 46 || (vk >= 33 && vk <= 40),
+        repeat: vk == 8 || vk == 46 || (vk >= 33 && vk <= 36),
         onPress: () => _press(vk),
+        arrowModel: vk >= 37 && vk <= 40 ? widget.model : null,
+        arrowVk: vk,
+        onArrowShortcut: () {
+          if (_modifiers == 0) return false;
+          _press(vk);
+          return true;
+        },
       ),
     );
   }
@@ -296,13 +304,19 @@ class _KeyCap extends StatefulWidget {
       this.special = false,
       this.primary = false,
       this.repeat = false,
-      this.onRelease});
+      this.onRelease,
+      this.arrowModel,
+      this.arrowVk,
+      this.onArrowShortcut});
   final String id, label;
   final IconData? icon;
   final String? value;
   final bool active, special, primary, repeat;
   final VoidCallback onPress;
   final VoidCallback? onRelease;
+  final RuntimeModel? arrowModel;
+  final int? arrowVk;
+  final bool Function()? onArrowShortcut;
 
   @override
   State<_KeyCap> createState() => _KeyCapState();
@@ -336,12 +350,50 @@ class _KeyCapState extends State<_KeyCap> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _face(BuildContext context, bool pressed) {
     final narrow = MediaQuery.sizeOf(context).width < 560;
-    final pressed = _finger != null || widget.active;
     final light = pressed || widget.primary;
     final pad = narrow ? 1.0 : 2.5;
+    return Container(
+      margin: EdgeInsets.all(pad),
+      decoration: BoxDecoration(
+        color: pressed
+            ? const Color(0xffc4f9eb)
+            : widget.primary
+                ? _accent
+                : widget.special
+                    ? _controlFace
+                    : _keyFace,
+        borderRadius: BorderRadius.circular(narrow ? 4 : 8),
+        border: Border.all(color: Colors.white.withValues(alpha: .06)),
+      ),
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 1 : 3, vertical: 2),
+      alignment: Alignment.center,
+      child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: widget.icon != null
+              ? Icon(widget.icon, size: 21, color: light ? _ink : Colors.white)
+              : Text(widget.label,
+                  style: TextStyle(
+                      color: light ? _ink : Colors.white,
+                      fontSize:
+                          widget.special && widget.label.length > 1 ? 15 : 20,
+                      fontWeight: FontWeight.w500))),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.arrowModel != null) {
+      return HeldArrowKey(
+        model: widget.arrowModel!,
+        vk: widget.arrowVk!,
+        label: widget.label,
+        identifier: 'desktop.${widget.id}',
+        onShortcut: widget.onArrowShortcut,
+        builder: (pressed) => _face(context, pressed),
+      );
+    }
     return Semantics(
       identifier: 'desktop.${widget.id}',
       button: true,
@@ -357,38 +409,139 @@ class _KeyCapState extends State<_KeyCap> {
         onPointerDown: _down,
         onPointerUp: _up,
         onPointerCancel: _up,
-        child: Container(
-          margin: EdgeInsets.all(pad),
-          decoration: BoxDecoration(
-            color: pressed
-                ? const Color(0xffc4f9eb)
-                : widget.primary
-                    ? _accent
-                    : widget.special
-                        ? _controlFace
-                        : _keyFace,
-            borderRadius: BorderRadius.circular(narrow ? 4 : 8),
-            border: Border.all(color: Colors.white.withValues(alpha: .06)),
-          ),
-          padding:
-              EdgeInsets.symmetric(horizontal: narrow ? 1 : 3, vertical: 2),
-          alignment: Alignment.center,
-          child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: widget.icon != null
-                  ? Icon(widget.icon,
-                      size: 21, color: light ? _ink : Colors.white)
-                  : Text(widget.label,
-                      style: TextStyle(
-                          color: light ? _ink : Colors.white,
-                          fontSize: widget.special && widget.label.length > 1
-                              ? 15
-                              : 20,
-                          fontWeight: FontWeight.w500))),
-        ),
+        child: _face(context, _finger != null || widget.active),
       ),
     );
   }
+}
+
+/// Send direction key-down and key-up events so games can poll independently
+/// held directions. The guest keyboard supplies typematic repeat.
+class HeldArrowKey extends StatefulWidget {
+  const HeldArrowKey({
+    super.key,
+    required this.model,
+    required this.vk,
+    required this.label,
+    required this.builder,
+    this.identifier,
+    this.enabled = true,
+    this.onShortcut,
+  });
+
+  final RuntimeModel model;
+  final int vk;
+  final String label;
+  final String? identifier;
+  final bool enabled;
+  final bool Function()? onShortcut;
+  final Widget Function(bool pressed) builder;
+
+  @override
+  State<HeldArrowKey> createState() => _HeldArrowKeyState();
+}
+
+class _HeldArrowKeyState extends State<HeldArrowKey>
+    with WidgetsBindingObserver {
+  int? _finger;
+  bool _held = false;
+  Timer? _repeat;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  void _press() {
+    final shortcut = widget.onShortcut?.call() == true;
+    if (!widget.model.continuousArrows) {
+      if (!shortcut) widget.model.key(widget.vk);
+      if (_finger != null) {
+        _repeat = Timer(const Duration(milliseconds: 430), () {
+          _repeat = Timer.periodic(const Duration(milliseconds: 85),
+              (_) => widget.model.key(widget.vk));
+        });
+      }
+      return;
+    }
+    if (shortcut) return;
+    _held = true;
+    widget.model.arrow(widget.vk, true);
+  }
+
+  void _release() {
+    _repeat?.cancel();
+    _repeat = null;
+    if (!_held) return;
+    _held = false;
+    widget.model.arrow(widget.vk, false);
+  }
+
+  void _finish() {
+    if (!mounted || _finger == null) return;
+    _release();
+    setState(() => _finger = null);
+  }
+
+  void _down(PointerDownEvent event) {
+    if (!mounted || _finger != null || !widget.enabled) return;
+    setState(() => _finger = event.pointer);
+    _press();
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (!mounted || _finger != event.pointer) return;
+    final box = context.findRenderObject() as RenderBox;
+    if (!(Offset.zero & box.size).contains(event.localPosition)) _finish();
+  }
+
+  void _up(PointerEvent event) {
+    if (_finger == event.pointer) _finish();
+  }
+
+  void _tap() {
+    if (!mounted || !widget.enabled || _finger != null) return;
+    _press();
+    _release();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _finish();
+  }
+
+  @override
+  void didUpdateWidget(HeldArrowKey oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) _finish();
+  }
+
+  @override
+  void dispose() {
+    _finger = null;
+    _release();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        identifier: widget.identifier,
+        label: widget.label,
+        button: true,
+        enabled: widget.enabled,
+        excludeSemantics: true,
+        onTap: widget.enabled ? _tap : null,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: _down,
+          onPointerMove: _move,
+          onPointerUp: _up,
+          onPointerCancel: _up,
+          child: widget.builder(_finger != null),
+        ),
+      );
 }
 
 class _Trackpad extends StatefulWidget {

@@ -4587,6 +4587,7 @@ public:
     // unhandled exception on (src/x86_fault_box.inc); the process then ends
     // alone, as under Win98, instead of stopping with a failure.
     static void SetFaultBox(bool);
+    static void SetFullscreenClose(bool);
     // ExitWindowsEx ends the session; leaving the machine belongs to the host,
     // which owns the restart path. Without a provider the export fails with
     // ERROR_CALL_NOT_IMPLEMENTED instead of pretending.

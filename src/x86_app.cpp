@@ -2,6 +2,7 @@
 // Native Windows ABI adapter. New infrastructure, with native USER behavior.
 #include "win98_ansi.h"
 #include "x86_app.h"
+#include "win98_close_watch.h"
 #include "win98_nonclient.h"
 #include "win16_machine.h"
 #include "linux_shared_memory.h"
@@ -5992,6 +5993,28 @@ void Application::DrainInput()
             break;
     }
 }
+namespace {
+bool host_fullscreen_close = false;
+bool host_close_f4_down = false;
+Win98Close::Watch host_close_watch;
+bool HasVisibleFrame(unsigned pid)
+{
+    unsigned h = User::GetTopWindow(0);
+    for (unsigned i = 0; h && i < User::WindowCapacity; ++i, h = User::GetWindow(h, 2))
+    {
+        Gdi::RECT rect{};
+        if (User::WindowProcess(h) == pid && User::IsVisible(h) && User::GetWindowRect(h, &rect) &&
+            rect.left < rect.right && rect.top < rect.bottom) return true;
+    }
+    return false;
+}
+}
+void Application::SetFullscreenClose(bool enabled)
+{
+    host_fullscreen_close = enabled;
+    host_close_f4_down = false;
+    host_close_watch = {};
+}
 void Application::RawKey(unsigned key, unsigned character, bool down, unsigned scan, bool extended)
 {
     // A paused machine has no keyboard and no mouse; the
@@ -6034,6 +6057,63 @@ void Application::RawKey(unsigned key, unsigned character, bool down, unsigned s
     // Win98 keybd_event keeps explicitly supplied left/right modifier VKs.
     // Host keyboard events still use the generic VK for window messages.
     if(injected_input && key>=0xa0 && key<=0xa5)packet.key=key;
+    // Full-screen applications can intercept WM_SYSKEYDOWN and WM_SYSCOMMAND,
+    // or poll an exclusive keyboard. Give the host Alt+F4 shortcut a direct
+    // close request before the keystroke enters either device path.
+    if (host_close_f4_down && !injected_input && packet.key == 0x73)
+    {
+        // Keep the rest of the same physical press out of the application
+        // that becomes active after the close, including Explorer.
+        if (!down) host_close_f4_down = false;
+        return;
+    }
+    if (host_fullscreen_close && !injected_input && packet.key == 0x73 && down && !repeat && packet.message == 0x104 &&
+        (packet.parameter & 0x20000000u) && !(packet.state[0x11] & 0x80) &&
+        !User::SystemInputThread() && !User::BarModeActive() && !User::PopupActive() &&
+        !User::FrameTrackActive())
+    {
+        const unsigned owner = User::ExclusiveProcess();
+        const unsigned front = User::GetForegroundWindow();
+        const unsigned process = User::WindowProcess(front);
+        const unsigned style = User::Style(front);
+        bool fullscreen = owner && process == owner;
+        // Some applications change the display mode without obtaining
+        // DirectDraw exclusive mode. Require a frameless foreground window
+        // covering the actual display, and keep the shell's windows out.
+        if (!owner && User::ScreenModeActive() && process &&
+            process != User::WindowProcess(User::RegisteredShellWindow()) && !(style & 0x00c00000u))
+        {
+            Gdi::RECT rect{};
+            int width, height, depth;
+            User::ScreenMode(width, height, depth);
+            fullscreen = User::GetWindowRect(front, &rect) && rect.left <= 0 && rect.top <= 0 &&
+                         rect.right >= width && rect.bottom >= height;
+        }
+        if (fullscreen && front && User::IsVisible(front) && User::IsEnabled(front) &&
+            (style & 0xc0000000u) != 0x40000000u)
+        {
+            host_close_f4_down = true;
+            if (typematic.key == 0x73) typematic.key = 0;
+            User::MenuKeyFlags(User::WindowThread(front), 0x18, 0);
+            if (!(User::ClassAccess(front, -26, 0, 2) & 0x200u)) // CS_NOCLOSE
+            {
+                // Some runtimes run the message loop in a zero-area tool
+                // window. Closing its owned full-screen form alone leaves
+                // that loop polling input after the desktop is restored.
+                // Do not follow ordinary dialog or cross-thread ownership.
+                const unsigned root = User::Owner(front);
+                Gdi::RECT rect{};
+                const bool control = root && !User::Owner(root) &&
+                    User::WindowProcess(root) == process && User::WindowThread(root) == User::WindowThread(front) &&
+                    (User::ExtendedStyle(root) & 0x80u) && (User::ExtendedStyle(front) & 0x40000u) &&
+                    User::IsEnabled(root) && !(User::ClassAccess(root, -26, 0, 2) & 0x200u) &&
+                    User::GetWindowRect(root, &rect) && rect.left == rect.right && rect.top == rect.bottom;
+                if (User::PostMessage(control ? root : front, 0x10, 0, 0)) // WM_CLOSE
+                    host_close_watch.request(process, User::WindowThread(front), front, TickCount());
+            }
+            return;
+        }
+    }
     unsigned device_scan = scan;
     if (!device_scan) { const unsigned args[] = {key, 0}; device_scan = KeyboardGameApi("MapVirtualKeyA", args); }
     if (DinputKeyboard((device_scan & 0x7f) | (extended ? 0x80 : 0), down)) return;
@@ -9558,6 +9638,28 @@ unsigned Application::Api(ApiName name, const unsigned *a)
             thread.message_minimum = found ? 0 : a[2];
             thread.message_maximum = found ? 0 : a[3];
             waiting = !found;
+        }
+        if (host_close_watch.pid && host_close_watch.targets(process_id, ThreadId()))
+        {
+            const bool quit = found && message.message == 0x12 && (get || (a[4] & 1));
+            const bool poll = !found && !get && !a[1] && !a[2] && !a[3];
+            const bool gone = !User::IsWindow(host_close_watch.window);
+            // Avoid a window walk in a busy polling loop until close is
+            // confirmed or the final check is due.
+            const unsigned time = TickCount();
+            const bool check = host_close_watch.checkWindows(time, quit);
+            const bool dispatcher = found && message.message >= 0xc000 && message.hwnd &&
+                User::WindowThread(message.hwnd) == host_close_watch.tid &&
+                User::WindowProcess(message.hwnd) == process_id &&
+                !User::IsVisible(message.hwnd) && !User::IsEnabled(message.hwnd);
+            if (!(found && host_close_watch.trailingKey(message.hwnd, message.message, gone)) &&
+                !host_close_watch.dispatchedAfterQuit(message.message, gone, dispatcher) &&
+                host_close_watch.observe(time, quit, message.wparam, poll, gone, check && HasVisibleFrame(process_id)))
+            {
+                const unsigned code = host_close_watch.quitCode;
+                host_close_watch = {};
+                return Api("ExitProcess", &code);
+            }
         }
         return found && (!get || message.message != 0x12);
     }

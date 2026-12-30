@@ -6,6 +6,9 @@
 extern "C" {
 #endif
 // Call on the Windows session's single worker thread, including input and I/O.
+// Set before starting the worker. Bit 0 selects touch repeats in Flutter,
+// bit 1 loads Win98's DLS bank, bit 2 routes full-screen Alt+F4 to WM_CLOSE.
+void n98_set_compatibility(uint32_t flags);
 int neo98_start(const char *drive, const char *program, int width, int height);
 int neo98_pump(void);
 // Always on the Windows thread, outside Pump. Returns 1 for a guest reboot.
@@ -26,6 +29,7 @@ void neo98_pointer(int x, int y, unsigned buttons);
 void neo98_trackpad(int dx, int dy, unsigned buttons);
 void neo98_scroll(int vertical, int horizontal);
 void neo98_hardware_key(unsigned usage, int down);
+void neo98_arrow(unsigned vk, int down);
 void neo98_release_input(void);
 int neo98_text_ready(void);
 int neo98_master_volume(void);

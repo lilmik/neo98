@@ -1,6 +1,6 @@
 # Neo98 · Android 平板
 
-适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），此前测试基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。公开版为 0.1.1，可在 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.1) 下载 ARM64 APK。参见[平板版发布说明](../RELEASE.md)及[第三方组件](../THIRD_PARTY.md)。历史测试记录见[图形加速](VULKAN.md)和[执行引擎](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
+适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），此前测试基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。公开版为 0.1.2，可在 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.2) 下载 ARM64 APK。参见[平板版发布说明](../RELEASE.md)及[第三方组件](../THIRD_PARTY.md)。历史测试记录见[图形加速](VULKAN.md)和[执行引擎](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
 
 ## 使用
 
@@ -9,6 +9,14 @@
 3. 双引擎包在能使用 FEXCore 的平板上显示「FEX · 自动」。若某个程序运行异常，请在 Windows 内关机，回系统库选择「REUSE · 兼容」再启动。设置保存在本机，切换不会重装 Windows。运行或暂停期间不能修改。
 4. 横屏默认按平板物理尺寸选择分辨率。2560 × 1600 平板的 50% 模式为 1280 × 800，竖屏为 800 × 600。竖屏画面下方是虚拟键盘、触控板和左右键。
 5. Neo98 会自动检查 Vulkan 能力。无需修改 Win98、另装驱动或重新导入系统。选用 REUSE 时仍可使用 Vulkan。若设备无法创建渲染器，保留原来的软件绘制和显示路径。要求 3D HAL 的程序在这种情况下可能无法运行。
+
+### 键鼠捕获
+
+在 Windows 工具栏点鼠标图标，检查状态是否显示「键鼠已捕获」。此时鼠标移动按相对位移送入 Windows，支持左、中、右键和横纵滚轮。再点锁图标或按 **Ctrl+Alt+G** 释放。切换应用、暂停或离开前台时会释放按住的键和鼠标按钮。只显示「键盘已捕获」时，鼠标继续使用原来的坐标方式。
+
+Android 对部分实体按键保留系统操作。要在 Win98 中开开始菜单或切换窗口，可在「快捷键」里点 **Win** 或 **Alt+Tab**。捕获后快捷栏自动展开，全屏时先退出全屏。参阅 [Android 指针捕获说明](https://developer.android.com/develop/ui/views/touch-and-input/gestures/movement#pointer-capture)和 [Android 16 的系统按键处理](https://android.googlesource.com/platform/frameworks/base/+/android16-release/services/core/java/com/android/server/policy/PhoneWindowManager.java#3933)。
+
+在系统库的齿轮菜单里可调整[方向键、MIDI 音色和全屏关闭行为](../RELEASE.md#兼容性设置)。使用 JDK 17 可在仓库根目录执行 `sh mobile/android/tests/run_captured_keyboard.sh`，检查按下、重复、释放和宿主截获等情形。
 
 ### 重新打开《魔法少年》设置
 

@@ -34,14 +34,82 @@ class Library extends StatelessWidget {
     if (confirmed == true) await model.remove(item);
   }
 
-  Widget get importButton => Semantics(
+  Widget importButton({bool compact = false}) => Semantics(
         container: true,
         identifier: 'library.import',
         child: FilledButton.icon(
             onPressed: model.busy ? null : model.importSystem,
+            style: compact
+                ? FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12))
+                : null,
             icon: const Icon(Icons.add_rounded),
             label: const Text('导入系统包')),
       );
+
+  void _compatibility(BuildContext context) {
+    showDialog<void>(
+        context: context,
+        builder: (context) => ListenableBuilder(
+            listenable: model,
+            builder: (context, _) {
+              Widget option(String title, int bit, String on, String off) {
+                final selected = model.compatibility & bit != 0;
+                return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 8, runSpacing: 4, children: [
+                        ChoiceChip(
+                            label: Text(on),
+                            selected: selected,
+                            onSelected: model.canSetCompatibility
+                                ? (_) => model
+                                    .setCompatibility(model.compatibility | bit)
+                                : null),
+                        ChoiceChip(
+                            label: Text(off),
+                            selected: !selected,
+                            onSelected: model.canSetCompatibility
+                                ? (_) => model.setCompatibility(
+                                    model.compatibility & ~bit)
+                                : null),
+                      ]),
+                      const SizedBox(height: 18),
+                    ]);
+              }
+
+              return AlertDialog(
+                  title: const Text('兼容性设置'),
+                  content: SingleChildScrollView(
+                      child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        if (!model.canSetResolution)
+                          const Padding(
+                              padding: EdgeInsets.only(bottom: 16),
+                              child: Text('在 Windows 内关机后即可调整。')),
+                        option('方向键', 1, '持续按住', '重复点按（兼容旧版）'),
+                        option('MIDI 音色', 2, '系统 GM.DLS 优先', '内置合成'),
+                        option('全屏 Alt+F4', 4, '请求关闭窗口', '原始按键'),
+                        if (model.hostReservedKeys)
+                          const Text(
+                              'Android 保留实体 Win 和 Alt+Tab。请使用底部的系统快捷键向 Windows 发送这两个组合。'),
+                        if (model.error.isNotEmpty)
+                          Text(model.error,
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error)),
+                      ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('完成')),
+                  ]);
+            }));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -66,15 +134,28 @@ class Library extends StatelessWidget {
                     EdgeInsets.fromLTRB(margin, narrow ? 16 : 32, margin, 36),
                 children: [
                   Row(children: [
-                    const _Computer(size: 40),
-                    const SizedBox(width: 12),
-                    const Text('Neo98',
-                        style: TextStyle(
-                            fontWeight: FontWeight.w800,
-                            fontSize: 25,
-                            letterSpacing: -1)),
-                    const Spacer(),
-                    if (items.isNotEmpty) importButton,
+                    if (box.maxWidth >= 440) ...[
+                      const _Computer(size: 40),
+                      const SizedBox(width: 12),
+                    ],
+                    const Expanded(
+                        child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text('Neo98',
+                                    style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 25,
+                                        letterSpacing: -1))))),
+                    Semantics(
+                        identifier: 'library.compatibility',
+                        child: IconButton(
+                            onPressed: () => _compatibility(context),
+                            tooltip: '兼容性设置',
+                            icon: const Icon(Icons.settings_outlined))),
+                    if (items.isNotEmpty)
+                      importButton(compact: box.maxWidth < 440),
                   ]),
                   SizedBox(height: narrow ? 28 : 44),
                   if (items.isEmpty)
@@ -109,7 +190,7 @@ class Library extends StatelessWidget {
                                             primary: const Color(0xff95ede1),
                                             onPrimary:
                                                 const Color(0xff103e47))),
-                                child: importButton),
+                                child: importButton()),
                           ]),
                     )
                   else ...[
@@ -206,8 +287,8 @@ class Library extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 10),
                           child: Text(
                               model.supportsCpuModeSwitch
-                                  ? '关机后可切换引擎及分辨率。切换系统请重新打开 Neo98。'
-                                  : '关机后可调整分辨率。切换系统请重新打开 Neo98。',
+                                  ? '关机后可切换引擎、分辨率及兼容性设置。切换系统请重新打开 Neo98。'
+                                  : '关机后可调整分辨率及兼容性设置。切换系统请重新打开 Neo98。',
                               style: const TextStyle(color: _muted))),
                   ],
                   if (model.progress != null) ...[

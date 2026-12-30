@@ -32,6 +32,11 @@
 var User::(anonymous namespace)::host_scanout_context host # live host presenter
 var User::(anonymous namespace)::host_scanout host # live host callback
 var Gdi::(anonymous namespace)::surface_access_sink host # live GPU coherence callback
+var Sound::(anonymous namespace)::midi_bank host # instrument samples belong to the mounted system
+var Sound::(anonymous namespace)::midi_bank_stamp host # identifies the currently loaded bank
+var X86::(anonymous namespace)::host_fullscreen_close host # host input preference
+var X86::(anonymous namespace)::host_close_f4_down host # one physical host key
+var X86::(anonymous namespace)::host_close_watch host # transient host close request
 var MachineState::(anonymous namespace)::sink_stream host        # the file a state is written to
 var MachineState::(anonymous namespace)::source_stream host      # the file a state is read from
 var X86::Application::state_point_wanted host                    # a wish of the saving host; saved set, every thread would stop for ever

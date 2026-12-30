@@ -147,6 +147,7 @@ class Program {
     Program('memory', '内存检查', 'N98TEST/MEMORY.BAT', 'checks'),
     Program('gameFiles', '游戏检查', 'N98TEST/GAMES.BAT', 'checks'),
     Program('cpu', 'x86 检查', 'N98TEST/CPU98.EXE', 'checks'),
+    Program('cpuz', 'CPU-Z', 'N98TEST/CPUZ/cpuz.exe', 'checks'),
     Program('demo3d', 'Direct3D 演示', 'N98TEST/DEMO3D.EXE', 'checks'),
     Program('guide', '使用说明', 'N98TEST/README.TXT', 'checks'),
   ];
@@ -175,11 +176,14 @@ class RuntimeModel extends ChangeNotifier {
   String active = '', window = '', stopped = '', error = '';
   bool halfWidth = false;
   bool supportsPointerLock = true;
+  bool hostReservedKeys = false;
   bool touchAsMouse = false;
   bool _simulatorCalibration = false;
   int volume = 100;
   bool muted = false;
   bool capturing = false, pointerLocked = false;
+  int compatibility = 7;
+  bool get continuousArrows => compatibility & 1 != 0;
   bool portrait = false;
   bool loaded = false,
       desktop = false,
@@ -193,6 +197,7 @@ class RuntimeModel extends ChangeNotifier {
   bool get benchmark => _flags.contains('--test-mark');
   Machine? get current => machines.where((m) => m.id == active).firstOrNull;
   bool get canSetResolution => active.isEmpty || stopped.isNotEmpty;
+  bool get canSetCompatibility => canSetResolution && !busy;
   bool get supportsCpuModeSwitch =>
       cpuMode == CpuMode.auto || cpuMode == CpuMode.reuse;
   bool get canSetCpuMode => canSetResolution && !busy && supportsCpuModeSwitch;
@@ -286,8 +291,12 @@ class RuntimeModel extends ChangeNotifier {
   void _state(Object? value) {
     final data = value as Map;
     _volume(data['volume']);
+    final settings = data['compatibility'];
+    compatibility =
+        settings is int && settings >= 0 && settings <= 7 ? settings : 7;
     // Older hosts already report the actual lock in capture callbacks.
     supportsPointerLock = data['supportsPointerLock'] != false;
+    hostReservedKeys = data['hostReservedKeys'] == true;
     if (!supportsPointerLock) pointerLocked = false;
     machines = (data['machines'] as List).cast<Map>().map(Machine.new).toList();
     final physical = (data['panel'] as List).cast<int>();
@@ -391,6 +400,18 @@ class RuntimeModel extends ChangeNotifier {
     });
   }
 
+  Future<void> setCompatibility(int value) async {
+    if (!canSetCompatibility ||
+        value == compatibility ||
+        value < 0 ||
+        value > 7) {
+      return;
+    }
+    await _operation(() async {
+      _state(await port.call('compatibility', value));
+    });
+  }
+
   Future<void> setCpuMode(CpuMode value) async {
     if (!canSetCpuMode || value == CpuMode.fallback || value == cpuMode) return;
     await _operation(() async {
@@ -472,6 +493,12 @@ class RuntimeModel extends ChangeNotifier {
   void hardware(int usage, bool down) {
     if (!ready || paused || capturing || stopped.isNotEmpty) return;
     _send('hardware', [usage, down ? 1 : 0]);
+  }
+
+  void arrow(int vk, bool down) {
+    if (vk < 37 || vk > 40) return;
+    if (down && (!ready || paused || stopped.isNotEmpty)) return;
+    _send('arrow', [vk, down ? 1 : 0]);
   }
 
   void scroll(int vertical, int horizontal) {

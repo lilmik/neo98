@@ -11,7 +11,7 @@ typedef struct N98Session N98Session;
 enum {
     N98SessionPointer = 1, N98SessionTrackpad, N98SessionScroll,
     N98SessionHardware, N98SessionKey, N98SessionGameKey,
-    N98SessionText, N98SessionLaunch, N98SessionResize
+    N98SessionText, N98SessionLaunch, N98SessionResize, N98SessionArrow
 };
 enum {
     N98SessionFailed = -1, N98SessionStopped = 0,

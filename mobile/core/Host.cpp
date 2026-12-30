@@ -142,7 +142,7 @@ bool n98_host_input(const N98Host *h, N98Session *session, const char *method,
     uint32_t flags = 0;
     if (action == "pointer" || action == "trackpad") {
         const bool absolute = action == "pointer";
-        if (count != 3 || v[2] < 0 || v[2] > (absolute ? 7 : 3)) return false;
+        if (count != 3 || v[2] < 0 || v[2] > 7) return false;
         kind = absolute ? N98SessionPointer : N98SessionTrackpad;
         flags = uint32_t(v[2]);
     } else if (count != 2) {
@@ -153,6 +153,11 @@ bool n98_host_input(const N98Host *h, N98Session *session, const char *method,
     } else if (action == "hardware") {
         if (captured || x < 4 || x > 255 || y < 0 || y > 1) return false;
         kind = N98SessionHardware;
+        flags = uint32_t(y);
+    } else if (action == "arrow") {
+        // The touch keyboard remains usable while the host owns external HID.
+        if (x < 37 || x > 40 || y < 0 || y > 1) return false;
+        kind = N98SessionArrow;
         flags = uint32_t(y);
     } else if (action == "scroll") {
         if (locked) return false;

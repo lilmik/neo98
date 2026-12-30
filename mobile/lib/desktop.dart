@@ -52,6 +52,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   final _surface = GlobalKey<_GuestSurfaceState>();
   final _held = <int>{};
   PhysicalKeyboardKey? _soloWin;
+  bool _hostTab = false;
   bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
   bool _shortcuts = false;
   bool? _forceHalfWidth;
@@ -92,8 +93,9 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   }
 
   void _releaseHardware() {
-    _surface.currentState?._cancelRight();
+    _surface.currentState?._cancelInput();
     _soloWin = null;
+    _hostTab = false;
     if (_held.isNotEmpty) model.releaseInput();
     _held.clear();
     if (model.capturing) model.capture(false);
@@ -106,16 +108,27 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
 
   void _capture() {
     if (_keyboard) _toggleKeyboard();
+    _surface.currentState?._cancelInput();
     _soloWin = null;
+    _hostTab = false;
     _held.clear();
+    if (!model.capturing && model.hostReservedKeys) {
+      setState(() => _shortcuts = true);
+    }
     model.capture(!model.capturing);
   }
 
   String get _captureStatus {
-    if (!model.supportsPointerLock) return '仅捕获键盘  ·  Ctrl + Alt + G 释放';
-    return model.pointerLocked
-        ? '键鼠已捕获  ·  Ctrl + Alt + G 释放'
-        : '键盘已捕获  ·  鼠标未锁定';
+    final status = !model.supportsPointerLock
+        ? '仅捕获键盘'
+        : model.pointerLocked
+            ? '键鼠已捕获'
+            : '键盘已捕获，鼠标未锁定';
+    final release = '$status  ·  Ctrl+Alt+G 释放';
+    if (!model.hostReservedKeys) return release;
+    return _full
+        ? '$release  ·  Win/Alt+Tab 由系统保留，退出全屏后用快捷键'
+        : '$release\nWin/Alt+Tab 由系统保留';
   }
 
   void _setChrome() {
@@ -265,6 +278,10 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     final k = HardwareKeyboard.instance;
     if (key == PhysicalKeyboardKey.metaLeft ||
         key == PhysicalKeyboardKey.metaRight) {
+      if (model.hostReservedKeys) {
+        _soloWin = null;
+        return false;
+      }
       if (event is KeyDownEvent &&
           !event.synthesized &&
           !_keyboard &&
@@ -278,6 +295,15 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
       return false;
     }
     if (k.isMetaPressed) return false;
+    if (model.hostReservedKeys &&
+        key == PhysicalKeyboardKey.tab &&
+        (k.isAltPressed || _hostTab)) {
+      _hostTab = event is! KeyUpEvent;
+      for (final alt in [0xe2, 0xe6]) {
+        if (_held.remove(alt)) model.hardware(alt, false);
+      }
+      return false;
+    }
     if (model.capturing) {
       // UIKit handles the release chord in the native input path. Also
       // accept it if the host routes the keyboard through Flutter instead.
@@ -286,8 +312,11 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
           k.isControlPressed &&
           k.isAltPressed) {
         _releaseHardware();
+        return true;
       }
-      return true;
+      // Android owns captured HID before Flutter gets a key event. Any
+      // remaining system key must be left with the host.
+      return !model.hostReservedKeys || (hid >> 16) == 7;
     }
     // Preserve simultaneous physical keys, including left/right modifiers.
     // The Win98 keyboard controller supplies repeats until the real key-up.
@@ -386,7 +415,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         'paint' => Icons.palette_outlined,
         '3dmark' => Icons.view_in_ar,
         'checks' => Icons.fact_check_outlined,
-        'cpu' || 'memory' => Icons.memory,
+        'cpu' || 'cpuz' || 'memory' => Icons.memory,
         'demo3d' => Icons.view_in_ar,
         'check' || 'gameFiles' => Icons.terminal,
         'office' => Icons.business_center_outlined,
@@ -427,25 +456,31 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     final actions = <Widget>[
       _button(
           'library', '系统库', Icons.arrow_back_ios_new_rounded, model.library),
-      if (width > 540)
+      if (width > 540 && (!model.capturing || width >= 820))
         const Text('系统库',
             style: TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
       if (!compact)
         Expanded(
             child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Text(
-                  model.capturing
-                      ? _captureStatus
-                      : model.current?.title ?? 'Neo98',
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 16),
-                ))),
+                child: model.capturing
+                    ? FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(_captureStatus,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                height: 1.25,
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14)))
+                    : Text(model.current?.title ?? 'Neo98',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 16)))),
       if (model.startupProgram.isEmpty)
         _button('programs', '打开程序', Icons.grid_view_rounded,
             enabled ? _programs : null),
@@ -518,33 +553,54 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         selected: model.capturing);
   }
 
-  Widget _gameKeys(bool enabled) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        for (final (label, vk) in const [
-          ('←', 37),
-          ('↑', 38),
-          ('↓', 40),
-          ('→', 39),
-          ('Esc', 27),
-          ('确认', 13),
-        ])
-          Flexible(
-              child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: FilledButton(
-                      style: FilledButton.styleFrom(
-                          minimumSize: const Size(76, 46),
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          backgroundColor:
-                              vk == 13 ? _accent : const Color(0xff30454c),
-                          foregroundColor: vk == 13 ? _bar : Colors.white,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10))),
-                      onPressed: enabled ? () => _key(vk) : null,
-                      child: Text(label,
-                          style: TextStyle(fontSize: vk >= 37 ? 22 : 15))))),
-      ]));
+  Widget _gameKeys(bool enabled) {
+    Widget button(String label, int vk, bool pressed) => FilledButton(
+          style: FilledButton.styleFrom(
+              minimumSize: const Size(76, 46),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              backgroundColor: pressed
+                  ? const Color(0xffc4f9eb)
+                  : vk == 13
+                      ? _accent
+                      : const Color(0xff30454c),
+              foregroundColor: pressed || vk == 13 ? _bar : Colors.white,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10))),
+          onPressed: enabled ? () => _key(vk) : null,
+          child: Text(label, style: TextStyle(fontSize: vk >= 37 ? 22 : 15)),
+        );
+    return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          for (final (label, vk) in const [
+            ('←', 37),
+            ('↑', 38),
+            ('↓', 40),
+            ('→', 39),
+            ('Esc', 27),
+            ('确认', 13),
+          ])
+            Flexible(
+                child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: vk >= 37 && vk <= 40
+                        ? HeldArrowKey(
+                            model: model,
+                            vk: vk,
+                            label: label,
+                            enabled: enabled,
+                            onShortcut: () {
+                              if (!_ctrl && !_alt) return false;
+                              _key(vk);
+                              return true;
+                            },
+                            builder: (pressed) => ExcludeFocus(
+                                child: IgnorePointer(
+                                    child: button(label, vk, pressed))),
+                          )
+                        : button(label, vk, false))),
+        ]));
+  }
 
   Widget _keys() {
     Widget key(String name, VoidCallback press, [bool? on]) => Padding(
@@ -850,9 +906,40 @@ class _GuestSurfaceState extends State<GuestSurface> {
   int _contactButton = kPrimaryMouseButton;
   int? _mouse;
   bool _relayedRight = false;
+  late bool _wasCapturing;
   Timer? _hold, _release;
   Offset? _pressed;
   Offset? _panelTouch;
+
+  @override
+  void initState() {
+    super.initState();
+    _wasCapturing = widget.model.capturing;
+    widget.model.addListener(_captureChanged);
+  }
+
+  @override
+  void didUpdateWidget(GuestSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.model != widget.model) {
+      oldWidget.model.removeListener(_captureChanged);
+      widget.model.addListener(_captureChanged);
+      _captureChanged();
+    }
+  }
+
+  void _captureChanged() {
+    // Cancel pending input at the notification, before the next frame's
+    // layout. A long-press timer can otherwise fire ahead of that layout.
+    if (_wasCapturing != widget.model.capturing) {
+      _wasCapturing = widget.model.capturing;
+      _cancelInput();
+    }
+    if (widget.model.pointerLocked && _mouse != null) {
+      _up();
+      _mouse = null;
+    }
+  }
 
   Rect get _fitted {
     final fit =
@@ -903,6 +990,16 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (!_relayedRight) return;
     _relayedRight = false;
     _up();
+  }
+
+  void _cancelInput() {
+    _hold?.cancel();
+    _up();
+    _touches.clear();
+    _mouse = null;
+    _relayedRight = false;
+    _panelTouch = null;
+    _drag = _multi = _right = false;
   }
 
   // Device Hub omits mouse-only input in touch mode. The relay supplies
@@ -1054,6 +1151,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
 
   @override
   void dispose() {
+    widget.model.removeListener(_captureChanged);
     _hold?.cancel();
     _up();
     super.dispose();
@@ -1062,10 +1160,6 @@ class _GuestSurfaceState extends State<GuestSurface> {
   @override
   Widget build(BuildContext context) =>
       LayoutBuilder(builder: (context, constraints) {
-        if (widget.model.pointerLocked && _mouse != null) {
-          _mouse = null;
-          _pressed = null;
-        }
         if (_area != constraints.biggest || _picture != widget.model.frame) {
           // Never complete a tap at an unrelated location after a mode switch.
           _hold?.cancel();

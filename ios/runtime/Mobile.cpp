@@ -17,10 +17,13 @@
 #include "host_dos_vm.h"
 #include "host_net.h"
 #include "sound.h"
+#include "sound_synth.h"
 #include "registry_file.h"
 #include "HardwareKeyboard.h"
+#include "../../mobile/core/HeldArrows.h"
 #include "VolumeKeys.h"
 #include "user_settings.h"
+#include <atomic>
 #include <chrono>
 #include <ctime>
 #include <memory>
@@ -126,7 +129,23 @@ UsbKeys::Key physicalKey(unsigned vk) {
 // shortcuts still use immediate taps, including at the DOS prompt.
 using GameClock = std::chrono::steady_clock;
 HardwareKeyboard hardware;
+HeldArrows arrows;
 VolumeKeys volumeKeys;
+std::atomic<unsigned> compatibility{7};
+int currentBank = -1;
+void configureAudio(bool dls) {
+    if (currentBank == int(dls)) return;
+    currentBank = int(dls);
+    // Do this on the guest worker, before any audio callbacks can start.
+    HostWindowsData::Bytes bank;
+    if (dls && HostRegistry::ReadMountedFile("C:\\WINDOWS\\SYSTEM32\\DRIVERS\\GM.DLS", bank) &&
+        !bank.empty()) {
+        logLine(Sound::LoadMidiBank(std::move(bank)) ? "MIDI: GM.DLS loaded" :
+                                                       "MIDI: unsupported GM.DLS, using built-in synth");
+    } else {
+        Sound::LoadMidiBank({});
+    }
+}
 unsigned gameKey;
 GameClock::time_point releaseAt;
 void releaseGameKey() {
@@ -136,7 +155,7 @@ void releaseGameKey() {
 }
 void tapKey(unsigned vk, unsigned character, unsigned modifiers) {
     // A virtual tap must not send key-up for a still-held physical key.
-    if (hardware.pressed(vk)) return;
+    if (hardware.pressed(vk) || arrows.active(vk)) return;
     if (hardware.pressed(0xa0) || hardware.pressed(0xa1)) modifiers &= ~1u;
     if (hardware.pressed(0xa2) || hardware.pressed(0xa3)) modifiers &= ~2u;
     if (hardware.pressed(0xa4) || hardware.pressed(0xa5)) modifiers &= ~4u;
@@ -223,6 +242,7 @@ void neo98_trial_command(const char *command) { trialCommand = command; }
 unsigned neo98_trial_flips() { return guestSession ? guestSession->HalPresents() : 0; }
 #endif
 
+void n98_set_compatibility(uint32_t flags) { compatibility.store(flags & 7u); }
 int neo98_start(const char *drive, const char *path, int width, int height) {
     if (guestSession) return fail("Windows 已在运行。");
     error.clear();
@@ -234,6 +254,9 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     if (mounted && (!initialized || !drive || mountedDrive != drive))
         return fail("切换系统前请重新打开 Neo98。");
     if (!mounted && !mountDrive(drive)) return 0;
+    const unsigned options = compatibility.load();
+    App::SetFullscreenClose((options & 4) != 0);
+    configureAudio((options & 2) != 0);
     ended = false;
     dosExited = false;
     program = path && *path ? path : explorer;
@@ -271,6 +294,9 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
 #endif
     auto outputs = N98Media::PlatformOutputs();
     N98Media::StartVideo(outputs.display);
+    // As in the desktop host, deliver CPU feature-probe exceptions to
+    // Win98 SEH before offering an interactive unhandled-fault dialog.
+    App::SetFaultBox(true);
     App::SetHostDisplay(width, height, false);
     User::SetHostFrameFollowsMode(true);
     App::SetRefreshRate(60);
@@ -364,6 +390,11 @@ int neo98_frame_ready() {
     return 1;
 }
 
+static void sendTouchArrow(unsigned vk, bool down) {
+    if (hardware.pressed(vk)) return;
+    const auto key = physicalKey(vk);
+    guestSession->RawKey(vk, 0, down, key.scan, key.extended);
+}
 int neo98_pump() {
     if (!guestSession || ended) return 0;
     // Keep an application's exclusive display mode until it yields the
@@ -384,6 +415,7 @@ int neo98_pump() {
         pendingWidth = pendingHeight = 0;
     }
     if (gameKey && GameClock::now() >= releaseAt) releaseGameKey();
+    if (arrows.waiting()) arrows.poll(GameClock::now(), sendTouchArrow);
     Sound::Shared().Beat();
     const auto state = guestSession->Pump(8, true);
     // Touch screens have no initial hover event. Give Explorer one plain
@@ -444,7 +476,7 @@ int neo98_half_width() {
 }
 int neo98_idle() { return guestSession && !guestSession->SystemRunnable(); }
 unsigned neo98_idle_wait_us(unsigned maximum) {
-    if (maximum > 6000 && (gameKey || hostButtons || pendingWidth || awaitingRepaint ||
+    if (maximum > 6000 && (gameKey || arrows.waiting() || hostButtons || pendingWidth || awaitingRepaint ||
         n98_audio_active() || App::HasNetworkSockets() || App::DosModeBoot() ||
         User::ExclusiveMode() || User::ScreenModeActive() || User::ScreenLockActive() ||
         User::PresentationBusy() || User::Dirty())) maximum = 6000;
@@ -474,7 +506,19 @@ void neo98_scroll(int vertical, int horizontal) {
 }
 static void sendHardwareKey(UsbKeys::Key key, unsigned character, bool down) {
     if (down && key.vk == gameKey) releaseGameKey();
+    if (arrows.active(key.vk)) return;
     guestSession->RawKey(key.vk, character, down, key.scan, key.extended);
+}
+void neo98_arrow(unsigned vk, int down) {
+    if (!guestSession || vk < 37 || vk > 40) return;
+    if (down) {
+        if (vk == gameKey) releaseGameKey();
+        User::SystemSettings().typematic = true;
+    }
+    const auto *app = static_cast<App *>(User::InputContext({}));
+    const bool polling = !User::SystemInputThread() && (User::ExclusiveMode() ||
+        User::ScreenModeActive() || (dosWindow() && app && app->DosVmGraphicsActive()));
+    arrows.change(vk, down != 0, polling, GameClock::now(), sendTouchArrow);
 }
 void neo98_hardware_key(unsigned usage, int down) {
     if (!guestSession) return;
@@ -529,7 +573,8 @@ void neo98_key(unsigned key, unsigned modifiers) {
     if (!modifiers && (key == 13 || key == 27 || key == 32 || (key >= 37 && key <= 40)) &&
         !User::SystemInputThread()) {
         auto *target = static_cast<App *>(User::InputContext({}));
-        if (dosWindow() ? target && target->DosVmGraphicsActive() : User::ExclusiveMode()) {
+        if (dosWindow() ? target && target->DosVmGraphicsActive() :
+            User::ExclusiveMode() || User::ScreenModeActive()) {
             neo98_game_key(key);
             return;
         }
@@ -538,7 +583,7 @@ void neo98_key(unsigned key, unsigned modifiers) {
 }
 void neo98_game_key(unsigned key) {
     if (!guestSession || (key != 13 && key != 27 && key != 32 && (key < 37 || key > 40))) return;
-    if (hardware.pressed(key)) return;
+    if (hardware.pressed(key) || arrows.active(key)) return;
     if (gameKey) releaseGameKey();
     const auto mapped = physicalKey(key);
     guestSession->RawKey(key, key == 13 ? '\r' : 0, true, mapped.scan, mapped.extended);
@@ -570,6 +615,7 @@ void neo98_open(const char *path) {
 void neo98_release_input() {
     if (!guestSession) return;
     hardware.release(sendHardwareKey);
+    arrows.release(sendTouchArrow);
     if (gameKey) releaseGameKey();
     // An exclusive DirectInput mouse consumes the packet before USER.
     if (hostButtons || User::PhysicalMouseButtons()) neo98_trackpad(0, 0, 0);

@@ -25,7 +25,7 @@ struct Input {
 
     bool physical() const {
         return kind == N98SessionPointer || kind == N98SessionTrackpad ||
-               kind == N98SessionScroll || kind == N98SessionHardware;
+               kind == N98SessionScroll || kind == N98SessionHardware || kind == N98SessionArrow;
     }
     bool volumeKey() const {
         return kind == N98SessionKey && x >= 0xad && x <= 0xaf && !flags;
@@ -42,6 +42,7 @@ struct Input {
             case N98SessionTrackpad: neo98_trackpad(x, y, flags); break;
             case N98SessionScroll: neo98_scroll(x, y); break;
             case N98SessionHardware: neo98_hardware_key(x, flags != 0); break;
+            case N98SessionArrow: neo98_arrow(x, flags != 0); break;
             case N98SessionKey: neo98_key(x, flags); break;
             case N98SessionGameKey: neo98_game_key(x); break;
             case N98SessionText: neo98_text(text.c_str()); break;
@@ -124,8 +125,9 @@ void N98Session::enqueue(int kind, int32_t x, int32_t y, uint32_t flags, std::st
 }
 
 static void submit(N98Session *s, int kind, int32_t x, int32_t y, uint32_t flags, std::string_view text) {
-    if (kind < N98SessionPointer || kind > N98SessionResize) return;
+    if (kind < N98SessionPointer || kind > N98SessionArrow) return;
     if (kind == N98SessionHardware && (x < 0 || x > 255)) return;
+    if (kind == N98SessionArrow && (x < 37 || x > 40 || flags > 1)) return;
     {
         std::lock_guard<std::mutex> lock(s->mutex);
         if (s->paused && kind != N98SessionResize) return;
@@ -204,14 +206,15 @@ bool N98Session::prepareTurn() {
             syncPresentUntil = 0;
         }
         bool interactive = false;
-        std::bitset<256> changed;
+        std::bitset<260> changed;
         while (!events.empty()) {
             const auto &event = events.front();
             // DirectInput polling needs a turn between the edges of one
             // key, but let independent keys in the same chord through.
-            if (event.kind == N98SessionHardware) {
-                if (changed[event.x]) break;
-                changed[event.x] = true;
+            if (event.kind == N98SessionHardware || event.kind == N98SessionArrow) {
+                const auto index = event.kind == N98SessionHardware ? event.x : 256 + event.x - 37;
+                if (changed[index]) break;
+                changed[index] = true;
             }
             if (event.needsTextQueue() && !neo98_text_ready()) {
                 const double time = now();

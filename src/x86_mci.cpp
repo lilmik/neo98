@@ -28,6 +28,7 @@
 //
 #include "sound.h"
 #include "sound_synth.h"
+#include "smf_timeline.h"
 #include "user.h"
 #include "win16_machine.h"
 #include "x86_app.h"
@@ -90,16 +91,8 @@ constexpr unsigned NotifySuccessful = 1, NotifyAborted = 4, NotifyFailure = 8;
 // with MCIERR_OUT_OF_MEMORY instead of failing later.
 constexpr unsigned MediaSlots = 4;
 constexpr unsigned MediaBytes = 2u << 20;
-unsigned char media[MediaSlots][MediaBytes];
+alignas(8) unsigned char media[MediaSlots][MediaBytes];
 bool media_used[MediaSlots] = {};
-
-// One event of a sequence, in the packing midiStream uses: the tick it falls
-// on and a MIDIEVENT event word, so MEVT_SHORTMSG is a channel message and
-// MEVT_TEMPO a tempo change.
-struct SequenceEvent
-{
-    unsigned tick, event;
-};
 
 struct MciDevice
 {
@@ -124,9 +117,12 @@ struct MciDevice
     // sequencer: the merged events of the file and the clock over them.
     Sound::Synth synth;
     unsigned events = 0, next = 0;
-    unsigned division = 96, tempo = 500000;
-    unsigned long long ticks = 0, carry = 0, last = 0;
-    unsigned ticks_target = 0, ticks_total = 0, milliseconds_total = 0;
+    Smf::Playback playback;
+    // Named fields of the old saved sequencer clock. Only used if the
+    // snapshot does not carry the absolute-time event layout marker.
+    unsigned long long ticks = 0;
+    unsigned ticks_target = 0;
+    bool absolute_sequence = false;
     // The notification the multimedia thread still owes the caller.
     unsigned window = 0, pending = 0;
     // A device whose driver is the original 16-bit MCI driver its type names
@@ -216,6 +212,56 @@ bool ParseRiff(const unsigned char *bytes, unsigned length, Sound::Format &forma
     }
     return have_format && size && Sound::Mixer::Supports(format);
 }
+
+// A state reader restores static media as bytes and device fields by name.
+// Old slots still hold eight-byte tick records behind the source SMF. Rebuild
+// the sequence before either a command or the multimedia thread reads it.
+void RestoreSequence(MciDevice &device, Smf::Time now)
+{
+    device.absolute_sequence = true;
+    device.playback = {};
+    if (device.slot == ~0u && !device.offset && !device.events && !device.next)
+        return; // A compound device opened without a file.
+
+    Smf::LegacyCursor legacy{device.ticks, device.ticks_target, device.next, device.events};
+    device.ticks = device.ticks_target = 0;
+    const bool parsed = device.slot < MediaSlots && media_used[device.slot] &&
+        !(device.offset & 3) &&
+        Smf::ParseInSlot(media[device.slot], MediaBytes, device.offset, device.offset,
+                         device.events, device.playback.duration, &legacy) == Smf::ParseResult::Ok;
+    if (parsed && legacy.Compatible())
+    {
+        device.next = legacy.channel_next;
+        device.playback.Begin(legacy.position, legacy.target, now);
+        if (device.mode == ModeStop && legacy.next == legacy.events &&
+            legacy.target == device.playback.duration && (legacy.events || legacy.target))
+        {
+            device.playback.position = device.playback.duration;
+            device.playback.completed = true;
+        }
+        return;
+    }
+
+    // An old parser could accept a partial or malformed SMF. Keep a newly
+    // parsed file available when possible, but never play an uncertain cursor.
+    if (device.source) Sound::Shared().Close(device.source);
+    device.source = 0;
+    Sound::Lock();
+    device.synth.Reset();
+    Sound::Unlock();
+    if (device.window) User::PostMessage((User::HWND)device.window, McmNotify, NotifyFailure,
+                                        device.identifier);
+    device.window = device.pending = 0;
+    device.mode = ModeStop;
+    device.next = 0;
+    if (!parsed)
+    {
+        if (device.slot < MediaSlots) media_used[device.slot] = false;
+        device.slot = ~0u;
+        device.offset = device.events = 0;
+        device.playback = {};
+    }
+}
 } // namespace
 
 // How many bytes of PCM one frame takes, which is what every position of a
@@ -249,123 +295,15 @@ unsigned Application::MciFromBytes(void *opaque, unsigned value)
                       (device.wave.rate ? device.wave.rate : 1));
 }
 
-// The variable length number of a standard MIDI file.
-static unsigned ReadVariable(const unsigned char *bytes, unsigned length, unsigned &at)
-{
-    unsigned value = 0;
-    for (unsigned i = 0; i < 4 && at < length; ++i)
-    {
-        const unsigned byte = bytes[at++];
-        value = (value << 7) | (byte & 0x7f);
-        if (!(byte & 0x80)) break;
-    }
-    return value;
-}
-
-// Reads a standard MIDI file out of the slot and leaves the merged events in
-// the same slot, behind the file. MCISEQ.DRV does the same walk over MThd and
-// MTrk; the merge is a k way pass over the tracks, so nothing is sorted.
+// Parse the SMF into aligned, absolute-time events behind the original file.
 unsigned Application::ParseSequence(void *opaque, unsigned length)
 {
     auto &device = *(MciDevice *)opaque;
-    unsigned char *bytes = media[device.slot];
-    const auto big16 = [&](unsigned at) { return (unsigned)bytes[at] << 8 | bytes[at + 1]; };
-    const auto big32 = [&](unsigned at) {
-        return (unsigned)bytes[at] << 24 | (unsigned)bytes[at + 1] << 16 |
-               (unsigned)bytes[at + 2] << 8 | bytes[at + 3];
-    };
-    unsigned start = 0;
-    // An RMID file is a RIFF with the whole MIDI file in its "data" chunk.
-    if (length > 20 && !memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "RMID", 4)) start = 20;
-    if (length < start + 22 || memcmp(bytes + start, "MThd", 4)) return InvalidFile;
-    const unsigned header = big32(start + 4);
-    if (header < 6) return InvalidFile;
-    const unsigned tracks = big16(start + 10);
-    const unsigned division = big16(start + 12);
-    if (!division || !tracks) return InvalidFile;
-    device.division = division;
-    device.tempo = 500000;
-    // One cursor per track: where it stands, the tick of its next event and
-    // the running status it carries.
-    struct Cursor { unsigned at, end, tick, status; bool live; };
-    Cursor cursors[64];
-    unsigned count = 0, at = start + 8 + header;
-    while (count < 64 && at + 8 <= length && !memcmp(bytes + at, "MTrk", 4))
-    {
-        unsigned size = big32(at + 4);
-        if (size > length - at - 8) size = length - at - 8;
-        Cursor &cursor = cursors[count++];
-        cursor.at = at + 8;
-        cursor.end = at + 8 + size;
-        cursor.status = 0;
-        cursor.live = true;
-        cursor.tick = ReadVariable(bytes, cursor.end, cursor.at);
-        at = cursor.end;
-    }
-    if (!count) return InvalidFile;
-    // The events go behind the file in the same slot, rounded up to four.
-    const unsigned base = (length + 3) & ~3u;
-    SequenceEvent *out = (SequenceEvent *)(media[device.slot] + base);
-    const unsigned room = (MediaBytes - base) / (unsigned)sizeof(SequenceEvent);
-    unsigned written = 0, total = 0;
-    while (written < room)
-    {
-        unsigned pick = 64, best = 0;
-        for (unsigned i = 0; i < count; ++i)
-        {
-            if (!cursors[i].live || cursors[i].at >= cursors[i].end) continue;
-            if (pick == 64 || cursors[i].tick < best) { pick = i; best = cursors[i].tick; }
-        }
-        if (pick == 64) break;
-        Cursor &cursor = cursors[pick];
-        unsigned status = bytes[cursor.at];
-        if (status & 0x80) ++cursor.at;
-        else status = cursor.status;
-        if (status < 0x80) { cursor.live = false; continue; }
-        if (status == 0xff)
-        {
-            const unsigned kind = cursor.at < cursor.end ? bytes[cursor.at++] : 0x2f;
-            const unsigned size = ReadVariable(bytes, cursor.end, cursor.at);
-            if (kind == 0x51 && size == 3 && cursor.at + 3 <= cursor.end)
-                out[written++] = SequenceEvent{cursor.tick,
-                                               0x01000000u | ((unsigned)bytes[cursor.at] << 16) |
-                                                   ((unsigned)bytes[cursor.at + 1] << 8) |
-                                                   bytes[cursor.at + 2]};
-            cursor.at += size;
-            if (kind == 0x2f) cursor.live = false;
-        }
-        else if (status == 0xf0 || status == 0xf7)
-        {
-            const unsigned size = ReadVariable(bytes, cursor.end, cursor.at);
-            cursor.at += size;
-        }
-        else
-        {
-            cursor.status = status;
-            const unsigned kind = status & 0xf0;
-            const unsigned wanted = (kind == 0xc0 || kind == 0xd0) ? 1u : 2u;
-            if (cursor.at + wanted > cursor.end) { cursor.live = false; continue; }
-            unsigned message = status;
-            message |= (unsigned)bytes[cursor.at++] << 8;
-            if (wanted == 2) message |= (unsigned)bytes[cursor.at++] << 16;
-            out[written++] = SequenceEvent{cursor.tick, message};
-        }
-        if (cursor.tick > total) total = cursor.tick;
-        if (cursor.at < cursor.end) cursor.tick += ReadVariable(bytes, cursor.end, cursor.at);
-        else cursor.live = false;
-    }
-    device.events = written;
-    device.offset = base;
-    device.ticks_total = total;
-    // The length in milliseconds, walked with the tempo changes of the file.
-    unsigned long long microseconds = 0, tempo = 500000, previous = 0;
-    for (unsigned i = 0; i < written; ++i)
-    {
-        microseconds += (unsigned long long)(out[i].tick - previous) * tempo / division;
-        previous = out[i].tick;
-        if ((out[i].event >> 24) == 1) tempo = out[i].event & 0xffffff;
-    }
-    device.milliseconds_total = (unsigned)(microseconds / 1000);
+    if (device.slot >= MediaSlots) return InvalidFile;
+    const auto result = Smf::ParseInSlot(media[device.slot], MediaBytes, length, device.offset,
+                                         device.events, device.playback.duration);
+    if (result == Smf::ParseResult::OutOfMemory) return OutOfMemory;
+    if (result != Smf::ParseResult::Ok) return InvalidFile;
     return 0;
 }
 
@@ -389,6 +327,9 @@ void Application::CloseMciDevice(void *opaque)
     device.slot = ~0u;
     device.events = device.next = 0;
     device.pending = 0;
+    device.ticks = device.ticks_target = 0;
+    device.playback = {};
+    device.absolute_sequence = false;
     device.synth.Reset();
 }
 
@@ -418,6 +359,7 @@ void Application::PumpMciDevices()
     for (auto &device : devices)
     {
         if (device.process != this) continue;
+        if (device.sequencer && !device.absolute_sequence) RestoreSequence(device, Now());
         if (device.mode == ModePlay && !device.sequencer)
         {
             const unsigned long long played = Sound::Shared().Played(device.source);
@@ -433,30 +375,17 @@ void Application::PumpMciDevices()
         }
         else if (device.mode == ModePlay && device.sequencer)
         {
-            const unsigned long long now = Now();
-            if (!device.last) device.last = now;
-            unsigned long long elapsed = now - device.last;
-            device.last = now;
-            if (elapsed > 1000000) elapsed = 1000000;
-            device.carry += elapsed;
-            const unsigned tempo = device.tempo ? device.tempo : 500000;
-            const unsigned long long due = device.carry * device.division / tempo;
-            device.carry -= due * tempo / device.division;
-            device.ticks += due;
-            const SequenceEvent *events =
-                (const SequenceEvent *)(media[device.slot] + device.offset);
-            while (device.next < device.events && events[device.next].tick <= device.ticks)
+            device.playback.Advance(Now());
+            const Smf::Event *events =
+                (const Smf::Event *)(media[device.slot] + device.offset);
+            if (device.next < device.events && events[device.next].time <= device.playback.position)
             {
-                const SequenceEvent &event = events[device.next++];
-                if ((event.event >> 24) == 1) device.tempo = event.event & 0xffffff;
-                else
-                {
-                    Sound::Lock();
-                    device.synth.ShortMessage(event.event);
-                    Sound::Unlock();
-                }
+                Sound::Lock();
+                while (device.next < device.events && events[device.next].time <= device.playback.position)
+                    device.synth.ShortMessage(events[device.next++].event);
+                Sound::Unlock();
             }
-            if (device.next >= device.events || device.ticks >= device.ticks_target)
+            if (device.playback.Finished())
             {
                 Sound::Lock();
                 device.synth.AllNotesOff();
@@ -558,15 +487,14 @@ unsigned Application::OpenMciDevice(const char *type, const char *element, const
     slot->position = slot->target = slot->offset = slot->bytes = 0;
     slot->source = 0;
     slot->events = slot->next = 0;
-    slot->ticks = slot->carry = slot->last = 0;
+    slot->playback = {};
+    slot->ticks = slot->ticks_target = 0;
+    slot->absolute_sequence = true;
     slot->window = slot->pending = 0;
     slot->synth.Reset();
     snprintf(slot->element, sizeof slot->element, "%s", empty ? "" : element);
     // Without an element the device is known by its type, as "sequencer".
     snprintf(slot->alias, sizeof slot->alias, "%s", alias && alias[0] ? alias : empty ? kind : element);
-    slot->division = 96;
-    slot->tempo = 500000;
-    slot->ticks_target = slot->ticks_total = slot->milliseconds_total = 0;
     if (empty)
     {
         slot->identifier = next_identifier++;
@@ -584,6 +512,7 @@ unsigned Application::OpenMciDevice(const char *type, const char *element, const
         media_used[store] = false;
         slot->process = nullptr;
         slot->slot = ~0u;
+        slot->absolute_sequence = false;
         return bad;
     }
     slot->identifier = next_identifier++;
@@ -633,6 +562,7 @@ unsigned Application::MciCommand(unsigned identifier, unsigned message, unsigned
     if (!found) return InvalidDeviceId;
     auto &device = *found;
     if (device.process != this && !device.shareable) return InvalidDeviceId;
+    if (device.sequencer && !device.absolute_sequence) RestoreSequence(device, Now());
     const unsigned window = (flags & Notify) && count ? arguments[0] : 0;
     const auto finish = [&](unsigned result) {
         if (!(flags & Notify) || !window) return result;
@@ -672,43 +602,36 @@ unsigned Application::MciCommand(unsigned identifier, unsigned message, unsigned
         device.pending = 0;
         if (device.sequencer)
         {
-            const unsigned division = device.division ? device.division : 96;
-            const unsigned long long per_tick = 500000ull / division;
-            unsigned from = device.next < device.events ? (unsigned)device.ticks : 0;
-            unsigned to = device.ticks_total;
-            if (flags & From)
-                from = (unsigned)((unsigned long long)arguments[1] * 1000 /
-                                  (per_tick ? per_tick : 1));
-            if (flags & To)
-                to = (unsigned)((unsigned long long)arguments[2] * 1000 /
-                                (per_tick ? per_tick : 1));
-            if (to > device.ticks_total) to = device.ticks_total;
+            Smf::Time from = device.playback.DefaultStart();
+            Smf::Time to = device.playback.duration;
+            if (flags & From) from = Smf::Time(arguments[1]) * 1000;
+            if (flags & To) to = device.playback.EndAtMilliseconds(arguments[2]);
             if (from > to) return OutOfRange;
             if (!device.source)
             {
                 device.source = mixer.OpenGenerator(RenderSequencer, &device);
                 if (!device.source) return OutOfMemory;
             }
-            device.ticks = from;
-            device.ticks_target = to;
-            device.carry = 0;
-            device.last = 0;
             device.next = 0;
-            const SequenceEvent *events =
-                (const SequenceEvent *)(media[device.slot] + device.offset);
-            // Everything before the start still has to reach the synthesizer,
-            // because a program change or a tempo before it is still in force.
-            while (device.next < device.events && events[device.next].tick < from)
+            const Smf::Event *events =
+                (const Smf::Event *)(media[device.slot] + device.offset);
+            // Restore channel state from the beginning for every play, so a
+            // loop cannot inherit controllers or programs from its last pass.
+            Sound::Shared().Advance(Now());
+            Sound::Lock();
+            device.synth.Reset();
+            while (device.next < device.events && events[device.next].time < from)
             {
-                const SequenceEvent &event = events[device.next++];
-                if ((event.event >> 24) == 1) device.tempo = event.event & 0xffffff;
-                else if ((event.event & 0xf0) != 0x90 && (event.event & 0xf0) != 0x80)
-                {
-                    Sound::Lock();
+                const Smf::Event &event = events[device.next++];
+                if ((event.event & 0xf0) != 0x90 && (event.event & 0xf0) != 0x80)
                     device.synth.ShortMessage(event.event);
-                    Sound::Unlock();
-                }
             }
+            // Events at the explicitly requested starting time are due now,
+            // without waiting for the next multimedia thread wakeup.
+            while (device.next < device.events && events[device.next].time == from)
+                device.synth.ShortMessage(events[device.next++].event);
+            device.playback.Begin(from, to, Now());
+            Sound::Unlock();
             device.mode = ModePlay;
         }
         else
@@ -783,7 +706,7 @@ unsigned Application::MciCommand(unsigned identifier, unsigned message, unsigned
     case Resume:
         if (device.mode != ModePause) return finish(0);
         if (!device.sequencer) mixer.Restart(device.source);
-        device.last = 0;
+        device.playback.last = Now();
         device.mode = ModePlay;
         EnsureMultimediaThread();
         return 0;
@@ -807,16 +730,15 @@ unsigned Application::MciCommand(unsigned identifier, unsigned message, unsigned
         }
         if (device.sequencer)
         {
-            unsigned to = 0;
-            if (flags & SeekToEnd) to = device.ticks_total;
+            Smf::Time to = 0;
+            if (flags & SeekToEnd) to = device.playback.duration;
             else if (!(flags & SeekToStart))
             {
                 if (!(flags & To)) return MissingParameter;
-                const unsigned division = device.division ? device.division : 96;
-                to = (unsigned)((unsigned long long)arguments[1] * 1000 * division / 500000);
+                to = Smf::Time(arguments[1]) * 1000;
             }
-            if (to > device.ticks_total) return OutOfRange;
-            device.ticks = to;
+            if (to > device.playback.duration) return OutOfRange;
+            device.playback.Seek(to);
             device.next = 0;
             return finish(0);
         }
@@ -852,14 +774,13 @@ unsigned Application::MciCommand(unsigned identifier, unsigned message, unsigned
         switch (item)
         {
         case 1: // MCI_STATUS_LENGTH
-            value = device.sequencer ? device.milliseconds_total
+            value = device.sequencer ? (unsigned)(device.playback.duration / 1000)
                                      : MciFromBytes(&device, device.bytes);
             break;
         case 2: // MCI_STATUS_POSITION
             if (device.sequencer)
             {
-                const unsigned division = device.division ? device.division : 96;
-                value = (unsigned)(device.ticks * 500000 / division / 1000);
+                value = (unsigned)(device.playback.position / 1000);
             }
             else
             {

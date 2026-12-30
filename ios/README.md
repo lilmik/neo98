@@ -4,7 +4,9 @@
 
 ## 安装公开版
 
-0.1.1 公开版适用于 ARM64、iPadOS 15.0 及以上的 iPad。可从 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.1) 下载未签名的 IPA。下载后须使用自己的签名证书和设备适用的描述文件签名安装，也可以从源码使用 Xcode 和自己的开发团队构建安装。若设备已安装开发测试版，请尽量沿用原开发团队及 Bundle ID。签名不兼容时请先备份使用中的系统和存档，保留原应用。卸载会删除应用数据。公开包不附带 Windows 系统镜像或游戏。
+0.1.2 公开版适用于 ARM64、iPadOS 15.0 及以上的 iPad。可从 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.2) 下载未签名的 IPA。下载后须使用自己的签名证书和设备适用的描述文件签名安装，也可以从源码使用 Xcode 和自己的开发团队构建安装。若设备已安装开发测试版，请尽量沿用原开发团队及 Bundle ID。签名不兼容时请先备份使用中的系统和存档，保留原应用。卸载会删除应用数据。公开包不附带 Windows 系统镜像或游戏。
+
+0.1.2 在系统库增加了[兼容性设置](../mobile/RELEASE.md#兼容性设置)。方向键、MIDI 音色与全屏关闭共用平板核心。iPad 保留像素清晰模式、Metal 和 REUSE。
 
 ## 从已有的 Windows 98 启动
 
@@ -186,7 +188,7 @@ xcodebuild -project ios/Neo98.xcodeproj -scheme Neo98 -configuration Release \
   NEO98_IOS15=YES CODE_SIGNING_ALLOWED=NO build
 python3 mobile/tools/package_unsigned_ipa.py \
   build/ios/Air15Build/Build/Products/Release-iphoneos/Neo98.app \
-  --out build/ios/Neo98-0.1.1-unsigned.ipa
+  --out build/ios/Neo98-0.1.2-unsigned.ipa
 ```
 
 [初代 Air 的型号](https://support.apple.com/zh-cn/108043)为 A1474、A1475 和 A1476。[Apple 的系统发布记录](https://support.apple.com/zh-cn/100100)中，初代 Air 属于 iOS 12 系列，Air 2 属于 iPadOS 15 系列。初代无法使用此构建。现有 Flutter 引擎最低要求 iOS 13，Xcode 27.3 提供的 iPhoneOS SDK 最低部署目标是 15.0。iOS 12 还需要处理单窗口生命周期、旧输入接口、异步任务、文件系统以及 Metal 的差异。

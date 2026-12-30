@@ -308,6 +308,10 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         return installed
     }
 
+    private var compatibility: Int {
+        (UserDefaults.standard.object(forKey: "compatibility") as? Int ?? 7) & 7
+    }
+
     private func state() -> [String: Any] {
         let size = window?.windowScene?.screen.nativeBounds.size ?? CGSize(width: 800, height: 600)
         var info: [String: Any] = [
@@ -321,6 +325,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             },
             "panel": [Int(max(size.width, size.height)), Int(min(size.width, size.height))],
             "resolution": UserDefaults.standard.string(forKey: "display") ?? "",
+            "compatibility": compatibility,
             "active": activeID, "programs": programs, "startupProgram": startupProgram,
             "texture": textureID, "width": Int(frameSize.width), "height": Int(frameSize.height),
             "screenPlane": usePlane, "supportsDisplayChoice": supportsDisplayChoice,
@@ -346,6 +351,11 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         let args = call.arguments as? [String: Any] ?? [:]
         switch call.method {
         case "state": result(state())
+        case "compatibility":
+            if worker == nil, let flags = call.arguments as? Int, (0...7).contains(flags) {
+                UserDefaults.standard.set(flags, forKey: "compatibility")
+            }
+            result(state())
         case "screenPlane":
             guard supportsDisplayChoice, let next = call.arguments as? Bool else {
                 result(usePlane)
@@ -474,6 +484,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 }
                 #endif
                 #endif
+                n98_set_compatibility(UInt32(compatibility))
                 machine.start(item, program: path, screen: CGSize(width: width, height: height))
             }
             worker?.setPaused(n98_host_suspended(host))
@@ -481,7 +492,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             syncSimulatorWindow()
             #endif
             result(state())
-        case "resize", "hardware", "scroll", "pointer", "trackpad", "key":
+        case "resize", "hardware", "arrow", "scroll", "pointer", "trackpad", "key":
             if let worker, let values = call.arguments as? [Int] {
                 values.withUnsafeBufferPointer { buffer in
                     _ = n98_host_input(host, worker.session, call.method, buffer.baseAddress, buffer.count,
