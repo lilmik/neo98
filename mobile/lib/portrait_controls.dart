@@ -104,13 +104,43 @@ class PortraitControls extends StatefulWidget {
   State<PortraitControls> createState() => _PortraitControlsState();
 }
 
-class _PortraitControlsState extends State<PortraitControls> {
-  final Set<int> _heldShifts = {};
+class _PortraitControlsState extends State<PortraitControls>
+    with WidgetsBindingObserver {
+  static const _modifiers = {16, 161, 17, 18, 91};
+  final _down = <int>{};
+  final _once = <int>{};
+  final _used = <int>{};
+  final _timers = <int, Timer>{};
+  final _long = <int>{};
+  int? _lockedShift;
+  bool _isShift(int vk) => vk == 16 || vk == 161;
+  bool get _shift => _down.any(_isShift);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _down.isNotEmpty) {
+      setState(_reset);
+    }
+  }
+
+  void _reset() {
+    for (final vk in _down.toList()) {
+      _lift(vk);
+    }
+  }
+
   Timer? _volumeHint;
-  bool get _shift => _heldShifts.isNotEmpty;
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reset();
     _volumeHint?.cancel();
     super.dispose();
   }
@@ -136,17 +166,81 @@ class _PortraitControlsState extends State<PortraitControls> {
       ));
 
   void _shortcut(int vk, int modifiers) {
+    _consumeOnce();
     widget.model.key(vk, modifiers);
   }
 
-  void _press(int vk) {
-    widget.model.key(vk, 0x100);
-    if (vk == 16 || vk == 161) setState(() => _heldShifts.add(vk));
+  void _lift(int vk) {
+    _timers.remove(vk)?.cancel();
+    _used.remove(vk);
+    _long.remove(vk);
+    _once.remove(vk);
+    if (_lockedShift == vk) _lockedShift = null;
+    if (_down.remove(vk)) widget.model.key(vk, 0x200);
   }
 
-  void _release(int vk, {bool disposing = false}) {
-    widget.model.key(vk, 0x200);
-    if (_heldShifts.remove(vk) && !disposing) setState(() {});
+  void _beginChord() {
+    _used
+        .addAll(_down.where((vk) => vk != _lockedShift && !_once.contains(vk)));
+  }
+
+  void _consumeOnce() {
+    if (_once.isEmpty) return;
+    setState(() {
+      for (final vk in _once.toList()) {
+        _lift(vk);
+      }
+    });
+  }
+
+  void _press(int vk) {
+    if (!_modifiers.contains(vk)) {
+      _beginChord();
+      if (vk == 20) {
+        setState(() => widget.model.tabletCaps = !widget.model.tabletCaps);
+      }
+      widget.model.key(vk, 0x100);
+      return;
+    }
+    // A second tap cancels without injecting another make. Either Shift
+    // can dismiss the other side's sticky state.
+    final latched = _isShift(vk)
+        ? _lockedShift ?? _once.where(_isShift).firstOrNull
+        : _once.contains(vk)
+            ? vk
+            : null;
+    if (latched != null) {
+      setState(() => _lift(latched));
+      return;
+    }
+    widget.model.key(vk, 0x100);
+    setState(() => _down.add(vk));
+    _timers[vk] = Timer(const Duration(milliseconds: 500), () {
+      if (!_used.contains(vk)) setState(() => _long.add(vk));
+    });
+  }
+
+  void _release(int vk, {bool cancel = false, bool disposing = false}) {
+    if (!_modifiers.contains(vk)) {
+      widget.model.key(vk, 0x200);
+      if (!disposing) _consumeOnce();
+      return;
+    }
+    if (!_down.contains(vk)) return;
+    _timers.remove(vk)?.cancel();
+    if (disposing ||
+        cancel ||
+        _used.contains(vk) ||
+        (_isShift(vk) && _down.any((k) => k != vk && _isShift(k)))) {
+      _lift(vk);
+    } else if (_isShift(vk) && _long.contains(vk)) {
+      _lockedShift = vk;
+    } else if (_isShift(vk) || _long.contains(vk)) {
+      _once.add(vk);
+    } else {
+      _lift(vk);
+    }
+    if (!disposing) setState(() {});
   }
 
   Widget _key(String label, int vk,
@@ -159,8 +253,11 @@ class _PortraitControlsState extends State<PortraitControls> {
         id: 'key.$vk',
         primary: vk == 13,
         special: special,
-        onPress: () => _press(vk),
-        onRelease: () => _release(vk),
+        active: vk == 20 ? widget.model.tabletCaps : _down.contains(vk),
+        locked: _isShift(vk) && _long.contains(vk) && !_used.contains(vk),
+        onPress: arrow ? _beginChord : () => _press(vk),
+        onRelease: arrow ? _consumeOnce : () => _release(vk),
+        onCancel: () => _release(vk, cancel: true),
         onDisposeRelease: () => _release(vk, disposing: true),
         arrowModel: arrow ? widget.model : null,
         arrowVk: vk,
@@ -282,20 +379,22 @@ class _KeyCap extends StatefulWidget {
       this.icon,
       this.value,
       this.active = false,
+      this.locked = false,
       this.special = false,
       this.primary = false,
       this.repeat = false,
       this.onRelease,
       this.onDisposeRelease,
+      this.onCancel,
       this.arrowModel,
       this.arrowVk});
   final String id, label;
   final IconData? icon;
   final String? value;
-  final bool active, special, primary, repeat;
+  final bool active, locked, special, primary, repeat;
   final VoidCallback onPress;
   final VoidCallback? onRelease;
-  final VoidCallback? onDisposeRelease;
+  final VoidCallback? onDisposeRelease, onCancel;
   final RuntimeModel? arrowModel;
   final int? arrowVk;
 
@@ -327,19 +426,19 @@ class _KeyCapState extends State<_KeyCap> with WidgetsBindingObserver {
 
   void _up(PointerEvent event) {
     if (!mounted || _finger != event.pointer) return;
-    _finish();
+    _finish(cancel: event is PointerCancelEvent);
   }
 
-  void _finish() {
+  void _finish({bool cancel = false}) {
     if (_finger == null) return;
     _repeat?.cancel();
     setState(() => _finger = null);
-    widget.onRelease?.call();
+    (cancel ? widget.onCancel : widget.onRelease)?.call();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _finish();
+    if (state != AppLifecycleState.resumed) _finish(cancel: true);
   }
 
   @override
@@ -365,7 +464,9 @@ class _KeyCapState extends State<_KeyCap> with WidgetsBindingObserver {
                     ? _controlFace
                     : _keyFace,
         borderRadius: BorderRadius.circular(narrow ? 4 : 8),
-        border: Border.all(color: Colors.white.withValues(alpha: .06)),
+        border: widget.locked
+            ? Border.all(color: const Color(0xff00876f), width: 3)
+            : Border.all(color: Colors.white.withValues(alpha: .06)),
       ),
       padding: EdgeInsets.symmetric(horizontal: narrow ? 1 : 3, vertical: 2),
       alignment: Alignment.center,
@@ -390,6 +491,8 @@ class _KeyCapState extends State<_KeyCap> with WidgetsBindingObserver {
         vk: widget.arrowVk!,
         label: widget.label,
         identifier: 'desktop.${widget.id}',
+        onStart: widget.onPress,
+        onEnd: widget.onRelease,
         builder: (pressed) => _face(context, pressed),
       );
     }
@@ -397,7 +500,8 @@ class _KeyCapState extends State<_KeyCap> with WidgetsBindingObserver {
       identifier: 'desktop.${widget.id}',
       button: true,
       label: widget.label,
-      value: widget.value,
+      selected: widget.active,
+      value: widget.locked ? '已锁定' : widget.value,
       excludeSemantics: true,
       onTap: () {
         if (_finger != null) return;
@@ -427,6 +531,8 @@ class HeldArrowKey extends StatefulWidget {
     this.identifier,
     this.enabled = true,
     this.onShortcut,
+    this.onStart,
+    this.onEnd,
   });
 
   final RuntimeModel model;
@@ -435,6 +541,7 @@ class HeldArrowKey extends StatefulWidget {
   final String? identifier;
   final bool enabled;
   final bool Function()? onShortcut;
+  final VoidCallback? onStart, onEnd;
   final Widget Function(bool pressed) builder;
 
   @override
@@ -454,6 +561,7 @@ class _HeldArrowKeyState extends State<HeldArrowKey>
   }
 
   void _press() {
+    widget.onStart?.call();
     final shortcut = widget.onShortcut?.call() == true;
     if (!widget.model.continuousArrows) {
       if (!shortcut) widget.model.key(widget.vk);
@@ -481,6 +589,7 @@ class _HeldArrowKeyState extends State<HeldArrowKey>
   void _finish() {
     if (!mounted || _finger == null) return;
     _release();
+    widget.onEnd?.call();
     setState(() => _finger = null);
   }
 
@@ -504,6 +613,7 @@ class _HeldArrowKeyState extends State<HeldArrowKey>
     if (!mounted || !widget.enabled || _finger != null) return;
     _press();
     _release();
+    widget.onEnd?.call();
   }
 
   @override

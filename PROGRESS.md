@@ -1,8 +1,16 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:31（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:34（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 平板单指组合键
+
+Android 0.1.3（19）本机测试包已按原证书签名，FEX、Vulkan 和 16 KB 对齐检查通过。未操作平板。OPPO 保持第 17 版，等待用户允许后实测。
+
+- 竖屏全键盘的 Caps 点击切换，亮起状态跟踪虚拟键盘操作，尚未与外接键盘的 Caps 指示同步。左右 Shift 短按切换数字和标点至下一键松开，长按 500 毫秒锁定，再点任一 Shift 解除。
+- Ctrl、Alt、Win 短按发送独立按键，长按 500 毫秒后松手保留至下一键，允许依次长按 Ctrl、Alt 后点 Del。多指按住组合和快捷栏仍可用。
+- Flutter 测试 78/78、静态分析通过，覆盖连续输入、方向键、取消、切后台与键盘移除。用户实测重点为 DOS 菜单 Ctrl 回退和单指组合。
 
 ## 虚拟键盘与实体键盘对照
 

@@ -181,6 +181,8 @@ class RuntimeModel extends ChangeNotifier {
   bool _simulatorCalibration = false;
   int volume = 100;
   bool muted = false;
+  // Keep the tablet key indicator across keyboard removal and rotation.
+  bool tabletCaps = false;
   bool capturing = false, pointerLocked = false;
   int compatibility = 7;
   bool get continuousArrows => compatibility & 1 != 0;
