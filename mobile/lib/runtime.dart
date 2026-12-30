@@ -154,6 +154,8 @@ class Program {
 // channel. Wheel deltas are already in Windows units (120 per notch).
 enum SimulatorPointer { rightDown, rightDrag, rightUp, cancel, hover, wheel }
 
+enum CpuMode { auto, reuse, fallback }
+
 class RuntimeModel extends ChangeNotifier {
   RuntimeModel(this.port);
   final RuntimePort port;
@@ -163,6 +165,7 @@ class RuntimeModel extends ChangeNotifier {
   List<Program> programs = [];
   Size panel = const Size(800, 600), frame = Size.zero;
   Resolution resolution = Resolution.classic;
+  CpuMode? cpuMode;
   int texture = -1;
   bool screenPlane = false;
   String startupProgram = '';
@@ -187,6 +190,9 @@ class RuntimeModel extends ChangeNotifier {
   bool get benchmark => _flags.contains('--test-mark');
   Machine? get current => machines.where((m) => m.id == active).firstOrNull;
   bool get canSetResolution => active.isEmpty || stopped.isNotEmpty;
+  bool get supportsCpuModeSwitch =>
+      cpuMode == CpuMode.auto || cpuMode == CpuMode.reuse;
+  bool get canSetCpuMode => canSetResolution && !busy && supportsCpuModeSwitch;
   Size get desktopSize =>
       resolution.size(panel, portrait: portrait && !benchmark);
 
@@ -290,6 +296,12 @@ class RuntimeModel extends ChangeNotifier {
                 choices.contains(Resolution.half)
             ? Resolution.half
             : choices.first);
+    cpuMode = switch (data['cpuMode']) {
+      'auto' => CpuMode.auto,
+      'reuse' => CpuMode.reuse,
+      'fallback' => CpuMode.fallback,
+      _ => null,
+    };
     active = data['active'] as String;
     startupProgram = data['startupProgram'] as String? ?? '';
     texture = data['texture'] as int;
@@ -366,6 +378,13 @@ class RuntimeModel extends ChangeNotifier {
     resolution = value;
     _send('resolution', value.key);
     _refresh();
+  }
+
+  Future<void> setCpuMode(CpuMode value) async {
+    if (!canSetCpuMode || value == CpuMode.fallback || value == cpuMode) return;
+    await _operation(() async {
+      _state(await port.call('cpuMode', value.name));
+    });
   }
 
   Future<void> launch(Machine machine, {String? program}) =>

@@ -210,7 +210,8 @@ def rep_translate(code):
     return code
 
 
-def archives(out, inputs, objects, profile, arm64=False, paths=False, tuned=False):
+def archives(out, inputs, objects, profile, arm64=False, paths=False, tuned=False,
+             cc='/usr/bin/clang'):
     """Keep the original archive intact. Replace only matching objects in copies."""
     from dependencies import HERE, write
     rules = []
@@ -219,7 +220,7 @@ def archives(out, inputs, objects, profile, arm64=False, paths=False, tuned=Fals
         flags = inputs[source][2]
         src = f'tci-lab/{name}.c'
         write(out / src, contents)
-        rules.extend([f'build {src}.o: compile {src}', '  cc = /usr/bin/clang', f'  flags = {extra}{flags}'])
+        rules.extend([f'build {src}.o: compile {src}', f'  cc = {cc}', f'  flags = {extra}{flags}'])
         return src + '.o'
 
     tci, old_tci, _ = inputs['tci.c']

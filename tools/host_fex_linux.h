@@ -7,6 +7,9 @@
 #include <sys/ucontext.h>
 #include <cstdio>
 #include <unistd.h>
+#ifdef __ANDROID__
+#include <android/sharedmem.h>
+#endif
 
 namespace FexLinux {
 // Kernel records in the signal frame are variable-sized and terminated by zero.
@@ -25,9 +28,20 @@ inline bool Map(void *target, size_t bytes, int fd, off_t offset) {
 }
 // Two views of the same storage. Only the guest view receives page protections.
 inline bool Private(void *window, void *direct, size_t bytes) {
+#ifdef __ANDROID__
+    // The public Android shared-memory API works with API 28's ashmem and
+    // newer Android versions' memfd implementation.
+    const int fd = ASharedMemory_create("neo98-fex", bytes);
+    if (fd < 0) return false;
+    const bool mapped_window = Map(window, bytes, fd, 0);
+    const bool ok = mapped_window && Map(direct, bytes, fd, 0);
+    if (mapped_window && !ok)
+        mmap(window, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+#else
     int fd = memfd_create("neo98-fex", MFD_CLOEXEC);
     if (fd < 0) return false;
     bool ok = !ftruncate(fd, bytes) && Map(window, bytes, fd, 0) && Map(direct, bytes, fd, 0);
+#endif
     close(fd);
     return ok;
 }

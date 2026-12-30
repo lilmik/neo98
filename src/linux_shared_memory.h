@@ -4,22 +4,38 @@
 #pragma once
 #if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
 #include <cstdint>
+#if defined(__ANDROID__)
+#include <android/sharedmem.h>
+#else
 #include <linux/memfd.h>
-#include <sys/mman.h>
 #include <sys/syscall.h>
+#endif
+#include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
 namespace LinuxSharedMemory
 {
 struct Block { unsigned char *host; uint64_t bytes; int fd; };
 inline std::vector<Block> blocks;
+#if defined(__ANDROID__)
+// Guest offsets remain 4 KiB. Each file-backed host alias must cover and
+// start on a whole native page, which can be 16 KiB on Android tablets.
+inline const uint64_t Page = uint64_t(getpagesize());
+#else
+inline constexpr uint64_t Page = 4096;
+#endif
 inline void *Allocate(uint64_t bytes, void *reserved = nullptr, int protection = PROT_READ | PROT_WRITE)
 {
     if (!bytes || bytes > (1ull << 32)) return nullptr;
-    bytes = (bytes + 4095) & ~4095ull;
+    bytes = (bytes + Page - 1) & ~(Page - 1);
+#if defined(__ANDROID__)
+    const int fd = ASharedMemory_create("neo98-shared", bytes);
+    if (fd < 0) return nullptr;
+#else
     const int fd = syscall(SYS_memfd_create, "neo98-shared", MFD_CLOEXEC);
     if (fd < 0) return nullptr;
     if (ftruncate(fd, bytes)) { close(fd); return nullptr; }
+#endif
     void *host = mmap(reserved, bytes, protection, MAP_SHARED | (reserved ? MAP_FIXED : 0), fd, 0);
     if (host == MAP_FAILED) { close(fd); return nullptr; }
     blocks.push_back({static_cast<unsigned char *>(host), bytes, fd});
@@ -31,7 +47,10 @@ inline void *AllocateAligned(uint64_t bytes, unsigned alignment)
 {
     if (alignment <= 12) return Allocate(bytes);
     if (alignment > 16 || !bytes || (bytes & 4095) || bytes > (1ull << 32)) return nullptr;
-    const uint64_t boundary = 1ull << alignment, total = bytes + boundary;
+    const uint64_t boundary = 1ull << alignment;
+    if (boundary <= Page) return Allocate(bytes);
+    bytes = (bytes + Page - 1) & ~(Page - 1);
+    const uint64_t total = bytes + boundary;
     void *reservation = mmap(nullptr, total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (reservation == MAP_FAILED) return nullptr;
     const auto begin = reinterpret_cast<uintptr_t>(reservation);
@@ -49,7 +68,7 @@ inline bool Find(const void *host, uint64_t bytes, int &fd, uint64_t &offset)
     {
         const auto base = reinterpret_cast<uintptr_t>(block.host);
         if (pointer >= base && pointer - base <= block.bytes && bytes <= block.bytes - (pointer - base))
-        { fd = block.fd; offset = pointer - base; return !(offset & 4095); }
+        { fd = block.fd; offset = pointer - base; return !(offset & (Page - 1)); }
     }
     return false;
 }

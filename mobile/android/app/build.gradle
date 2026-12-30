@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'dev.flutter.flutter-gradle-plugin'
+}
+
+android {
+    namespace = 'org.neo98.mobile'
+    compileSdk = 36
+    ndkVersion = '28.2.13676358'
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    defaultConfig {
+        applicationId = 'org.neo98.mobile'
+        minSdk = 28
+        targetSdk = 36
+        versionCode = flutter.versionCode
+        versionName = flutter.versionName
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets.main.jniLibs.srcDirs = ['../../../build/android/jniLibs']
+    buildTypes {
+        release {
+            // Explicit local testing only. Production signing belongs to the owner.
+            if (providers.gradleProperty('neo98LocalTest').getOrElse('false').toBoolean()) {
+                signingConfig = signingConfigs.debug
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+flutter { source = '../..' }
+
+// Ninja owns the dependency graph for the common core and interpreter.
+def buildNative = tasks.register('neo98Native', Exec) {
+    workingDir rootProject.projectDir
+    def variant = providers.gradleProperty('neo98Tci').getOrElse('reuse')
+    commandLine 'python3', 'build_native.py', '--ndk', new File(android.sdkDirectory, "ndk/$android.ndkVersion"),
+        '--variant', variant
+    if (providers.gradleProperty('neo98Trial').getOrElse('false').toBoolean()) {
+        args '--trial'
+    }
+}
+tasks.named('preBuild').configure { dependsOn buildNative }
+tasks.matching { it.name in ['preReleaseBuild', 'preProfileBuild'] }.configureEach {
+    if (providers.gradleProperty('neo98Trial').getOrElse('false').toBoolean()) {
+        doFirst { throw new GradleException('Neo98 tablet trials require a dedicated debug build') }
+    }
+}

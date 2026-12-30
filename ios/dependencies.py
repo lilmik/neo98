@@ -466,11 +466,12 @@ def prepare(compile_one, cpp, out, sdk):
     fetch()
     prepare_unicorn(compile_one, out)
     prepare_dos(compile_one, cpp, out)
-    compile_one(ROOT/'tools/host_metal.mm', 'mobile', [*cpp, '-fobjc-arc'])
-    compile_one(HERE/'runtime/MetalDisplay.mm', 'mobile', [*cpp, '-fobjc-arc'])
+    if sdk != 'android':
+        compile_one(ROOT/'tools/host_metal.mm', 'mobile', [*cpp, '-fobjc-arc'])
+        compile_one(HERE/'runtime/MetalDisplay.mm', 'mobile', [*cpp, '-fobjc-arc'])
+        compile_one(ROOT/'src/d3d_shader_msl.cpp', 'mobile', cpp)
     if sdk in ('iphoneos', 'iphonesimulator'):
         compile_one(HERE/'runtime/Audio.mm', 'mobile', [*cpp, '-fobjc-arc'])
-    compile_one(ROOT/'src/d3d_shader_msl.cpp', 'mobile', cpp)
     ft = out/'freetype-VER-2-14-1'
     if not ft.is_dir():
         subprocess.run(['tar', '-xzf', DOWNLOADS/'freetype-2.14.1.tar.gz', '-C', out], check=True)
@@ -487,4 +488,6 @@ def prepare(compile_one, cpp, out, sdk):
         compile_one(source, 'shared', ['-std=c++17', '-DNEO98_RUNTIME_CONTENT', '-I'+str(mini)])
     compile_one(ROOT/'mobile/runtime/Video.cpp', 'shared', cpp)
     for source in sorted((HERE/'runtime').glob('*.cpp')):
+        if sdk == 'android' and source.name != 'Mobile.cpp':
+            continue
         compile_one(source, 'mobile', cpp + includes + ['-DNEO98_WITH_CHS_FONTS', '-I'+str(mini)])

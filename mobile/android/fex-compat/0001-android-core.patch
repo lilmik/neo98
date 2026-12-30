@@ -1,0 +1,90 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -61,7 +61,7 @@
+   message(FATAL_ERROR "Unsupported pointer size ${CMAKE_SIZEOF_VOID_P}."
+     " FEX only supports 64-bit (8-byte pointer) systems."
+     " If you believe this is in error, file an issue.")
+-elseif (NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
++elseif (NOT (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR ANDROID))
+   message(FATAL_ERROR "Unsupported system type ${CMAKE_SYSTEM_NAME}."
+     " FEX only supports Linux and Windows."
+     " If you believe this is in error, file an issue.")
+@@ -617,16 +617,16 @@
+ add_subdirectory(CodeEmitter/)
+ add_subdirectory(FEXCore/)
+ 
+-if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
++if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT ANDROID)
+   # Binfmt_misc files must be installed prior to Source/ installs
+   add_subdirectory(Data/binfmts/)
+ endif()
+ 
+-if (NOT APPLE)
++if (NOT APPLE AND NOT ANDROID)
+ add_subdirectory(Source/)
+ endif()
+ 
+-if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE)
++if (NOT BUILD_STEAM_SUPPORT AND NOT APPLE AND NOT ANDROID)
+   add_subdirectory(Data/AppConfig/)
+ endif()
+ 
+--- a/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
++++ b/FEXCore/Source/Interface/Core/Interpreter/Fallbacks/F80Fallbacks.h
+@@ -374,7 +374,11 @@
+     sin = ::sin(src);
+     cos = ::cos(src);
+ #else
+-    __sincos(src, &sin, &cos); // NEO98 spike: Darwin spells glibc sincos as __sincos
++#ifdef __APPLE__
++    __sincos(src, &sin, &cos); // Darwin
++#else
++    sincos(src, &sin, &cos);
++#endif
+ #endif
+     return VectorScalarF64Pair {sin, cos};
+   }
+--- a/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
++++ b/FEXCore/Source/Interface/Core/ArchHelpers/Arm64Emitter.cpp
+@@ -73,21 +73,21 @@
+     ARMEmitter::Reg::r8, ARMEmitter::Reg::r16, ARMEmitter::Reg::r17,
+   };
+ 
+-  constexpr std::array<ARMEmitter::Register, 7> RA = {
++  // Android reserves x18 for the platform (ShadowCallStack).
++  constexpr std::array<ARMEmitter::Register, 6> RA = {
+     // All these callee saved
+     ARMEmitter::Reg::r20, ARMEmitter::Reg::r21, ARMEmitter::Reg::r22, ARMEmitter::Reg::r23,
+-    ARMEmitter::Reg::r24, ARMEmitter::Reg::r30, ARMEmitter::Reg::r18,
++    ARMEmitter::Reg::r24, ARMEmitter::Reg::r30,
+   };
+ 
+   constexpr unsigned RAPairs = 4;
+ 
+   // Dynamic GPRs
+-  constexpr std::array<ARMEmitter::Register, 2> PreserveAll_Dynamic = {
+-    ARMEmitter::Reg::r18,
++  constexpr std::array<ARMEmitter::Register, 1> PreserveAll_Dynamic = {
+     ARMEmitter::Reg::r30,
+   };
+ 
+-  constexpr std::array<ARMEmitter::Register, 2> NotPreserved_Dynamic = PreserveAll_Dynamic;
++  constexpr std::array<ARMEmitter::Register, 1> NotPreserved_Dynamic = PreserveAll_Dynamic;
+ 
+   // All are caller saved
+   constexpr std::array<ARMEmitter::VRegister, 16> SRAFPR = {
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -126,9 +126,10 @@
+ #else
+ #define NEO98_MAP_JIT(Execute) 0
+ #endif
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__ANDROID__)
+ // NEO98: callers test the result against nullptr, mmap fails with MAP_FAILED.
+-#define NEO98_MAPPED(Ptr) ((Ptr) == MAP_FAILED ? nullptr : (Ptr))
++inline void* NEO98Mapped(void* Ptr) { return Ptr == MAP_FAILED ? nullptr : Ptr; }
++#define NEO98_MAPPED(Ptr) NEO98Mapped(Ptr)
+ #else
+ #define NEO98_MAPPED(Ptr) (Ptr)
+ #endif

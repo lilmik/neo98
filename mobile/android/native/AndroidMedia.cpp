@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "../../runtime/Outputs.h"
+#include "../../core/Runtime.h"
+#include "AndroidPixels.h"
+#include <aaudio/AAudio.h>
+#include <android/native_window.h>
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <climits>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+namespace {
+class AndroidDisplay final : public N98Display::Backend {
+    ANativeWindow_Buffer buffer{};
+
+public:
+    bool Map(void *target, N98Display::Mapping &map) override {
+        auto *window = static_cast<ANativeWindow *>(target);
+        int width, height;
+        neo98_extent(&width, &height);
+        if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return false;
+        if (buffer.format != WINDOW_FORMAT_RGBA_8888 || !buffer.bits ||
+            buffer.width != width || buffer.height != height ||
+            width < 1 || width > 4096 || height < 1 || height > 4096 ||
+            buffer.stride < width || buffer.stride > INT_MAX / 4) {
+            // Every successful lock must be released, including bad geometry.
+            ANativeWindow_unlockAndPost(window);
+            return false;
+        }
+        map = {static_cast<uint8_t *>(buffer.bits), buffer.stride * 4, width, height};
+        return true;
+    }
+
+    bool Unmap(void *target) override {
+        N98Android::BGRAtoRGBA(static_cast<uint8_t *>(buffer.bits), buffer.stride * 4,
+                              buffer.width, buffer.height);
+        return ANativeWindow_unlockAndPost(static_cast<ANativeWindow *>(target)) == 0;
+    }
+} display;
+
+constexpr unsigned period = 512, buffers = 3;
+
+struct Speaker {
+    AAudioStream *device = nullptr;
+    N98AudioStream stream{};
+    std::atomic<bool> stopped{true}, paused{false}, failed{false};
+    std::mutex control;
+    std::condition_variable wake;
+    std::thread clock;
+
+    static aaudio_data_callback_result_t Fill(AAudioStream *, void *owner, void *data, int32_t frames) {
+        auto &self = *static_cast<Speaker *>(owner);
+        auto *samples = static_cast<short *>(data);
+        while (frames > 0) {
+            const unsigned count = std::min(unsigned(frames), self.stream.period);
+            if (self.stopped.load() || self.failed.load()) return AAUDIO_CALLBACK_RESULT_STOP;
+            if (self.paused.load()) {
+                std::memset(samples, 0, count * self.stream.channels * sizeof(short));
+            } else if (!self.stream.pull(self.stream.context, samples, count)) {
+                return AAUDIO_CALLBACK_RESULT_STOP;
+            }
+            samples += count * self.stream.channels;
+            frames -= count;
+        }
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+
+    static void Error(AAudioStream *, void *owner, aaudio_result_t) {
+        auto &self = *static_cast<Speaker *>(owner);
+        // AAudio cannot be stopped or closed from its own callbacks.
+        self.failed = true;
+        self.wake.notify_one();
+    }
+
+    bool Open() {
+        AAudioStreamBuilder *builder = nullptr;
+        if (AAudio_createStreamBuilder(&builder) != AAUDIO_OK) return false;
+        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+        AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
+        AAudioStreamBuilder_setSampleRate(builder, stream.rate);
+        AAudioStreamBuilder_setChannelCount(builder, stream.channels);
+        AAudioStreamBuilder_setFramesPerDataCallback(builder, stream.period);
+        AAudioStreamBuilder_setBufferCapacityInFrames(builder, stream.period * stream.buffers);
+        AAudioStreamBuilder_setDataCallback(builder, Fill, this);
+        AAudioStreamBuilder_setErrorCallback(builder, Error, this);
+        const auto opened = AAudioStreamBuilder_openStream(builder, &device);
+        AAudioStreamBuilder_delete(builder);
+        if (opened != AAUDIO_OK || !device) return false;
+        if (AAudioStream_getFormat(device) != AAUDIO_FORMAT_PCM_I16 ||
+            AAudioStream_getSampleRate(device) != int32_t(stream.rate) ||
+            AAudioStream_getChannelCount(device) != int32_t(stream.channels)) return false;
+        return AAudioStream_requestStart(device) == AAUDIO_OK;
+    }
+
+    void Close() {
+        if (!device) return;
+        AAudioStream_requestStop(device);
+        AAudioStream_close(device);
+        device = nullptr;
+    }
+
+    // Keep mixer positions and completion notifications advancing even if
+    // the device is unavailable. Failed native streams are drained before
+    // the first silent pull, so there is only one mixer clock at a time.
+    void Clock() {
+        using namespace std::chrono;
+        std::unique_lock<std::mutex> lock(control);
+        while (!stopped.load() && !failed.load()) {
+            wake.wait_for(lock, milliseconds(100));
+        }
+        if (stopped.load()) return;
+        Close();
+        short scratch[period * 2];
+        const auto interval = nanoseconds(1000000000LL * stream.period / stream.rate);
+        auto next = steady_clock::now() + interval;
+        while (!stopped.load()) {
+            if (paused.load()) {
+                wake.wait(lock, [&] { return stopped.load() || !paused.load(); });
+                next = steady_clock::now() + interval;
+                continue;
+            }
+            if (wake.wait_until(lock, next) != std::cv_status::timeout) continue;
+            if (stopped.load() || paused.load()) continue;
+            if (!stream.pull(stream.context, scratch, stream.period)) return;
+            next = std::max(next + interval, steady_clock::now());
+        }
+    }
+
+    static bool Start(void *owner, N98AudioStream stream) {
+        auto &self = *static_cast<Speaker *>(owner);
+        if (stream.period != period || stream.channels != 2 || !stream.rate) return false;
+        self.stream = stream;
+        self.stopped = self.paused = self.failed = false;
+        if (!self.Open()) self.failed = true;
+        self.clock = std::thread([&self] { self.Clock(); });
+        return true;
+    }
+
+    static void Stop(void *owner) {
+        auto &self = *static_cast<Speaker *>(owner);
+        {
+            std::lock_guard<std::mutex> lock(self.control);
+            self.stopped = true;
+            self.Close();
+        }
+        self.wake.notify_one();
+        if (self.clock.joinable()) self.clock.join();
+    }
+
+    static void Pause(void *owner, bool paused) {
+        auto &self = *static_cast<Speaker *>(owner);
+        std::lock_guard<std::mutex> lock(self.control);
+        if (self.paused.exchange(paused) == paused) return;
+        if (self.device && !self.failed.load()) {
+            if (paused) {
+                if (AAudioStream_requestPause(self.device) != AAUDIO_OK) self.failed = true;
+                while (!self.failed.load()) {
+                    auto state = AAudioStream_getState(self.device);
+                    if (state == AAUDIO_STREAM_STATE_PAUSED) break;
+                    if (state != AAUDIO_STREAM_STATE_PAUSING ||
+                        AAudioStream_waitForStateChange(self.device, state, nullptr,
+                                                       250000000) != AAUDIO_OK) self.failed = true;
+                }
+            } else if (AAudioStream_requestStart(self.device) != AAUDIO_OK) self.failed = true;
+            if (self.failed.load()) self.Close();
+        }
+        self.wake.notify_one();
+    }
+} speaker;
+} // namespace
+
+N98Media::Outputs N98Media::PlatformOutputs() {
+    return {display, {&speaker, period, buffers, Speaker::Start, Speaker::Stop, Speaker::Pause}};
+}

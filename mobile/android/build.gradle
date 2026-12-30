@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+allprojects {
+    repositories { google(); mavenCentral() }
+}
+rootProject.layout.buildDirectory.set(rootProject.file('../build'))
+subprojects {
+    layout.buildDirectory.set(rootProject.layout.buildDirectory.dir(name))
+}
+tasks.register('clean', Delete) {
+    delete(rootProject.layout.buildDirectory)
+}

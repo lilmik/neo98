@@ -57,7 +57,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h> // strcasecmp
-#if defined(__linux__)
+#if defined(__ANDROID__)
+#include <unistd.h>
+#elif defined(__linux__)
 #include <malloc.h> // malloc_trim
 #endif
 #include "../sdk/lib/neo98_touch_abi.h"
@@ -2167,22 +2169,30 @@ unsigned Application::AllocateThreadIdentity()
 // with every live child, and a loaded state gives such an object back as a
 // block of the allocator, which the end of the process then frees as any.
 #if defined(__linux__)
-static constexpr size_t ProcessBytes = (sizeof(Application) + 4095) & ~size_t(4095);
+#if defined(__ANDROID__)
+// Discard only complete host pages, even on a 16 KiB Android kernel.
+static const size_t ProcessStoragePageBytes = size_t(getpagesize());
+#else
+static constexpr size_t ProcessStoragePageBytes = 4096;
+#endif
+static const size_t ProcessBytes = (sizeof(Application) + ProcessStoragePageBytes - 1) & ~(ProcessStoragePageBytes - 1);
 void *Application::ProcessStorage()
 {
-    return aligned_alloc(4096, ProcessBytes);
+    return aligned_alloc(ProcessStoragePageBytes, ProcessBytes);
 }
 void Application::FreeProcessStorage(void *storage)
 {
     free(storage);
+#if !defined(__ANDROID__)
     // What the process had on the heap of the host is free now but stays
     // with the host process, in pages between blocks that live on. The end
     // of a process is rare and the place to hand them back.
     malloc_trim(0);
+#endif
 }
 void Application::ReturnZeroPages(Application &process)
 {
-    constexpr size_t Page = 4096;
+    const size_t Page = ProcessStoragePageBytes;
     auto *bytes = reinterpret_cast<unsigned char *>(&process);
     const size_t first = (Page - reinterpret_cast<uintptr_t>(bytes) % Page) % Page;
     size_t run = 0;

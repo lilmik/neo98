@@ -1,6 +1,6 @@
 # Neo98 移动界面
 
-这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。当前能实际运行 Windows 程序的平台为 [iOS 和 iPadOS](../ios/README.md)。Android、鸿蒙尚未接入原生运行层。
+这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 当前在模拟器中验证。鸿蒙待接入。
 
 ## 本地验证
 
@@ -49,7 +49,7 @@ ctest --test-dir build/mobile-core --output-on-failure
 
 ## 图形和音频后端
 
-每个平台提供一个 [`N98Media::PlatformOutputs()`](runtime/Outputs.h)，分别选择图形和音频设备。可对照 [Apple 实现](../ios/runtime/AppleMedia.cpp) 和[无图形框架的替代实现](runtime/tests/test_outputs.cpp)。两者用同一个 Windows 运行层。Flutter 仍然接收纹理 ID，Dart 消息通道不传图像或音频数据。
+每个平台提供一个 [`N98Media::PlatformOutputs()`](runtime/Outputs.h)，分别选择图形和音频设备。[Apple 实现](../ios/runtime/AppleMedia.cpp)、[Android 实现](android/native/AndroidMedia.cpp) 和[无图形框架的替代实现](runtime/tests/test_outputs.cpp) 使用同一个 Windows 运行层。Flutter 接收纹理 ID，Dart 消息通道不传图像或音频数据。
 
 ### 图形
 
@@ -75,6 +75,7 @@ ctest --test-dir build/mobile-core --output-on-failure
 | `cancelImport` | 无 | 取消正在恢复的任务，清理未完成的副本 |
 | `remove` | 系统 ID | 只允许移除未运行的副本，返回状态 |
 | `resolution` | `Resolution.key` | 保存下一次启动的桌面尺寸选项 |
+| `cpuMode` | `auto` 或 `reuse` | 仅双引擎宿主支持。关闭 Windows 后切换并返回完整状态。宿主返回 `fallback` 表示设备只能用 REUSE。缺少该字段时隐藏选项 |
 | `resize` | `[width, height]` | 在 Windows 线程调整活动桌面。独占模式下缓存最新尺寸，返回桌面后应用 |
 | `start` | `id`、`width`、`height`、`programs` 和可选的 `program` | 启动系统或返回已有会话，返回状态。`programs` 将程序 ID 映射到 C 盘内的相对路径。宿主校验 `program` 指定的启动程序 |
 | `pause` | bool | 暂停或恢复。宿主另行处理前后台切换 |

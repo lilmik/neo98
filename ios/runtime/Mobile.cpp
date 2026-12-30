@@ -574,7 +574,7 @@ void neo98_flush() {
     Registry::Flush();
 }
 
-#if TARGET_OS_SIMULATOR || defined(NEO98_DEVICE_TESTING)
+#if TARGET_OS_SIMULATOR || defined(NEO98_DEVICE_TESTING) || defined(NEO98_ANDROID_TRIAL)
 int neo98_test_audio() {
     return n98_audio_start() ? int(n98_audio_callbacks()) : -1;
 }

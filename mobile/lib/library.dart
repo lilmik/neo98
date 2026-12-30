@@ -57,6 +57,9 @@ class Library extends StatelessWidget {
             final narrow = box.maxWidth < 610;
             final margin = narrow ? 18.0 : 38.0;
             final cell = (box.maxWidth - margin * 2 - 18) / 2;
+            final title = Text('系统库',
+                style: TextStyle(
+                    fontSize: narrow ? 29 : 34, fontWeight: FontWeight.w700));
             return ListView(
                 padding:
                     EdgeInsets.fromLTRB(margin, narrow ? 16 : 32, margin, 36),
@@ -109,10 +112,17 @@ class Library extends StatelessWidget {
                           ]),
                     )
                   else ...[
-                    Text('系统库',
-                        style: TextStyle(
-                            fontSize: narrow ? 29 : 34,
-                            fontWeight: FontWeight.w700)),
+                    if (model.cpuMode == null)
+                      title
+                    else
+                      Row(children: [
+                        Expanded(child: title),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child: Align(
+                                alignment: Alignment.centerRight,
+                                child: _EnginePicker(model: model))),
+                      ]),
                     const SizedBox(height: 18),
                     DecoratedBox(
                       decoration: BoxDecoration(
@@ -189,10 +199,13 @@ class Library extends StatelessWidget {
                       ),
                     ),
                     if (model.active.isNotEmpty)
-                      const Padding(
-                          padding: EdgeInsets.only(top: 10),
-                          child: Text('关机后可调整分辨率。切换系统请重新打开 Neo98。',
-                              style: TextStyle(color: _muted))),
+                      Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Text(
+                              model.supportsCpuModeSwitch
+                                  ? '关机后可切换引擎及分辨率。切换系统请重新打开 Neo98。'
+                                  : '关机后可调整分辨率。切换系统请重新打开 Neo98。',
+                              style: const TextStyle(color: _muted))),
                   ],
                   if (model.progress != null) ...[
                     const SizedBox(height: 18),
@@ -227,6 +240,58 @@ class Library extends StatelessWidget {
           }),
         ),
       ))),
+    );
+  }
+}
+
+class _EnginePicker extends StatelessWidget {
+  const _EnginePicker({required this.model});
+  final RuntimeModel model;
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = model.cpuMode!;
+    final label = switch (mode) {
+      CpuMode.auto => 'FEX · 自动',
+      CpuMode.reuse => 'REUSE · 兼容',
+      CpuMode.fallback => 'REUSE · 兼容',
+    };
+    final tooltip = model.supportsCpuModeSwitch
+        ? '选择 x86 执行引擎（关机后可切换）'
+        : '此设备仅支持 REUSE 兼容模式';
+    final text = Text(label,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+            color: model.canSetCpuMode ? _teal : _muted,
+            fontWeight: FontWeight.w600));
+    return Semantics(
+      container: true,
+      identifier: 'library.cpuMode',
+      child: model.supportsCpuModeSwitch
+          ? PopupMenuButton<CpuMode>(
+              enabled: model.canSetCpuMode,
+              initialValue: mode,
+              tooltip: tooltip,
+              onSelected: model.setCpuMode,
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: CpuMode.auto, child: Text('自动（FEX）')),
+                PopupMenuItem(value: CpuMode.reuse, child: Text('兼容（REUSE）')),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Flexible(child: text),
+                  const SizedBox(width: 4),
+                  Icon(
+                      model.canSetCpuMode
+                          ? Icons.unfold_more_rounded
+                          : Icons.lock_outline,
+                      color: _muted,
+                      size: 18),
+                ]),
+              ),
+            )
+          : Tooltip(message: tooltip, child: text),
     );
   }
 }

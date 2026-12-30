@@ -381,8 +381,13 @@ class PosixSockets : public NetHost::Sockets
     }
     int AtMark(int id) override
     {
+#if defined(__ANDROID__)
+        int mark = 0;
+        return ioctl(Fd(id), SIOCATMARK, &mark) < 0 ? -Map(errno) : mark;
+#else
         const int r = sockatmark(Fd(id));
         return r < 0 ? -Map(errno) : r;
+#endif
     }
     U Poll(int id) override
     {

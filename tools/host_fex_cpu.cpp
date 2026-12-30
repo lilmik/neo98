@@ -106,6 +106,13 @@ constexpr unsigned MaxCpus = 64;
 std::atomic<FexCpu *> live[MaxCpus];
 thread_local FexCpu *running = nullptr;
 struct sigaction previous_segv, previous_bus;
+#ifdef __ANDROID__
+bool handlers_installed = false;
+// API 28 can use emulated C++ TLS, which may allocate on first access.
+// Identify the executing CPU by native thread ID in the signal handler
+// without touching another thread's TLS or dereferencing its processor.
+std::atomic<pid_t> live_thread[MaxCpus];
+#endif
 
 FEXCore::HostFeatures host_features;
 
@@ -132,13 +139,60 @@ bool Debug()
     return on;
 }
 
-void GlobalInit()
+#ifdef __ANDROID__
+// Decide before selecting any CPU for the guest. A failed capability check
+// leaves the normal mobile interpreter installed, including on 16 KiB hosts.
+bool CheckAndroidFex()
 {
-    static bool done = false;
-    if (done)
-        return;
-    done = true;
-    host_page_bits = __builtin_ctz((unsigned)getpagesize());
+    const unsigned host_page_bytes = getpagesize();
+    // FEXCore's internal thread and guarded allocator use 4 KiB host-page
+    // protection boundaries on Linux. Until those are audited for Bionic's
+    // 16 KiB kernels, refuse the optional backend at creation.
+    if (host_page_bytes != 4096)
+    {
+        fprintf(stderr, "FEXCPU Android requires 4096-byte host pages (got %u)\n", host_page_bytes);
+        return false;
+    }
+    // The Android FEXCore library is built for ARMv8-A with CRC extension.
+    if (!(getauxval(AT_HWCAP) & HWCAP_CRC32))
+    {
+        fprintf(stderr, "FEXCPU Android requires ARMv8 CRC32 instructions\n");
+        return false;
+    }
+    // FEXCore emits to executable anonymous mappings. Check availability
+    // before initialization, where a failed mapping would be fatal.
+    void *jit = mmap(nullptr, host_page_bytes, PROT_READ | PROT_WRITE | PROT_EXEC,
+                     MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (jit == MAP_FAILED)
+    {
+        fprintf(stderr, "FEXCPU Android cannot allocate executable memory\n");
+        return false;
+    }
+    munmap(jit, host_page_bytes);
+    return true;
+}
+
+bool AndroidFexAvailable()
+{
+    static const bool available = CheckAndroidFex();
+    return available;
+}
+#endif
+
+bool GlobalInit()
+{
+    static std::mutex init_mutex;
+    const std::lock_guard lock(init_mutex);
+    static bool attempted = false, initialized = false;
+    if (attempted)
+        return initialized;
+    attempted = true;
+    const unsigned host_page_bytes = getpagesize();
+#ifdef __ANDROID__
+    if (!AndroidFexAvailable()) return false;
+#endif
+    host_page_bits = __builtin_ctz(host_page_bytes);
+    Debug();
     LogMan::Throw::InstallHandler(LogAssert);
     LogMan::Msg::InstallHandler(LogMessage);
     FEXCore::Config::Initialize();
@@ -209,31 +263,47 @@ void GlobalInit()
     struct sigaction action = {};
     action.sa_sigaction = SignalHandler;
     action.sa_flags = SA_SIGINFO;
+#ifdef __ANDROID__
+    // Android's runtime and debugger may already provide a signal stack.
+    action.sa_flags |= SA_ONSTACK;
+#endif
     sigemptyset(&action.sa_mask);
-    sigaction(SIGSEGV, &action, &previous_segv);
-    sigaction(SIGBUS, &action, &previous_bus);
+    if (sigaction(SIGSEGV, &action, &previous_segv))
+        return false;
+    if (sigaction(SIGBUS, &action, &previous_bus))
+    {
+        sigaction(SIGSEGV, &previous_segv, nullptr);
+        return false;
+    }
+#ifdef __ANDROID__
+    handlers_installed = true;
+#endif
+    initialized = true;
+    return initialized;
 }
 
 void Chain(int signal, siginfo_t *info, void *context)
 {
     const struct sigaction &old = signal == SIGBUS ? previous_bus : previous_segv;
-    if (old.sa_flags & SA_SIGINFO)
-    {
-        if (old.sa_sigaction)
-            old.sa_sigaction(signal, info, context);
-        return;
-    }
     if (old.sa_handler == SIG_IGN)
         return;
     if (old.sa_handler && old.sa_handler != SIG_DFL)
     {
-        old.sa_handler(signal);
+        if (old.sa_flags & SA_SIGINFO)
+            old.sa_sigaction(signal, info, context);
+        else
+            old.sa_handler(signal);
         return;
     }
     // Default action: let the fault happen again without a handler.
     struct sigaction reset = {};
     reset.sa_handler = SIG_DFL;
     sigaction(signal, &reset, nullptr);
+#ifdef __ANDROID__
+    // A signal sent to this thread explicitly will not recur by itself.
+    if (info->si_code <= 0)
+        raise(signal);
+#endif
 }
 
 class FexCpu final : public Cpu
@@ -382,6 +452,20 @@ class FexCpu final : public Cpu
 
     FEXCore::Core::CPUState &State() { return thread->CurrentFrame->State; }
     uint64_t HostPageBytes() const { return 1ull << host_page_bits; }
+#ifdef __ANDROID__
+    unsigned live_slot = MaxCpus;
+#endif
+
+    static void SetRunning(FexCpu *cpu)
+    {
+#ifdef __ANDROID__
+        if (running)
+            live_thread[running->live_slot].store(0, std::memory_order_release);
+        if (cpu)
+            live_thread[cpu->live_slot].store(gettid(), std::memory_order_release);
+#endif
+        running = cpu;
+    }
 
     ~FexCpu() override
     {
@@ -389,7 +473,7 @@ class FexCpu final : public Cpu
         {
             unsigned checked_pages = 0;
             for (uint64_t h = 0; h < (WindowBytes >> host_page_bits); ++h)
-                if (checked && checked[h])
+                if (checked && checked != MAP_FAILED && checked[h])
                 {
                     ++checked_pages;
                     fprintf(stderr, "FEXCPU checked host page %08llx\n", (unsigned long long)(h << host_page_bits));
@@ -403,6 +487,10 @@ class FexCpu final : public Cpu
                 fprintf(stderr, "FEXCPU emulated host page %08llx: %llu\n",
                         (unsigned long long)(hot[i].first << host_page_bits), (unsigned long long)hot[i].second);
         }
+#ifdef __ANDROID__
+        if (live_slot < MaxCpus)
+            live_thread[live_slot].store(0, std::memory_order_release);
+#endif
         for (auto &slot : live)
         {
             FexCpu *self = this;
@@ -505,7 +593,8 @@ class FexCpu final : public Cpu
 
     unsigned Open()
     {
-        GlobalInit();
+        if (!GlobalInit())
+            return CpuError::Resource;
         reservation = static_cast<uint8_t *>(mmap(nullptr, ReservationBytes, PROT_NONE,
                                                   MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0));
         if (reservation == MAP_FAILED)
@@ -596,7 +685,8 @@ class FexCpu final : public Cpu
         callret = static_cast<uint8_t *>(mmap(nullptr, callret_bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0));
         if (callret == MAP_FAILED)
             return CpuError::NoMemory;
-        mprotect(callret + HostPageBytes(), FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE, PROT_READ | PROT_WRITE);
+        if (mprotect(callret + HostPageBytes(), FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE, PROT_READ | PROT_WRITE))
+            return CpuError::NoMemory;
         thread->CallRetStackBase = callret + HostPageBytes();
         callret_default = reinterpret_cast<uint64_t>(thread->CallRetStackBase) +
                           FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE / 4;
@@ -621,11 +711,16 @@ class FexCpu final : public Cpu
         memory = direct;
         page_read = read_ok;
         page_write = write_ok;
-        for (auto &slot : live)
+        for (unsigned i = 0; i < MaxCpus; ++i)
         {
             FexCpu *empty = nullptr;
-            if (slot.compare_exchange_strong(empty, this))
+            if (live[i].compare_exchange_strong(empty, this))
+            {
+#ifdef __ANDROID__
+                live_slot = i;
+#endif
                 return CpuError::Ok;
+            }
         }
         return CpuError::Resource;
     }
@@ -1891,7 +1986,7 @@ class FexCpu final : public Cpu
         // Inside a syscall handler of an outer Run the exit mark of that Run
         // must survive this one (0: the outer run goes on).
         const uint8_t outer_exit = thread->CurrentFrame->State.NEO98Exit;
-        running = this;
+        SetRunning(this);
         // A run inside the syscall handler of another processor (the TrueType
         // machine inside a GDI call of a process): the host FPCR carries the
         // x87 rounding of that processor's thread and comes back with it.
@@ -1982,7 +2077,7 @@ class FexCpu final : public Cpu
         until = outer_until;
         if (nested)
             __asm__ volatile("msr fpcr, %0" ::"r"(outer_fpcr));
-        running = outer_running;
+        SetRunning(outer_running);
         cpu_frame->ReturningStackLocation = returning;
         cpu_frame->InSyscallInfo = in_syscall;
         cpu_frame->State.NEO98Exit = outer_exit;
@@ -2134,7 +2229,7 @@ class FexCpu final : public Cpu
         if (until)
             ctx->NEO98SetHookRange(1, 0, 0);
         until = 0;
-        running = nullptr;
+        SetRunning(nullptr);
         in_syscall = false;
         cpu_frame->State.NEO98Exit = 0;
         return frame;
@@ -2151,7 +2246,7 @@ class FexCpu final : public Cpu
         until = frame->until;
         if (until)
             ctx->NEO98SetHookRange(1, until, (uint64_t)until + 1);
-        running = frame->running;
+        SetRunning(frame->running);
         in_syscall = frame->in_syscall;
         cpu_frame->State.NEO98Exit = frame->exit;
         delete frame;
@@ -3007,15 +3102,39 @@ void SignalHandler(int signal, siginfo_t *info, void *context)
 {
     auto *uc = static_cast<ucontext_t *>(context);
     const uint64_t address = reinterpret_cast<uint64_t>(info->si_addr);
-    for (auto &slot : live)
+#ifdef __ANDROID__
+    if (info->si_code <= 0)
     {
-        FexCpu *cpu = slot.load(std::memory_order_acquire);
+        Chain(signal, info, context);
+        return;
+    }
+    const pid_t tid = gettid();
+    bool executing_fex = false;
+#endif
+    for (unsigned i = 0; i < MaxCpus; ++i)
+    {
+#ifdef __ANDROID__
+        // The Android process also runs ART and native UI threads. Only the
+        // FEX processor executing on this thread can own a synchronous guest
+        // fault; never dereference a processor on another host thread.
+        if (live_thread[i].load(std::memory_order_acquire) != tid)
+            continue;
+        executing_fex = true;
+#endif
+        FexCpu *cpu = live[i].load(std::memory_order_acquire);
         if (!cpu || !cpu->reservation)
             continue;
         // The call-return stack ran over one of its ends, which guest code that
         // switches stacks does all the time: start it over in the middle.
         if (cpu->callret && address - reinterpret_cast<uint64_t>(cpu->callret) < cpu->callret_bytes)
         {
+#ifdef __ANDROID__
+            const uint64_t sp = uc->uc_mcontext.regs[25];
+            // Both the JIT and dispatcher access this stack through x25,
+            // with pair loads/stores that can straddle a guard page.
+            if (address + 16 < sp || address > sp + 16)
+                break;
+#endif
 #ifdef __APPLE__
             uc->uc_mcontext->__ss.__x[25] = cpu->callret_default;
 #else
@@ -3030,7 +3149,11 @@ void SignalHandler(int signal, siginfo_t *info, void *context)
             return;
         break;
     }
+#ifdef __ANDROID__
+    if (executing_fex && Debug())
+#else
     if (Debug())
+#endif
         fprintf(stderr, "FEXCPU unhandled signal %d address=%llx pc=%llx\n", signal, (unsigned long long)address,
                 (unsigned long long)FexCpu::PC(uc));
     Chain(signal, info, context);
@@ -3051,7 +3174,39 @@ unsigned CreateFexCpu(Cpu *&cpu)
 
 struct Registration
 {
-    Registration() { RegisterCpuBackend(CpuBackend::Fex, CreateFexCpu); }
+    Registration()
+    {
+#ifdef __ANDROID__
+        // Leave the process on the existing REUSE interpreter if the device
+        // cannot run the Android FEX build. Never switch mid-session.
+        if (!AndroidFexAvailable()) return;
+#endif
+        RegisterCpuBackend(CpuBackend::Fex, CreateFexCpu);
+    }
+#ifdef __ANDROID__
+    ~Registration()
+    {
+        if (!handlers_installed)
+            return;
+        // A JNI library may be unloaded. Restore handlers still owned by
+        // this library before its SignalHandler address becomes invalid.
+        struct sigaction current = {};
+        if (!sigaction(SIGSEGV, nullptr, &current) && (current.sa_flags & SA_SIGINFO) && current.sa_sigaction == SignalHandler)
+            sigaction(SIGSEGV, &previous_segv, nullptr);
+        if (!sigaction(SIGBUS, nullptr, &current) && (current.sa_flags & SA_SIGINFO) && current.sa_sigaction == SignalHandler)
+            sigaction(SIGBUS, &previous_bus, nullptr);
+    }
+#endif
 } registration;
 } // namespace
+#ifdef __ANDROID__
+// Called on Android's main thread only before boot or after the previous
+// worker has joined. The interpreter stays linked for the 16-bit paths.
+bool ConfigureAndroidFex(bool enabled)
+{
+    if (!AndroidFexAvailable()) return false;
+    RegisterCpuBackend(CpuBackend::Fex, enabled ? CreateFexCpu : nullptr);
+    return true;
+}
+#endif
 } // namespace X86

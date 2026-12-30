@@ -1,0 +1,10 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<resources>
+    <style name="Neo98Normal" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+    <style name="Neo98Launch" parent="Neo98Normal">
+        <item name="android:windowBackground">#001D28</item>
+    </style>
+</resources>

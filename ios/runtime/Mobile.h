@@ -2,11 +2,13 @@
 #pragma once
 #include "../../mobile/core/Runtime.h"
 #include "../../mobile/core/Display.h"
+#if defined(__APPLE__)
 #include <TargetConditionals.h>
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
-#if TARGET_OS_SIMULATOR || defined(NEO98_DEVICE_TESTING)
+#if TARGET_OS_SIMULATOR || defined(NEO98_DEVICE_TESTING) || defined(NEO98_ANDROID_TRIAL)
 // Read-only probe of the foreground guest window for the UI test runner.
 const char *neo98_test_window(void);
 int neo98_test_audio(void);
