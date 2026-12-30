@@ -653,7 +653,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (mounted && model.desktop) {
                       model.orient(vertical, window,
-                          landscapeViewport: vertical ? null : area);
+                          desktopViewport: useFullSlot ? area : null);
                     }
                   });
                   return content;

@@ -983,6 +983,48 @@ void main() {
     expect(port.args('start'), hasLength(1));
   });
 
+  testWidgets('portrait fullscreen fits the guest above custom keys',
+      (t) async {
+    const size = Size(800, 1200);
+    final port = await show(t, desktop: true, size: size);
+    final picture = find.byType(Texture);
+    final viewport = find.byKey(const ValueKey('desktop.viewport'));
+    final keys = find.byType(PortraitControls);
+    await t.tap(find.byTooltip('全屏'));
+    await t.pumpAndSettle();
+    expect(port.args('resize').last, [800, 1200]);
+    await port.callback!('frame', {'width': 800, 'height': 1200});
+    await t.pumpAndSettle();
+    expect(t.getRect(picture), Offset.zero & size);
+
+    final resizeCount = port.args('resize').length;
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(keys, findsOneWidget);
+    final availableHeight = size.height - t.getSize(keys).height;
+    final guestHeight = (800 * availableHeight / size.width).round();
+    expect(t.getSize(viewport), Size(size.width, availableHeight));
+    expect(port.args('resize').skip(resizeCount), [
+      [800, guestHeight]
+    ]);
+    await port.callback!('frame', {'width': 800, 'height': guestHeight});
+    await t.pumpAndSettle();
+    expect(t.getRect(picture), t.getRect(viewport));
+
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(keys, findsNothing);
+    expect(port.args('resize').skip(resizeCount), [
+      [800, guestHeight],
+      [800, 1200]
+    ]);
+    await port.callback!('frame', {'width': 800, 'height': 1200});
+    await t.pumpAndSettle();
+    expect(t.getRect(picture), Offset.zero & size);
+    expect(port.args('start'), hasLength(1));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('screen plane fallback keeps the host texture ID', (t) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(

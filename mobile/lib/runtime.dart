@@ -205,34 +205,27 @@ class RuntimeModel extends ChangeNotifier {
   bool get canSetCpuMode => canSetResolution && !busy && supportsCpuModeSwitch;
   bool _fullscreen = false;
   Size _window = Size.zero;
-  Size? _landscapeViewport;
+  Size? _desktopViewport;
 
   Size get desktopSize {
     final normal = resolution.size(panel, portrait: portrait && !benchmark);
-    final viewport = _landscapeViewport;
-    if (!portrait && !benchmark && viewport != null && !viewport.isEmpty) {
-      // Keep the selected pixel density unless a short window would put
-      // Windows below its 480-line minimum. Never stretch a game frame.
-      final ratio = viewport.aspectRatio;
-      final width = math
-          .max(normal.width, (480 * ratio).roundToDouble())
-          .clamp(640.0, 4096.0)
-          .toDouble();
-      return Size(width,
-          (width / ratio).roundToDouble().clamp(480.0, 4096.0).toDouble());
-    }
-    if (!_fullscreen || !portrait || benchmark || _window.isEmpty) {
-      return normal;
-    }
+    if (benchmark || (portrait && !_fullscreen)) return normal;
+    // Use the measured guest slot after keyboard layout. On entry to
+    // portrait fullscreen the first layout has not run yet.
+    final viewport = _desktopViewport ?? (portrait ? _window : Size.zero);
+    if (viewport.isEmpty) return normal;
+    final ratio = viewport.aspectRatio;
     // Fixed modes retain their width. Percentage modes follow the short
     // edge of the panel. Fit the actual app window, including split view.
-    final width = switch (resolution) {
-      Resolution.classic || Resolution.standard => normal.width,
-      _ => resolution.size(panel).shortestSide,
-    };
-    final ratio = _window.aspectRatio;
+    final width = !portrait
+        ? normal.width
+        : switch (resolution) {
+            Resolution.classic || Resolution.standard => normal.width,
+            _ => resolution.size(panel).shortestSide,
+          };
     final w = math
-        .min(width, (4096 * ratio).floorToDouble())
+        .min(math.max(width, (480 * ratio).roundToDouble()),
+            (4096 * ratio).floorToDouble())
         .clamp(640.0, 4096.0)
         .toDouble();
     return Size(w, (w / ratio).roundToDouble().clamp(480.0, 4096.0).toDouble());
@@ -245,16 +238,16 @@ class RuntimeModel extends ChangeNotifier {
     _resizeFrom(before);
   }
 
-  void orient(bool value, Size window, {Size? landscapeViewport}) {
+  void orient(bool value, Size window, {Size? desktopViewport}) {
     if (_disposed ||
         (value == portrait &&
             window == _window &&
-            landscapeViewport == _landscapeViewport)) {
+            desktopViewport == _desktopViewport)) {
       return;
     }
     final before = desktopSize;
     portrait = value;
-    _landscapeViewport = landscapeViewport;
+    _desktopViewport = desktopViewport;
     _window = window;
     _resizeFrom(before);
   }
