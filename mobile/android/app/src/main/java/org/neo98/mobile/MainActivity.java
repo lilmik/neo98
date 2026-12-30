@@ -5,11 +5,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.view.Display;
 import android.view.Surface;
+import android.view.View;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -83,6 +85,14 @@ public final class MainActivity extends FlutterActivity {
     private native boolean nativeFrame(long host, long generation, int width, int height, boolean half);
     private native boolean nativeReady(long host, long generation);
     private native boolean nativeEnd(long host, long generation);
+
+    @Override protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        // Flutter draws focus for its own controls. Android's default highlight
+        // otherwise tints the entire guest and toolbar after a hardware key.
+        View flutterView = findViewById(FLUTTER_VIEW_ID);
+        if (flutterView != null) flutterView.setDefaultFocusHighlightEnabled(false);
+    }
 
     @Override public void configureFlutterEngine(FlutterEngine engine) {
         super.configureFlutterEngine(engine);

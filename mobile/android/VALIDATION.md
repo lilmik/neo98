@@ -54,7 +54,9 @@
 | 共用接口 | 7 项 CTest、57 项 Flutter 测试及静态分析通过。包括无引擎参数的旧宿主、只读回退、双向切换、运行中锁定与窄宽布局 |
 | 输出后端 | 本机验证奇数宽度、带填充行的 BGRA 转 RGBA，模拟音频设备测试验证回调分段、暂停恢复、断开后的静音时钟与停止 |
 | AOT 平板测试包 | 0.1.0（1），本地开发签名，APK Signature Scheme v2 验证通过。只有 ARM64 库，三个 ELF 的各加载段和三个直接映射的 APK 条目均通过 16 KiB 对齐检查，无计时标记或系统包 |
+| 16 KiB 回退 | 独立的 Android 15 ARM64 Google APIs 16 KB Page Size r5 平板，`getconf PAGE_SIZE` 返回 16384。相同的双引擎 AOT 包安装成功，文件选择器导入 1,304,292,309 字节 ZIP，显示只读的 REUSE，进入 Win98。硬件按键事件 7 × 6 = 42，竖屏虚拟键盘 6 × 9 = 54，退到后台再回来后结果保留 |
 | 双引擎切换 | 4 KiB AVD 覆盖更新，系统和软件保留，计时缓存副本为零。在同一个 Neo98 进程内从 FEX 正常关机、切到 REUSE 并开机。暂停时不可切换。重启应用分别保留兼容和自动设置 |
 | AOT 包 MS-DOS | 从 Win98 打开 DOS 窗口，逐键输入 `dir desktop` 并回车，可以读到“游戏”“系统测试”等中文目录。竖屏最大化后转回横屏，窗口位于可见区域 |
+| 键盘与颜色 | 原先发出硬件按键事件后 Android 会给整个 Flutter 视图加浅色高亮，桌面从 `#008080` 变为 `#1F8F8F`。只关闭原生宿主视图的默认高亮后，按键前后桌面 `#008080`、黑边 `#000000`、工具栏 `#0E242B` 均保持一致。硬件按键事件与竖屏软键盘各算出 42。真实蓝牙键盘仍待测试 |
 | Mac 共用代码 | `tools/test_fex_branch_cache.py`、`test_fex_callret_reset.py`、`test_fex_code_placement.py`、`test_fex_data_placement.py` 在 FEX 模式通过 |
 | 待真机 | ARM64 平板上的持续运行、温度及电池、外接键鼠、扬声器与蓝牙音频。Windows 3D 的 Vulkan 加速单独验收 |
