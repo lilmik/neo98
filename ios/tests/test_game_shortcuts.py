@@ -10,6 +10,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from game_shortcuts import add_links, game_link  # noqa: E402
 
 
+def parse_link(data):
+    """Decode the ANSI Shell Link fields generated for these game entries."""
+    header_size, flags = struct.unpack_from('<I16xI', data)
+    if header_size != 76 or flags & 0x80:
+        raise ValueError('Expected an ANSI Shell Link')
+    offset = header_size
+    if flags & 0x01:
+        offset += 2 + struct.unpack_from('<H', data, offset)[0]
+    info_size, _, _, _, base_offset = struct.unpack_from('<IIIII', data, offset)
+    start = offset + base_offset
+    target = data[start:data.index(b'\0', start)].decode('cp1252')
+    offset += info_size
+    fields = {}
+    for bit, name in ((4, 'description'), (8, 'relative'), (16, 'directory'), (32, 'arguments')):
+        if flags & bit:
+            count = struct.unpack_from('<H', data, offset)[0]
+            offset += 2
+            fields[name] = data[offset:offset + count].decode('cp1252')
+            offset += count
+    if data[offset:] != bytes(4):
+        raise ValueError('Expected only an ExtraData terminal block')
+    return target, fields
+
+
 class GameShortcuts(unittest.TestCase):
     def test_dos_entries_use_matching_pifs_and_keep_user_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -58,6 +82,7 @@ class GameShortcuts(unittest.TestCase):
             (desktop / '蜡笔小新.lnk').write_bytes(b'custom')
             add_links(machine)
             self.assertFalse((games / '魔法少年.lnk').exists())
+            self.assertFalse((games / '魔法少年设置.lnk').exists())
             self.assertEqual((desktop / '蜡笔小新.lnk').read_bytes(), b'custom')
             link = games / '三国志英杰传.lnk'
             data = link.read_bytes()
@@ -75,6 +100,32 @@ class GameShortcuts(unittest.TestCase):
             add_links(machine)
             self.assertFalse(link.exists())
             self.assertTrue((games / '魔法少年.lnk').exists())
+
+    def test_elemarts_setup_link_and_existing_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            machine = Path(tmp)
+            games = machine / 'C/WINDOWS/Desktop/游戏'
+            games.mkdir(parents=True)
+            folder = machine / 'D/Elemarts'
+            folder.mkdir(parents=True)
+            for name in ('FT.exe', 'Arts.dat', 'game00.dat', 'game01.dat'):
+                (folder / name).touch()
+            normal = games / '魔法少年.lnk'
+            setup = games / '魔法少年设置.lnk'
+            normal.write_bytes(game_link('Elemarts', 'FT.exe', 0))
+            old_data = normal.read_bytes()
+            add_links(machine)
+            setup_data = setup.read_bytes()
+            self.assertEqual(struct.unpack_from('<I', setup_data, 20)[0], 0x37)
+            self.assertEqual(normal.read_bytes(), old_data)
+            target = r'D:\Elemarts\FT.exe'
+            self.assertEqual(parse_link(old_data), (target, {'description': 'FT.exe', 'directory': r'D:\Elemarts'}))
+            self.assertEqual(parse_link(setup_data), (target, {'description': 'FT.exe', 'directory': r'D:\Elemarts',
+                                                               'arguments': 'setup'}))
+            setup.write_bytes(b'custom setup link')
+            add_links(machine)
+            self.assertEqual(normal.read_bytes(), old_data)
+            self.assertEqual(setup.read_bytes(), b'custom setup link')
 
     def test_group_existing_and_keep_separate_editions(self):
         with tempfile.TemporaryDirectory() as tmp:

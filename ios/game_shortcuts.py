@@ -11,7 +11,7 @@ sys.path[:0] = [str(ROOT / 'tools'), str(ROOT)]
 from build_host_devices import shortcut  # noqa: E402
 
 
-def game_link(folder, program, size, drive='D'):
+def game_link(folder, program, size, drive='D', *, arguments=''):
     # Win98 SHELL32 needs a PIDL to resolve these links across volumes.
     # My Computer, fixed disk, then two ASCII 8.3 entries without aliases.
     items = [b'\x1f\x0f' + bytes.fromhex('e04fd020ea3a6910a2d808002b30309d'),
@@ -19,7 +19,15 @@ def game_link(folder, program, size, drive='D'):
     for name, kind, length, attrs in ((folder, 0x31, 0, 0x8010), (program, 0x32, size, 0x8020)):
         items.append(struct.pack('<HIIH', kind, length, 0, attrs) + name.encode('ascii') + b'\0\0')
     ids = b''.join(struct.pack('<H', len(item) + 2) + item for item in items) + b'\0\0'
-    return shortcut(f'{drive}:\\{folder}\\{program}', f'{drive}:\\{folder}', program, depth=None, item_list=ids)
+    link = shortcut(f'{drive}:\\{folder}\\{program}', f'{drive}:\\{folder}', program, depth=None, item_list=ids)
+    if arguments:
+        # StringData follows the working directory and precedes ExtraData.
+        # Keep the original ANSI Win98 link format and set HasArguments.
+        flags = struct.unpack_from('<I', link, 20)[0] | 0x20
+        data = arguments.encode('cp1252')
+        link = (link[:20] + struct.pack('<I', flags) + link[24:-4]
+                + struct.pack('<H', len(data)) + data + link[-4:])
+    return link
 
 
 def matching_pif(program, path):
@@ -92,6 +100,13 @@ def add_links(machine):
         if folder == 'Elemarts' and not all((target.parent / name).is_file()
                                             for name in ('Arts.dat', 'game00.dat', 'game01.dat')):
             continue
+        if folder == 'Elemarts':
+            setup_title = '魔法少年设置'
+            setup_link = games / (setup_title + '.lnk')
+            if setup_title not in existing and not setup_link.exists() and not setup_link.is_symlink():
+                with setup_link.open('xb') as out:
+                    out.write(game_link(folder, program, target.stat().st_size, drive, arguments='setup'))
+                print(f'{setup_title} → {drive}:\\{folder}\\{program} setup')
         old = '蜡笔小新' if folder == 'CHANGOO' else title
         if title in existing:
             continue

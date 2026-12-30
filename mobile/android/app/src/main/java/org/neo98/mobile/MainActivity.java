@@ -88,6 +88,8 @@ public final class MainActivity extends FlutterActivity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (BuildConfig.NEO98_PHYSICAL_TRIAL)
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // Flutter draws focus for its own controls. Android's default highlight
         // otherwise tints the entire guest and toolbar after a hardware key.
         View flutterView = findViewById(FLUTTER_VIEW_ID);
@@ -202,6 +204,12 @@ public final class MainActivity extends FlutterActivity {
         state.put("halfWidth", status[HALF_WIDTH] != 0);
         state.put("window", "");
         state.put("volume", volume);
+        if (BuildConfig.NEO98_PHYSICAL_TRIAL) {
+            // Match the AVD's 1280 x 800 guest desktop. The actual display
+            // and Flutter surface still use this tablet's native geometry.
+            state.put("panel", Arrays.asList(2560, 1600));
+            state.put("test", Arrays.asList("--test-start", "--test-50"));
+        }
         return state;
     }
 
