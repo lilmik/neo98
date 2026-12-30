@@ -3275,6 +3275,13 @@ int main(int real_argc, char **real_argv)
     auto last_present = std::chrono::steady_clock::now();
     unsigned last_paced_frame = X86::Application::PacedFrameSerial();
 #if defined(__APPLE__) && defined(__aarch64__)
+    bool desktop_presented = false;
+    unsigned desktop_serial = 0;
+    auto desktop_present_at = last_present;
+    const char *reuse_setting = getenv("NEO98_REUSE_DESKTOP");
+    const bool reuse_desktop = reuse_setting && !strcmp(reuse_setting, "1");
+#endif
+#if defined(__APPLE__) && defined(__aarch64__)
     std::chrono::steady_clock::time_point last_flip_at{};
 #endif
     // Hang observation: the guest is considered stuck when it has dispatched no
@@ -6330,7 +6337,16 @@ int main(int real_argc, char **real_argv)
                               phase, x, y, int(ev.tfinger.pressure * 1024), ev.tfinger.timestamp);
                 break;
             }
+#if defined(__APPLE__) && defined(__aarch64__)
+            case SDL_RENDER_TARGETS_RESET:
+            case SDL_RENDER_DEVICE_RESET:
+                desktop_presented = false;
+                break;
+#endif
             case SDL_WINDOWEVENT:
+#if defined(__APPLE__) && defined(__aarch64__)
+                desktop_presented = false;
+#endif
                 if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) host_wheel.Reset();
                 if (ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) User::TouchCancelAll(true);
                 if (ev.window.event == SDL_WINDOWEVENT_LEAVE) host_pointer(false);
@@ -6593,6 +6609,30 @@ int main(int real_argc, char **real_argv)
                 if (!text_view) User::ScreenMode(view_w, view_h, view_depth);
                 follow_canvas(view_w, view_h);
             } else if (!text_view) follow_canvas(frame_w, frame_h);
+#if defined(__APPLE__) && defined(__aarch64__)
+            // Present runs on the guest thread. A static desktop shouldn't wait
+            // for another drawable. USER also bumps FrameSerial for cursor changes.
+            int overlay_w, overlay_h;
+            unsigned overlay_id;
+            const bool desktop = reuse_desktop && pixels && immediate && !seamless && !text_view &&
+                !paced && !canvas_crop && !User::DisplayPower() && !User::ScreenModeActive() &&
+                !User::ExclusiveMode() && !User::Overlay(overlay_w, overlay_h, overlay_id) &&
+                (!state_note.serial || std::chrono::duration<double>(now - state_note.at).count() >= state_note.seconds)
+#ifdef NEO98_WITH_HOST_MEDIA
+                && media.VideoAreas().empty()
+#endif
+                ;
+            const auto serial_now = User::FrameSerial();
+            if (desktop && desktop_presented && serial_now == desktop_serial &&
+                frame_w == texture_w && frame_h == texture_h &&
+                now - desktop_present_at < std::chrono::milliseconds(250)) {
+                pixels = nullptr;
+            } else {
+                desktop_presented = desktop;
+                desktop_serial = serial_now;
+                desktop_present_at = now;
+            }
+#endif
             if (pixels && (frame_w != texture_w || frame_h != texture_h)) {
                 SDL_DestroyTexture(texture);
                 texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, frame_w, frame_h);
