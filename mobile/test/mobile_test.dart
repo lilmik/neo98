@@ -681,14 +681,19 @@ void main() {
     expect(port.args('key'), isEmpty);
     expect(port.args('hardware'), isEmpty);
 
-    await t.tap(find.text('Shift'));
+    final shift = await t.startGesture(t.getCenter(find.text('Shift')));
     await t.tap(find.text('↑'));
+    await shift.up();
     expect(port.args('key'), [
-      [38, 1]
+      [16, 0x100],
+      [16, 0x200]
     ]);
-    expect(port.args('arrow'), hasLength(4));
-    await t.tap(find.text('↑'));
     expect(port.args('arrow').sublist(4), [
+      [38, 1],
+      [38, 0]
+    ]);
+    await t.tap(find.text('↑'));
+    expect(port.args('arrow').sublist(6), [
       [38, 1],
       [38, 0]
     ]);
@@ -751,7 +756,7 @@ void main() {
       'Alt',
       'Del',
       'Shift',
-      ':',
+      ';',
       'Caps',
       'N',
       'Caps',
@@ -762,16 +767,10 @@ void main() {
       await t.pump();
     }
     expect(port.args('key'), [
-      [46, 0x106],
-      [46, 0x200],
-      [186, 0x101],
-      [186, 0x200],
-      [78, 0x101],
-      [78, 0x200],
-      [123, 0x100],
-      [123, 0x200],
-      [13, 0x100],
-      [13, 0x200]
+      for (final vk in [17, 18, 46, 16, 186, 20, 78, 20, 123, 13]) ...[
+        [vk, 0x100],
+        [vk, 0x200],
+      ]
     ]);
     await port.callback!(
         'frame', {'width': 640, 'height': 400, 'halfWidth': true});
@@ -953,7 +952,6 @@ void main() {
     final viewport = find.byKey(const ValueKey('desktop.viewport'));
     final bounds = t.getRect(viewport);
     final toggle = find.byTooltip('系统快捷键');
-    await t.tap(find.text('Shift'));
     await t.tap(toggle);
     await t.pumpAndSettle();
     expect(t.getRect(viewport), bounds);
@@ -1044,9 +1042,10 @@ void main() {
     Finder cap(int vk) => find.bySemanticsIdentifier('desktop.key.$vk');
     final pad = find.byKey(const ValueKey('trackpad'));
     final before = t.getRect(pad);
-    await t.tap(find.text('Ctrl'));
+    final ctrl = await t.startGesture(t.getCenter(find.text('Ctrl')));
     await t.longPress(cap(173));
     expect(port.args('key'), [
+      [17, 0x100],
       [173, 0]
     ]);
     await port.callback!('volume', {'level': 95, 'muted': true});
@@ -1060,13 +1059,16 @@ void main() {
     expect(find.text('100%'), findsOneWidget);
     expect(t.getRect(pad), before);
     await t.tap(find.text('A'));
+    await ctrl.up();
     expect(port.args('key'), [
+      [17, 0x100],
       [173, 0],
       [173, 0],
       [174, 0],
       [175, 0],
-      [65, 0x102],
-      [65, 0x200]
+      [65, 0x100],
+      [65, 0x200],
+      [17, 0x200]
     ]);
     final down = await t.startGesture(t.getCenter(cap(174)));
     await t.pump(const Duration(milliseconds: 750));
@@ -1242,24 +1244,28 @@ void main() {
     ]);
     await esc.up();
     await t.pump();
-    await t.tap(find.text('Alt'));
+    final alt = await t.startGesture(t.getCenter(find.text('Alt')));
     await t.pump();
     await t.tap(find.text('F4'));
     await t.pump();
+    await alt.up();
     await t.tap(find.text('Esc'));
     await t.pump();
     expect(port.args('key'), [
       [27, 0x100],
       [27, 0x200],
-      [115, 0x104],
+      [18, 0x100],
+      [115, 0x100],
       [115, 0x200],
+      [18, 0x200],
       [27, 0x100],
       [27, 0x200],
     ]);
     expect(port.args('hardware'), hasLength(6));
   });
 
-  testWidgets('portrait letter and function keys hold independently and release',
+  testWidgets(
+      'portrait letter and function keys hold independently and release',
       (t) async {
     final port = await show(t, desktop: true, size: const Size(820, 1180));
     final letter = await t.startGesture(t.getCenter(find.text('A')));
@@ -1283,6 +1289,117 @@ void main() {
     expect(port.args('key').sublist(4), [
       [115, 0x100],
       [115, 0x200],
+    ]);
+  });
+
+  testWidgets('portrait modifiers follow contact edges instead of latching',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    await t.tap(find.text('Ctrl'));
+    await t.tap(find.text('Enter'));
+    final ctrl = await t.startGesture(t.getCenter(find.text('Ctrl')));
+    final letter = await t.startGesture(t.getCenter(find.text('C')));
+    await letter.up();
+    await ctrl.up();
+    await t.tap(find.text('Win'));
+    await t.tap(find.text('Caps'));
+    await t.pump();
+    expect(port.args('key'), [
+      [17, 0x100],
+      [17, 0x200],
+      [13, 0x100],
+      [13, 0x200],
+      [17, 0x100],
+      [67, 0x100],
+      [67, 0x200],
+      [17, 0x200],
+      [91, 0x100],
+      [91, 0x200],
+      [20, 0x100],
+      [20, 0x200],
+    ]);
+  });
+
+  testWidgets('portrait navigation keys have no Flutter typematic timer',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final keys = {
+      '⌫': 8,
+      'Ins': 45,
+      'Home': 36,
+      'PgUp': 33,
+      'Del': 46,
+      'End': 35,
+      'PgDn': 34
+    };
+    for (final label in keys.keys) {
+      final finger = await t.startGesture(t.getCenter(find.text(label)));
+      await t.pump(const Duration(seconds: 1));
+      await finger.up();
+    }
+    expect(port.args('key'), [
+      for (final vk in keys.values) ...[
+        [vk, 0x100],
+        [vk, 0x200],
+      ]
+    ]);
+  });
+
+  testWidgets('both portrait Shift keys hold distinct edges and punctuation',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    expect(find.text(';'), findsOneWidget);
+    final left = await t.startGesture(t.getCenter(find.text('Shift')));
+    await t.pump();
+    expect(find.text(':'), findsOneWidget);
+    final right = await t.startGesture(t.getCenter(find.text('⇧')));
+    await t.pump();
+    await left.up();
+    await t.pump();
+    expect(find.text(':'), findsOneWidget);
+    await t.tap(find.text(':'));
+    await right.cancel();
+    await t.pump();
+    expect(find.text(';'), findsOneWidget);
+    expect(find.text(':'), findsNothing);
+    expect(port.args('key'), [
+      [16, 0x100],
+      [161, 0x100],
+      [16, 0x200],
+      [186, 0x100],
+      [186, 0x200],
+      [161, 0x200],
+    ]);
+  });
+
+  testWidgets('portrait keys release on background and keyboard removal',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final shift = await t.startGesture(t.getCenter(find.text('Shift')));
+    final letter = await t.startGesture(t.getCenter(find.text('A')));
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await t.pump();
+    expect(find.text(';'), findsOneWidget);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await shift.up();
+    await letter.up();
+    expect(port.args('key').take(2), [
+      [16, 0x100],
+      [65, 0x100],
+    ]);
+    expect(
+        port.args('key').skip(2),
+        unorderedEquals([
+          [16, 0x200],
+          [65, 0x200],
+        ]));
+    final alt = await t.startGesture(t.getCenter(find.text('Alt')));
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    await alt.up();
+    expect(port.args('key').skip(4), [
+      [18, 0x100],
+      [18, 0x200],
     ]);
   });
 
@@ -1791,7 +1908,8 @@ void main() {
     await mouse.removePointer();
   });
 
-  testWidgets('capture transitions cancel a pending guest long press', (t) async {
+  testWidgets('capture transitions cancel a pending guest long press',
+      (t) async {
     final port = await show(t, desktop: true);
     final center = t.getCenter(find.byType(Texture));
     final pending = await t.startGesture(center);

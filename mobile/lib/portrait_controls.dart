@@ -105,10 +105,9 @@ class PortraitControls extends StatefulWidget {
 }
 
 class _PortraitControlsState extends State<PortraitControls> {
-  int _modifiers = 0;
-  bool _caps = false;
+  final Set<int> _heldShifts = {};
   Timer? _volumeHint;
-  bool get _shift => _modifiers & 1 != 0;
+  bool get _shift => _heldShifts.isNotEmpty;
 
   @override
   void dispose() {
@@ -126,7 +125,6 @@ class _PortraitControlsState extends State<PortraitControls> {
         special: true,
         repeat: vk != 0xad,
         onPress: () {
-          // Mixer buttons neither use nor consume a latched modifier.
           widget.model.key(vk);
           _volumeHint?.cancel();
           setState(() {
@@ -138,59 +136,34 @@ class _PortraitControlsState extends State<PortraitControls> {
       ));
 
   void _shortcut(int vk, int modifiers) {
-    if (_modifiers != 0) setState(() => _modifiers = 0);
     widget.model.key(vk, modifiers);
   }
 
-  // Ordinary keycaps report real contact edges. Modifiers latch, and
-  // arrows already have a dedicated path for simultaneous directions.
-  bool _edgeKey(int vk) =>
-      vk != 16 && vk != 17 && vk != 18 && vk != 20 && vk != 91 &&
-      (vk < 37 || vk > 40);
-
   void _press(int vk) {
-    if (vk == 20) {
-      setState(() => _caps = !_caps);
-      return;
-    }
-    final modifier = switch (vk) { 16 => 1, 17 => 2, 18 => 4, _ => 0 };
-    if (modifier != 0) {
-      setState(() => _modifiers ^= modifier);
-      return;
-    }
-    final upper = _caps && vk >= 65 && vk <= 90;
-    final flags = _modifiers ^ (upper ? 1 : 0);
-    widget.model.key(vk, _edgeKey(vk) ? flags | 0x100 : flags);
-    if (_modifiers != 0) setState(() => _modifiers = 0);
+    widget.model.key(vk, 0x100);
+    if (vk == 16 || vk == 161) setState(() => _heldShifts.add(vk));
+  }
+
+  void _release(int vk, {bool disposing = false}) {
+    widget.model.key(vk, 0x200);
+    if (_heldShifts.remove(vk) && !disposing) setState(() {});
   }
 
   Widget _key(String label, int vk,
       {int units = 10, String? shifted, bool special = false}) {
-    final active = switch (vk) {
-      16 => _shift,
-      17 => _modifiers & 2 != 0,
-      18 => _modifiers & 4 != 0,
-      20 => _caps,
-      _ => false,
-    };
+    final arrow = vk >= 37 && vk <= 40;
     return Expanded(
       flex: units,
       child: _KeyCap(
         label: _shift && shifted != null ? shifted : label,
         id: 'key.$vk',
         primary: vk == 13,
-        active: active,
         special: special,
-        repeat: vk == 8 || vk == 46 || (vk >= 33 && vk <= 36),
         onPress: () => _press(vk),
-        onRelease: _edgeKey(vk) ? () => widget.model.key(vk, 0x200) : null,
-        arrowModel: vk >= 37 && vk <= 40 ? widget.model : null,
+        onRelease: () => _release(vk),
+        onDisposeRelease: () => _release(vk, disposing: true),
+        arrowModel: arrow ? widget.model : null,
         arrowVk: vk,
-        onArrowShortcut: () {
-          if (_modifiers == 0) return false;
-          _press(vk);
-          return true;
-        },
       ),
     );
   }
@@ -252,7 +225,7 @@ class _PortraitControlsState extends State<PortraitControls> {
               _key('.', 190, shifted: '>'),
               _key('/', 191, shifted: '?'),
               _special('↑', 38, arrow),
-              _special('⇧', 16, arrow),
+              _special('⇧', 161, arrow),
             ]),
             _row([
               _special('Ctrl', 17, 16),
@@ -296,7 +269,7 @@ class _PortraitControlsState extends State<PortraitControls> {
     );
     return Column(children: [
       if (widget.shortcuts) SystemShortcuts(onSend: _shortcut),
-      Expanded(child: keyboard),
+      Expanded(key: const ValueKey('portrait.keyboard'), child: keyboard),
     ]);
   }
 }
@@ -313,26 +286,33 @@ class _KeyCap extends StatefulWidget {
       this.primary = false,
       this.repeat = false,
       this.onRelease,
+      this.onDisposeRelease,
       this.arrowModel,
-      this.arrowVk,
-      this.onArrowShortcut});
+      this.arrowVk});
   final String id, label;
   final IconData? icon;
   final String? value;
   final bool active, special, primary, repeat;
   final VoidCallback onPress;
   final VoidCallback? onRelease;
+  final VoidCallback? onDisposeRelease;
   final RuntimeModel? arrowModel;
   final int? arrowVk;
-  final bool Function()? onArrowShortcut;
 
   @override
   State<_KeyCap> createState() => _KeyCapState();
 }
 
-class _KeyCapState extends State<_KeyCap> {
+class _KeyCapState extends State<_KeyCap> with WidgetsBindingObserver {
   int? _finger;
   Timer? _repeat;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
   void _down(PointerDownEvent event) {
     if (_finger != null) return;
     setState(() => _finger = event.pointer);
@@ -347,15 +327,26 @@ class _KeyCapState extends State<_KeyCap> {
 
   void _up(PointerEvent event) {
     if (!mounted || _finger != event.pointer) return;
+    _finish();
+  }
+
+  void _finish() {
+    if (_finger == null) return;
     _repeat?.cancel();
     setState(() => _finger = null);
     widget.onRelease?.call();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _finish();
+  }
+
+  @override
   void dispose() {
     _repeat?.cancel();
-    if (_finger != null && widget.id.startsWith('key.')) widget.onRelease?.call();
+    if (_finger != null) widget.onDisposeRelease?.call();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -399,7 +390,6 @@ class _KeyCapState extends State<_KeyCap> {
         vk: widget.arrowVk!,
         label: widget.label,
         identifier: 'desktop.${widget.id}',
-        onShortcut: widget.onArrowShortcut,
         builder: (pressed) => _face(context, pressed),
       );
     }
@@ -410,6 +400,7 @@ class _KeyCapState extends State<_KeyCap> {
       value: widget.value,
       excludeSemantics: true,
       onTap: () {
+        if (_finger != null) return;
         widget.onPress();
         widget.onRelease?.call();
       },

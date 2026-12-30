@@ -50,6 +50,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             target_link_libraries(test_${test} PRIVATE neo98_mobile_core ZLIB::ZLIB Threads::Threads)
             add_test(NAME ${test} COMMAND test_${test})
         endforeach()
+        target_include_directories(test_dos_touch PRIVATE ../../src)
         target_sources(test_audio PRIVATE ../../src/sound_mixer.cpp)
         # Run the same shared compatibility checks on development hosts.
         # Use synthetic samples so no guest disk or audio device is needed.

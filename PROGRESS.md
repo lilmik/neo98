@@ -1,8 +1,16 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:23（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:31（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 虚拟键盘与实体键盘对照
+
+本机已生成 Android 0.1.3（18）同签名测试包，FEX、Vulkan、16 KB 对齐和版本检查通过。OPPO 仍留给用户使用，未安装第 18 版，未更新 iPad。
+
+- 第 17 版竖屏全键盘单击 Ctrl 时仅锁存下一键，未发送独立按键。现在普通键与修饰键共用实体键盘的布局转换和按键状态。Ctrl 单点发送左 Ctrl 按下、松开，组合时需按住。按键取消或失焦会释放，同一键外接与触屏同时按住时等待最后一方松开。
+- 保留方向键在轮询模式下的最短按压时间、音量、系统快捷栏和输入法辅助栏的单手组合。DOS 识别 Print Screen 和 Pause 时区分小键盘乘号和 Num Lock。没有按游戏名分支。
+- 本机验收通过。Flutter 72/72、静态分析无异常、移动核心 CTest 14/14、实体键盘独立测试通过。逐键对照 US、德语、简中布局，并单独比对 DOS 扫描码与虚拟键映射。下一步待用户允许操作 OPPO 后，在游戏菜单实测 Ctrl 返回、Enter、空格、翻页与方向键。
 
 ## DOS 键盘与关闭快捷键
 

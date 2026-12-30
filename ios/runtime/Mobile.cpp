@@ -21,7 +21,6 @@
 #include "registry_file.h"
 #include "HardwareKeyboard.h"
 #include "../../mobile/core/HeldArrows.h"
-#include "../../mobile/core/DosTouchKeys.h"
 #include "VolumeKeys.h"
 #include "user_settings.h"
 #include <atomic>
@@ -119,24 +118,12 @@ bool dosWindow() {
 // The DOS window consumes PC set-1 scan codes. Use the same HID table and
 // modifier events as the desktop host, including the releases after each tap.
 UsbKeys::Key physicalKey(unsigned vk) {
-    if (vk == 0x5b || vk == 0x5c) return {vk, vk, true};
-    for (unsigned usage = 1; usage < 128; ++usage) {
-        const auto key = UsbKeys::Map(usage, 0x0409, true);
-        if (key.vk == vk) return key;
-    }
-    return {};
+    return HardwareKeyboard::physicalKey(vk);
 }
 // Polling games must see the down state between pumps. Text input and
 // shortcuts still use immediate taps, including at the DOS prompt.
 using GameClock = std::chrono::steady_clock;
 HardwareKeyboard hardware;
-DosTouchKeys dosTouches;
-void sendDosTouch(unsigned vk, bool down) {
-    if (hardware.pressed(vk)) return;
-    const auto key = physicalKey(vk);
-    const unsigned scan = vk == 0xa0 ? 0x2a : vk == 0xa2 ? 0x1d : vk == 0xa4 ? 0x38 : key.scan;
-    guestSession->RawKey(vk, down && vk == 13 ? '\r' : 0, down, scan, key.extended);
-}
 HeldArrows arrows;
 VolumeKeys volumeKeys;
 std::atomic<unsigned> compatibility{7};
@@ -167,6 +154,7 @@ void tapKey(unsigned vk, unsigned character, unsigned modifiers) {
     if (hardware.pressed(0xa0) || hardware.pressed(0xa1)) modifiers &= ~1u;
     if (hardware.pressed(0xa2) || hardware.pressed(0xa3)) modifiers &= ~2u;
     if (hardware.pressed(0xa4) || hardware.pressed(0xa5)) modifiers &= ~4u;
+    if (hardware.pressed(0x5b) || hardware.pressed(0x5c)) modifiers &= ~8u;
     const auto mapped = physicalKey(vk);
     if (modifiers & 1) guestSession->RawKey(0xa0, 0, true, 0x2a);
     if (modifiers & 2) guestSession->RawKey(0xa2, 0, true, 0x1d);
@@ -314,7 +302,7 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     startClock();
     n98_audio_install(outputs.audio);
     volumeKeys = {};
-    dosTouches = {};
+    hardware = {};
 #ifdef NEO98_DEVICE_TESTING
     stage(trial.video);
 #endif
@@ -515,7 +503,7 @@ void neo98_scroll(int vertical, int horizontal) {
 }
 static void sendHardwareKey(UsbKeys::Key key, unsigned character, bool down) {
     if (down && key.vk == gameKey) releaseGameKey();
-    if (arrows.active(key.vk) || dosTouches.held(key.vk)) return;
+    if (arrows.active(key.vk)) return;
     guestSession->RawKey(key.vk, character, down, key.scan, key.extended);
 }
 void neo98_arrow(unsigned vk, int down) {
@@ -529,14 +517,17 @@ void neo98_arrow(unsigned vk, int down) {
         User::ScreenModeActive() || (dosWindow() && app && app->DosVmGraphicsActive()));
     arrows.change(vk, down != 0, polling, GameClock::now(), sendTouchArrow);
 }
-void neo98_hardware_key(unsigned usage, int down) {
+static void keyboardTransition(unsigned usage, int down, bool touch) {
     if (!guestSession) return;
     // iPad supplies physical transitions, not a stream of host repeat
     // events. Use the Win98 keyboard controller even on a fresh profile
     // where no repeat speed has yet been written to the registry.
     if (down) User::SystemSettings().typematic = true;
     hardware.change(usage, down != 0, User::KeyboardLanguage(), User::GetKeyState(0x90) & 1,
-                    User::GetKeyState(0x14) & 1, sendHardwareKey, App::RequestCtrlAltDelete);
+                    User::GetKeyState(0x14) & 1, sendHardwareKey, App::RequestCtrlAltDelete, touch);
+}
+void neo98_hardware_key(unsigned usage, int down) {
+    keyboardTransition(usage, down, false);
 }
 int neo98_text_ready() {
     // Printable text from an IME is posted straight to the control. Hardware
@@ -558,15 +549,14 @@ int neo98_master_muted(void) {
 }
 void neo98_key(unsigned key, unsigned modifiers) {
     if (!guestSession) return;
-    const bool contact = (modifiers & N98TouchDown) != 0;
-    if (modifiers & N98TouchUp) {
-        dosTouches.release(key, sendDosTouch);
+    if (modifiers == N98TouchDown || modifiers == N98TouchUp) {
+        keyboardTransition(HardwareKeyboard::touchUsage(key), modifiers == N98TouchDown, true);
         return;
     }
     modifiers &= 15;
     // Only the explicit close shortcut asks WINOLDAP to close. Physical
     // Alt+F4 and manually composed chords remain DOS keyboard input.
-    if (!contact && key == 0x73 && modifiers == 4 && (compatibility.load() & 4) &&
+    if (key == 0x73 && modifiers == 4 && (compatibility.load() & 4) &&
         dosWindow() && !User::SystemInputThread() && !User::BarModeActive() &&
         !User::PopupActive() && !User::FrameTrackActive()) {
         const auto front = User::GetForegroundWindow();
@@ -594,15 +584,6 @@ void neo98_key(unsigned key, unsigned modifiers) {
     if (key == 9 && (modifiers == 4 || modifiers == 5)) {
         guestSession->RequestTaskSwitch((modifiers & 1) != 0);
         return;
-    }
-    if (contact && !User::SystemInputThread() && dosWindow()) {
-        auto *target = static_cast<App *>(User::InputContext({}));
-        if (target && target->DosVmGraphicsActive()) {
-            if (gameKey == key) releaseGameKey();
-            User::SystemSettings().typematic = true;
-            dosTouches.press(key, modifiers, sendDosTouch);
-            return;
-        }
     }
     // A DOS game polling scan codes can miss a down/up pair delivered in
     // the same frame, just like a DirectDraw game polling DirectInput.
@@ -651,7 +632,6 @@ void neo98_open(const char *path) {
 void neo98_release_input() {
     if (!guestSession) return;
     hardware.release(sendHardwareKey);
-    dosTouches.clear(sendDosTouch);
     arrows.release(sendTouchArrow);
     if (gameKey) releaseGameKey();
     // An exclusive DirectInput mouse consumes the packet before USER.

@@ -349,8 +349,12 @@ bool LaunchOption(const std::string &options, const char *key, std::string &valu
 // key, not the character; the machine's own layout (dosbox_pure_keyboard_layout,
 // the layout of the Windows session) turns it into the character, so a
 // German keyboard types German in DOS.
-unsigned RetroKeyFromScancode(unsigned scan, bool extended)
+unsigned RetroKeyFromScancode(unsigned vk, unsigned scan, bool extended)
 {
+    // Set 1 shares 45 with Num Lock and 37 with keypad multiply. The
+    // Win98 message retains the VK for Pause and the E0 bit for Print.
+    if (scan == 0x45 && vk == 0x13) return RETROK_PAUSE;
+    if (scan == 0x37 && extended) return RETROK_PRINT;
     if (extended)
         switch (scan)
         {
@@ -802,7 +806,7 @@ class Machine
     }
     void Key(unsigned vk, unsigned scan, bool extended, bool down)
     {
-        unsigned key = scan ? RetroKeyFromScancode(scan, extended) : RETROK_UNKNOWN;
+        unsigned key = scan ? RetroKeyFromScancode(vk, scan, extended) : RETROK_UNKNOWN;
         if (key == RETROK_UNKNOWN) key = RetroKey(vk, scan, extended);
         if (key == RETROK_UNKNOWN || state_loading) return;
         std::lock_guard<std::mutex> guard(lock);

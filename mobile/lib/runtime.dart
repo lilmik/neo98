@@ -514,7 +514,7 @@ class RuntimeModel extends ChangeNotifier {
   }
 
   void key(int vk, [int flags = 0]) {
-    if (!paused && stopped.isEmpty) _send('key', [vk, flags]);
+    if (flags == 0x200 || (!paused && stopped.isEmpty)) _send('key', [vk, flags]);
   }
 
   void type(String text) {

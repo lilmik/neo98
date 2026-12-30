@@ -128,6 +128,7 @@ void N98Session::enqueue(int kind, int32_t x, int32_t y, uint32_t flags, std::st
 
 static void submit(N98Session *s, int kind, int32_t x, int32_t y, uint32_t flags, std::string_view text) {
     if (kind < N98SessionPointer || kind > N98SessionArrow) return;
+    if (kind == N98SessionKey && (x < 1 || x > 255)) return;
     if (kind == N98SessionHardware && (x < 0 || x > 255)) return;
     if (kind == N98SessionArrow && (x < 37 || x > 40 || flags > 1)) return;
     {
@@ -208,13 +209,15 @@ bool N98Session::prepareTurn() {
             syncPresentUntil = 0;
         }
         bool interactive = false;
-        std::bitset<260> changed;
+        std::bitset<516> changed;
         while (!events.empty()) {
             const auto &event = events.front();
             // DirectInput polling needs a turn between the edges of one
             // key, but let independent keys in the same chord through.
-            if (event.kind == N98SessionHardware || event.kind == N98SessionArrow) {
-                const auto index = event.kind == N98SessionHardware ? event.x : 256 + event.x - 37;
+            if (event.kind == N98SessionHardware || event.kind == N98SessionArrow ||
+                (event.kind == N98SessionKey && event.physical())) {
+                const auto index = event.kind == N98SessionHardware ? event.x :
+                    event.kind == N98SessionArrow ? 256 + event.x - 37 : 260 + event.x;
                 if (changed[index]) break;
                 changed[index] = true;
             }

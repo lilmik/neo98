@@ -153,7 +153,12 @@ void text() {
     b.send(N98SessionKey, 27, 0, N98TouchUp);
     b.send(N98SessionKey, 115, 0, 4);
     b.step();
-    backend.expect({"key 27 256", "key 27 512", "key 115 4", "pump"});
+    b.step();
+    backend.expect({"key 27 256", "pump", "key 27 512", "key 115 4", "pump"});
+    for (int key : {17, 13}) b.send(N98SessionKey, key, 0, N98TouchDown);
+    for (int key : {13, 17}) b.send(N98SessionKey, key, 0, N98TouchUp);
+    b.step(); b.step();
+    backend.expect({"key 17 256", "key 13 256", "pump", "key 13 512", "key 17 512", "pump"});
     b.send(N98SessionKey, 46, 0, 6);
     b.send(N98SessionKey, 9, 0, 4);
     b.send(N98SessionKey, 9, 0, 5);
