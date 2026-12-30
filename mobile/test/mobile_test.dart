@@ -762,11 +762,16 @@ void main() {
       await t.pump();
     }
     expect(port.args('key'), [
-      [46, 6],
-      [186, 1],
-      [78, 1],
-      [123, 0],
-      [13, 0]
+      [46, 0x106],
+      [46, 0x200],
+      [186, 0x101],
+      [186, 0x200],
+      [78, 0x101],
+      [78, 0x200],
+      [123, 0x100],
+      [123, 0x200],
+      [13, 0x100],
+      [13, 0x200]
     ]);
     await port.callback!(
         'frame', {'width': 640, 'height': 400, 'halfWidth': true});
@@ -937,7 +942,7 @@ void main() {
     ]);
     await t.tap(find.text('Enter'));
     await t.pumpAndSettle();
-    expect(port.args('key').last, [13, 0]);
+    expect(port.args('key').last, [13, 0x200]);
     expect(t.getRect(pad), initial);
   });
 
@@ -978,7 +983,8 @@ void main() {
     }
     expect(port.args('key'), [
       [46, 6],
-      [65, 0],
+      [65, 0x100],
+      [65, 0x200],
       [91, 0],
       [9, 4],
       [27, 2],
@@ -991,7 +997,7 @@ void main() {
     await t.pump();
     await t.sendKeyEvent(LogicalKeyboardKey.enter);
     await t.pumpAndSettle();
-    expect(port.args('key'), hasLength(9));
+    expect(port.args('key'), hasLength(10));
     expect(port.args('hardware'), [
       [40, 1],
       [40, 0]
@@ -1059,7 +1065,8 @@ void main() {
       [173, 0],
       [174, 0],
       [175, 0],
-      [65, 2]
+      [65, 0x102],
+      [65, 0x200]
     ]);
     final down = await t.startGesture(t.getCenter(cap(174)));
     await t.pump(const Duration(milliseconds: 750));
@@ -1205,6 +1212,78 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     expect(port.args('hardware'), hasLength(11));
+  });
+
+  testWidgets('Escape and Alt+F4 reach the guest without stuck modifiers',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+
+    await t.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    expect(port.args('hardware'), [
+      [0x29, 1],
+    ]);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.f4);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.f4);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    expect(port.args('hardware'), [
+      [0x29, 1],
+      [0x29, 0],
+      [0xe2, 1],
+      [0x3d, 1],
+      [0x3d, 0],
+      [0xe2, 0],
+    ]);
+
+    final esc = await t.startGesture(t.getCenter(find.text('Esc')));
+    expect(port.args('key'), [
+      [27, 0x100],
+    ]);
+    await esc.up();
+    await t.pump();
+    await t.tap(find.text('Alt'));
+    await t.pump();
+    await t.tap(find.text('F4'));
+    await t.pump();
+    await t.tap(find.text('Esc'));
+    await t.pump();
+    expect(port.args('key'), [
+      [27, 0x100],
+      [27, 0x200],
+      [115, 0x104],
+      [115, 0x200],
+      [27, 0x100],
+      [27, 0x200],
+    ]);
+    expect(port.args('hardware'), hasLength(6));
+  });
+
+  testWidgets('portrait letter and function keys hold independently and release',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final letter = await t.startGesture(t.getCenter(find.text('A')));
+    final function = await t.startGesture(t.getCenter(find.text('F4')));
+    await t.pump(const Duration(seconds: 1));
+    expect(port.args('key'), [
+      [65, 0x100],
+      [115, 0x100],
+    ]);
+    await letter.up();
+    await function.cancel();
+    await t.pump();
+    expect(port.args('key'), [
+      [65, 0x100],
+      [115, 0x100],
+      [65, 0x200],
+      [115, 0x200],
+    ]);
+    await t.tap(find.text('F4'));
+    await t.pump();
+    expect(port.args('key').sublist(4), [
+      [115, 0x100],
+      [115, 0x200],
+    ]);
   });
 
   testWidgets(

@@ -16,6 +16,7 @@
 // the machine. The runner thread of this file does exactly that and nothing
 // else. Everything the guest touches is a copy behind a mutex.
 #include "host_dos_vm.h"
+#include "dos_key_batch.h"
 #include "../src/win98_ansi.h"
 #include "../src/sound_synth.h"
 #include "../src/sound.h"
@@ -1872,7 +1873,7 @@ class Machine
             std::vector<KeyEvent> pending;
             {
                 std::lock_guard<std::mutex> guard(lock);
-                const size_t take = keys.size() < KeyEventsPerFrame ? keys.size() : KeyEventsPerFrame;
+                const size_t take = DosKeyBatch::count(keys, KeyEventsPerFrame, !text_columns && !text_rows);
                 pending.assign(keys.begin(), keys.begin() + (long)take);
                 keys.erase(keys.begin(), keys.begin() + (long)take);
             }

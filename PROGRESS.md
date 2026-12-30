@@ -1,8 +1,16 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:12（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:23（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
-**平板 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+**公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## DOS 键盘与关闭快捷键
+
+OPPO 已用原签名原位升级到本机测试版 0.1.3（17），保留两套系统和存档，已交还用户。没有更新 iPad 或 Mac 安装。CPU-Z 工作继续暂停。
+
+- 竖屏键盘普通按键发送触摸按下和抬起，DOS 图形程序按实际触摸时长接收扫描码。独立跟踪多键及修饰键，取消触摸或失焦后释放。共用 DOS 后端将同一键的相反边沿分到不同帧，文本模式保持原批处理。
+- 开启「全屏 Alt+F4 → 请求关闭窗口」时，快捷栏 Alt+F4 对前台 DOS 窗口投递 WM_CLOSE，沿用 DOS 程序和 PIF 原有的确认逻辑。手动组合与实体键盘沿用原输入路径。未增加游戏名判断或强制终止。
+- Flutter 全部 68 项、C++ CTest 14 项及静态分析通过，正式签名、FEX、Vulkan 与 16 KiB 对齐检查通过。OPPO《轩辕剑外传》能用 Enter 打开读档页，方向键可切换槽位。因用户接手，游戏内 Esc 和 Alt+F4 确认框尚未独立复核。等待用户反馈，暂不继续操作设备。
 
 ## CPU-Z 连续跑分（已暂停）
 

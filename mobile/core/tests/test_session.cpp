@@ -149,6 +149,11 @@ void text() {
     assert(backend.textChecks == 3);
 
     backend.textReady = false;
+    b.send(N98SessionKey, 27, 0, N98TouchDown);
+    b.send(N98SessionKey, 27, 0, N98TouchUp);
+    b.send(N98SessionKey, 115, 0, 4);
+    b.step();
+    backend.expect({"key 27 256", "key 27 512", "key 115 4", "pump"});
     b.send(N98SessionKey, 46, 0, 6);
     b.send(N98SessionKey, 9, 0, 4);
     b.send(N98SessionKey, 9, 0, 5);

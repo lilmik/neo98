@@ -87,6 +87,9 @@ int main() {
     assert(!send("resize", {640, 479}) && send("resize", {820, 615}));
     assert(queue.kind == N98SessionResize);
     assert(send("key", {13, 16}) && queue.kind == N98SessionKey && !queue.flags);
+    assert(send("key", {27, N98TouchDown}) && queue.flags == N98TouchDown);
+    assert(send("key", {27, N98TouchUp}) && queue.flags == N98TouchUp);
+    assert(send("key", {115, N98TouchDown | 4}) && queue.flags == (N98TouchDown | 4));
     assert(!send("key", {0, 0}) && !send("key", {256, 0}) && !send("unknown", {1, 1}));
     assert(n98_host_frame(host, 820, 615, false, nullptr));
     assert(!n98_host_frame(host, 820, 615, false, nullptr));

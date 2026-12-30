@@ -44,7 +44,7 @@ set_target_properties(neo98_mobile_video PROPERTIES POSITION_INDEPENDENT_CODE ON
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(CTest)
     if(BUILD_TESTING)
-        foreach(test audio display display_frame elemental_shortcut held_arrows host input package session)
+        foreach(test audio display display_frame dos_touch elemental_shortcut held_arrows host input package session)
             add_executable(test_${test} tests/test_${test}.cpp)
             target_compile_options(test_${test} PRIVATE -UNDEBUG)
             target_link_libraries(test_${test} PRIVATE neo98_mobile_core ZLIB::ZLIB Threads::Threads)

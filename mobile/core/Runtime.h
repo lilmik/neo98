@@ -35,6 +35,9 @@ int neo98_text_ready(void);
 int neo98_master_volume(void);
 int neo98_master_muted(void);
 // Modifiers: 1 Shift, 2 Ctrl, 4 Alt, 8 Windows.
+// Low nibble: modifiers. Touch edges preserve the actual time between
+// pointer down and pointer up. Shortcuts and IME commits remain atomic.
+enum { N98TouchDown = 0x100, N98TouchUp = 0x200 };
 void neo98_key(unsigned key, unsigned modifiers);
 void neo98_game_key(unsigned key);
 void neo98_text(const char *utf8);

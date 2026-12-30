@@ -25,7 +25,8 @@ struct Input {
 
     bool physical() const {
         return kind == N98SessionPointer || kind == N98SessionTrackpad ||
-               kind == N98SessionScroll || kind == N98SessionHardware || kind == N98SessionArrow;
+               kind == N98SessionScroll || kind == N98SessionHardware || kind == N98SessionArrow ||
+               (kind == N98SessionKey && (flags & (N98TouchDown | N98TouchUp)));
     }
     bool volumeKey() const {
         return kind == N98SessionKey && x >= 0xad && x <= 0xaf && !flags;
@@ -33,6 +34,7 @@ struct Input {
     bool needsTextQueue() const {
         if (kind != N98SessionKey) return kind == N98SessionText;
         // Keep system shortcuts available even when a game stops reading text.
+        if (physical() || (x == 0x73 && flags == 4)) return false;
         return !((x == 46 && flags == 6) || (x == 9 && (flags == 4 || flags == 5)) ||
                  (x == 27 && flags == 2) || ((x == 0x5b || x == 0x5c) && !flags) || volumeKey());
     }

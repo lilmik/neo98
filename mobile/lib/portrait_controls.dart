@@ -142,6 +142,12 @@ class _PortraitControlsState extends State<PortraitControls> {
     widget.model.key(vk, modifiers);
   }
 
+  // Ordinary keycaps report real contact edges. Modifiers latch, and
+  // arrows already have a dedicated path for simultaneous directions.
+  bool _edgeKey(int vk) =>
+      vk != 16 && vk != 17 && vk != 18 && vk != 20 && vk != 91 &&
+      (vk < 37 || vk > 40);
+
   void _press(int vk) {
     if (vk == 20) {
       setState(() => _caps = !_caps);
@@ -153,7 +159,8 @@ class _PortraitControlsState extends State<PortraitControls> {
       return;
     }
     final upper = _caps && vk >= 65 && vk <= 90;
-    widget.model.key(vk, _modifiers ^ (upper ? 1 : 0));
+    final flags = _modifiers ^ (upper ? 1 : 0);
+    widget.model.key(vk, _edgeKey(vk) ? flags | 0x100 : flags);
     if (_modifiers != 0) setState(() => _modifiers = 0);
   }
 
@@ -176,6 +183,7 @@ class _PortraitControlsState extends State<PortraitControls> {
         special: special,
         repeat: vk == 8 || vk == 46 || (vk >= 33 && vk <= 36),
         onPress: () => _press(vk),
+        onRelease: _edgeKey(vk) ? () => widget.model.key(vk, 0x200) : null,
         arrowModel: vk >= 37 && vk <= 40 ? widget.model : null,
         arrowVk: vk,
         onArrowShortcut: () {
@@ -347,6 +355,7 @@ class _KeyCapState extends State<_KeyCap> {
   @override
   void dispose() {
     _repeat?.cancel();
+    if (_finger != null && widget.id.startsWith('key.')) widget.onRelease?.call();
     super.dispose();
   }
 

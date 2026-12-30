@@ -168,6 +168,7 @@ bool n98_host_input(const N98Host *h, N98Session *session, const char *method,
                             (x == 13 || x == 27 || (x >= 37 && x <= 40));
         kind = direct ? N98SessionGameKey : N98SessionKey;
         flags = uint32_t(y & 15);
+        if ((y & ~15) == N98TouchDown || y == N98TouchUp) flags = uint32_t(y);
     } else return false;
     n98_session_send(session, kind, clamp32(x), clamp32(y), flags, nullptr);
     return true;
