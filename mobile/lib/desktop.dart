@@ -602,6 +602,31 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         ]));
   }
 
+  // Let a tall system keyboard displace the accessory rows, never the
+  // monitor or its toolbar. The IME owns the space below the bottom inset.
+  Widget _portraitIme(double inset, bool blocked) {
+    const keyRowHeight = kMinInteractiveDimension + 6; // vertical padding
+    return LayoutBuilder(builder: (context, area) {
+      final room = math.max(0.0, area.maxHeight - inset);
+      return Align(
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          height: room,
+          child: Column(children: [
+            if (_shortcuts &&
+                !blocked &&
+                room >= SystemShortcuts.barHeight + keyRowHeight)
+              SystemShortcuts(onSend: _shortcut),
+            if (room >= keyRowHeight)
+              Expanded(
+                  child:
+                      Align(alignment: Alignment.bottomCenter, child: _keys())),
+          ]),
+        ),
+      );
+    });
+  }
+
   Widget _keys() {
     Widget key(String name, VoidCallback press, [bool? on]) => Padding(
           padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -703,6 +728,14 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     final blocked = model.paused || !model.ready || model.stopped.isNotEmpty;
     final portrait =
         !_full && MediaQuery.orientationOf(context) == Orientation.portrait;
+    // Keep the portrait monitor on the same grid during the entire IME
+    // animation. SafeArea reserves the navigation inset even with the IME up.
+    final imeInset = portrait && _keyboard
+        ? math.max(
+            0.0,
+            MediaQuery.viewInsetsOf(context).bottom -
+                MediaQuery.viewPaddingOf(context).bottom)
+        : 0.0;
     // The selected desktop defines the monitor. Games may switch scanout
     // modes, but that must never resize the toolbar, keys or trackpad.
     final output = model.desktopSize;
@@ -712,13 +745,15 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
           backgroundColor: _bar,
+          resizeToAvoidBottomInset: !portrait,
           body: SafeArea(
+              maintainBottomViewPadding: portrait,
               top: !_full,
               bottom: !_full,
               left: !_full,
               right: !_full,
               child: LayoutBuilder(builder: (context, box) {
-                final controls = portrait && !_keyboard && box.maxHeight > 260;
+                final controls = portrait && box.maxHeight > 260;
                 final screen = Stack(fit: StackFit.expand, children: [
                   const ColoredBox(color: Colors.black),
                   if (model.texture >= 0 && !model.frame.isEmpty)
@@ -788,7 +823,9 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                           !controls &&
                           box.maxHeight > 190)
                         SystemShortcuts(onSend: _shortcut),
-                      if (_keyboard)
+                      if (_keyboard && controls)
+                        Expanded(child: _portraitIme(imeInset, blocked))
+                      else if (_keyboard)
                         _keys()
                       else if (controls)
                         Expanded(

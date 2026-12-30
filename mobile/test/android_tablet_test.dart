@@ -207,4 +207,86 @@ void main() {
     variant:
         const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
   );
+
+  testWidgets(
+    'Android portrait native keyboard preserves desktop layout and restores controls',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(800, 1280);
+      t.view.viewPadding = const FakeViewPadding(bottom: 16);
+      addTearDown(t.view.resetViewPadding);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetViewInsets);
+
+      final port = TabletPort();
+      await t.pumpWidget(Neo98App(model: RuntimeModel(port)));
+      await t.pumpAndSettle();
+      await t.tap(find.text('启动 Windows'));
+      await t.pumpAndSettle();
+      await port.callback!('frame', {'width': 1280, 'height': 800});
+      await t.pumpAndSettle();
+
+      final toolbar = find.byTooltip('键盘');
+      final viewport = find.byKey(const ValueKey('desktop.viewport'));
+      final texture = find.byType(Texture);
+      final pad = find.byKey(const ValueKey('trackpad'));
+      expect(pad, findsOneWidget);
+      final toolbarRect = t.getRect(toolbar);
+      final viewportRect = t.getRect(viewport);
+      final textureRect = t.getRect(texture);
+
+      await t.tap(toolbar);
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      expect(pad, findsNothing);
+      expect(find.text('Esc'), findsOneWidget);
+
+      // An actual IME can report changing inset values while animating. These
+      // must not move or resize the guest viewport or the persistent toolbar.
+      for (final inset in <double>[0, 150, 360, 0]) {
+        t.view.viewInsets = FakeViewPadding(bottom: inset);
+        await t.pumpAndSettle();
+        expect(t.getRect(toolbar), toolbarRect);
+        expect(t.getRect(find.text('Esc')).bottom,
+            lessThanOrEqualTo(1280 - inset));
+        expect(find.text('Ctrl+Alt+Del'), findsOneWidget);
+        expect(t.getRect(viewport), viewportRect);
+        expect(t.getRect(texture), textureRect);
+        expect(t.takeException(), isNull);
+      }
+
+      final escKey = find.text('Esc');
+      final keyboardRect = t.getRect(escKey);
+      expect(keyboardRect.width, greaterThan(0));
+      await t.tap(escKey);
+      await t.pump();
+      expect(port.args('key').last, [27, 0]);
+
+      // A tall IME leaves the toolbar reachable and hides the auxiliary rows.
+      t.view.viewInsets = const FakeViewPadding(bottom: 620);
+      await t.pumpAndSettle();
+      expect(t.getRect(toolbar), toolbarRect);
+      expect(t.getRect(toolbar).bottom, lessThanOrEqualTo(1280 - 620));
+      expect(t.getRect(texture), textureRect);
+      expect(find.text('Ctrl+Alt+Del'), findsNothing);
+      expect(escKey, findsNothing);
+      expect(t.takeException(), isNull);
+      await t.tap(toolbar);
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(pad, findsOneWidget);
+
+      t.view.viewInsets = FakeViewPadding.zero;
+      await t.pumpAndSettle();
+      expect(t.getRect(toolbar), toolbarRect);
+      expect(t.getRect(viewport), viewportRect);
+      expect(t.getRect(texture), textureRect);
+      expect(find.byType(Texture), findsOneWidget);
+      expect(find.byKey(const ValueKey('trackpad')), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+    variant:
+        const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
+  );
 }

@@ -17,6 +17,7 @@ class SystemShortcuts extends StatelessWidget {
   const SystemShortcuts({super.key, required this.onSend});
   final void Function(int key, int modifiers) onSend;
 
+  static const double barHeight = 62;
   static const _items = [
     ('Ctrl+Alt+Del', '关闭程序', 46, 6),
     ('Alt+Tab', '切换窗口', 9, 4),
@@ -71,7 +72,7 @@ class SystemShortcuts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        height: 62,
+        height: barHeight,
         child: LayoutBuilder(builder: (context, box) {
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,

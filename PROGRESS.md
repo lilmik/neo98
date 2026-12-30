@@ -1,8 +1,15 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:56（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:59（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 系统输入法切换布局
+
+OPPO 已同签名从第 22 版原位更新到第 23 版，已打开 Neo98 交由用户测试。后续修复按用户安排直接更新 OPPO，打开应用后交给用户自行体验。
+
+- 平板竖屏时按完整安全区计算 Win98 显示区，保持工具栏和画面位置不变。系统输入法弹出时只调整下方辅助行，空间不足先隐藏快捷键栏，再隐藏输入辅助键。横屏沿用原布局。
+- Flutter 82/82、静态分析通过。模拟键盘高度 0、150、360、620 逻辑像素，核对画面、工具栏位置、Esc 和触控板恢复。FEX、Vulkan、16 KB 对齐和签名检查通过。实际输入法动画待用户体验。
 
 ## 快捷键栏默认展开
 
