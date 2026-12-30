@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'runtime.dart';
+import 'touch_wheel.dart';
 
 const _ink = Color(0xff0e242b);
 const _accent = Color(0xff84e5d4);
@@ -666,6 +667,7 @@ class _Trackpad extends StatefulWidget {
 
 class _TrackpadState extends State<_Trackpad> {
   int _held = 0, _pulse = 0;
+  final _touches = TouchWheel();
   int? _finger;
   Offset _fraction = Offset.zero;
   Offset _start = Offset.zero;
@@ -711,14 +713,23 @@ class _TrackpadState extends State<_Trackpad> {
   }
 
   void _begin(PointerDownEvent event) {
-    if (_finger != null) return;
+    if (!_touches.down(event)) {
+      _finger = null;
+      _fraction = Offset.zero;
+      return;
+    }
     _finger = event.pointer;
     _start = event.localPosition;
     _moved = _held != 0;
   }
 
   void _move(PointerMoveEvent event) {
-    if (!mounted || _finger != event.pointer) return;
+    if (!mounted) return;
+    if (_finger != event.pointer) {
+      final units = _touches.move(event);
+      if (units != 0) widget.model.scroll(units, 0, fromTouch: true);
+      return;
+    }
     if (!_moved && (event.localPosition - _start).distance > 3) _moved = true;
     final delta = event.localDelta;
     final gain = (1.0 + math.min(2.5, delta.distance * .18)) *
@@ -730,7 +741,9 @@ class _TrackpadState extends State<_Trackpad> {
   }
 
   void _end(PointerEvent event) {
-    if (!mounted || _finger != event.pointer) return;
+    if (!mounted || !_touches.up(event.pointer) || _finger != event.pointer) {
+      return;
+    }
     _finger = null;
     if (!_moved && event is PointerUpEvent && _held == 0) _tap(1);
   }

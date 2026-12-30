@@ -555,8 +555,15 @@ class RuntimeModel extends ChangeNotifier {
     _send('arrow', [vk, down ? 1 : 0]);
   }
 
-  void scroll(int vertical, int horizontal) {
-    if (!ready || paused || pointerLocked || stopped.isNotEmpty) return;
+  void scroll(int vertical, int horizontal, {bool fromTouch = false}) {
+    // Under pointer lock the native host already forwards physical wheels.
+    // Direct two-finger gestures are produced only by Flutter.
+    if (!ready ||
+        paused ||
+        (pointerLocked && !fromTouch) ||
+        stopped.isNotEmpty) {
+      return;
+    }
     _send('scroll', [vertical, horizontal]);
   }
 

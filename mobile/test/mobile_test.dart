@@ -812,6 +812,53 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  for (final locked in [false, true]) {
+    testWidgets(
+        'trackpad two-finger wheel suppresses motion and taps until both fingers lift '
+        '(locked=$locked)', (t) async {
+      final port = await show(t, desktop: true, size: const Size(820, 1180));
+      if (locked) {
+        await port.callback!('capture', {'enabled': true, 'locked': true});
+        await t.pumpAndSettle();
+      }
+      final center = t.getCenter(find.byKey(const ValueKey('trackpad')));
+      final first = await t.startGesture(center - const Offset(30, 0));
+      final second = await t.startGesture(center + const Offset(30, 0));
+      Future<void> slide(double dy) async {
+        await first.moveBy(Offset(0, dy));
+        await second.moveBy(Offset(0, dy));
+        await t.pump();
+      }
+
+      await slide(-20);
+      await slide(-15);
+      expect(port.args('scroll'), isEmpty);
+      await slide(-1);
+      expect(port.args('scroll'), [
+        [-120, 0]
+      ]);
+      await slide(36);
+      await second.up();
+      await first.moveBy(const Offset(20, 40));
+      await first.up();
+      await t.pump(const Duration(milliseconds: 100));
+      expect(port.args('scroll'), [
+        [-120, 0],
+        [120, 0]
+      ]);
+      expect(port.args('pointer'), isEmpty);
+      expect(port.args('trackpad'), isEmpty);
+
+      final finger = await t.startGesture(center);
+      await finger.moveBy(const Offset(20, 0));
+      await finger.up();
+      await t.pump(const Duration(milliseconds: 100));
+      expect(port.args('trackpad'), [
+        [greaterThan(0), 0, 0]
+      ]);
+    });
+  }
+
   testWidgets('a narrow window and rotation keep the same live texture',
       (t) async {
     final port = await show(t, desktop: true, size: const Size(375, 667));
@@ -2207,6 +2254,104 @@ void main() {
     await finger.up();
     await t.pump(const Duration(milliseconds: 550));
     expect(port.args('pointer'), hasLength(n));
+  });
+
+  for (final fullscreen in [false, true]) {
+    testWidgets(
+        'Win98 two-finger wheel accumulates 36 logical pixels per tick '
+        '(fullscreen=$fullscreen)', (t) async {
+      final port = await show(t, desktop: true);
+      if (fullscreen) {
+        await t.tap(find.byTooltip('全屏'));
+        await t.pumpAndSettle();
+        expect(find.byTooltip('退出全屏'), findsOneWidget);
+      }
+      final screen = find.byType(Texture);
+      final rect = t.getRect(screen);
+      final first = await t.startGesture(rect.center - const Offset(60, 0));
+      final second = await t.startGesture(rect.center + const Offset(60, 0));
+      Future<void> slide(double dy) async {
+        await first.moveBy(Offset(0, dy));
+        await second.moveBy(Offset(0, dy));
+        await t.pump();
+      }
+
+      await slide(-15);
+      await slide(-20);
+      expect(port.args('scroll'), isEmpty);
+      await slide(-1);
+      expect(port.args('scroll'), [
+        [-120, 0]
+      ]);
+      await slide(-44);
+      expect(port.args('scroll'), hasLength(2));
+      await slide(-28);
+      await slide(36);
+      await first.up();
+      await second.moveBy(const Offset(0, 90));
+      await t.pump(const Duration(seconds: 1));
+      await second.up();
+      await t.pumpAndSettle();
+      expect(port.args('scroll'), [
+        [-120, 0],
+        [-120, 0],
+        [-120, 0],
+        [120, 0]
+      ]);
+      expect(port.args('pointer').cast<List>().map((e) => e.last),
+          everyElement(0));
+      expect(t.getRect(screen), rect);
+    });
+  }
+
+  testWidgets(
+      'Win98 pinch and horizontal swipe keep the screen fixed without scrolling',
+      (t) async {
+    final port = await show(t, desktop: true);
+    final screen = find.byType(Texture);
+    final rect = t.getRect(screen);
+    for (final pinch in [true, false]) {
+      final first = await t.startGesture(rect.center - const Offset(60, 0));
+      final second = await t.startGesture(rect.center + const Offset(60, 0));
+      await first.moveBy(pinch ? const Offset(-90, -80) : const Offset(90, 40));
+      await second.moveBy(pinch ? const Offset(90, 80) : const Offset(90, 40));
+      await t.pump();
+      expect(t.getRect(screen), rect);
+      await first.up();
+      await second.up();
+      await t.pumpAndSettle();
+      expect(t.getRect(screen), rect);
+      expect(port.args('scroll'), isEmpty);
+      expect(port.args('pointer').cast<List>().map((e) => e.last),
+          everyElement(0));
+    }
+  });
+
+  testWidgets('a third finger blocks the Win98 wheel until all fingers lift',
+      (t) async {
+    final port = await show(t, desktop: true);
+    final center = t.getCenter(find.byType(Texture));
+    for (final interrupt in [true, false]) {
+      final first = await t.startGesture(center - const Offset(60, 0));
+      final second = await t.startGesture(center + const Offset(60, 0));
+      await first.moveBy(const Offset(0, -36));
+      await second.moveBy(const Offset(0, -36));
+      expect(port.args('scroll'), hasLength(interrupt ? 1 : 2));
+      if (interrupt) {
+        final third = await t.startGesture(center);
+        await first.moveBy(const Offset(0, -36));
+        await second.moveBy(const Offset(0, -36));
+        await third.up();
+        await first.moveBy(const Offset(0, -36));
+        await second.moveBy(const Offset(0, -36));
+        expect(port.args('scroll'), hasLength(1));
+      }
+      await first.up();
+      await second.up();
+      await t.pumpAndSettle();
+    }
+    expect(
+        port.args('pointer').cast<List>().map((e) => e.last), everyElement(0));
   });
 
   testWidgets('second touch releases a drag until every finger lifts',

@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import 'portrait_controls.dart';
 import 'runtime.dart';
+import 'touch_wheel.dart';
 
 const _bar = Color(0xff0e242b);
 const _accent = Color(0xff84e5d4);
@@ -774,10 +775,10 @@ class GuestSurface extends StatefulWidget {
 }
 
 class _GuestSurfaceState extends State<GuestSurface> {
-  final Set<int> _touches = {};
+  final _touches = TouchWheel();
   Size _area = Size.zero, _picture = Size.zero;
   Offset _start = Offset.zero;
-  bool _drag = false, _multi = false, _right = false;
+  bool _drag = false, _right = false;
   int _contactButton = kPrimaryMouseButton;
   int? _mouse;
   bool _relayedRight = false;
@@ -875,7 +876,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
     _mouse = null;
     _relayedRight = false;
     _panelTouch = null;
-    _drag = _multi = _right = false;
+    _drag = _right = false;
   }
 
   // Device Hub omits mouse-only input in touch mode. The relay supplies
@@ -942,9 +943,8 @@ class _GuestSurfaceState extends State<GuestSurface> {
     }
     if (_mouse != null) return;
     _up();
-    _touches.add(e.pointer);
     _hold?.cancel();
-    if (_touches.length == 1) {
+    if (_touches.down(e, inside: rect.contains(e.localPosition))) {
       _start = e.localPosition;
       _panelTouch = e.kind == PointerDeviceKind.touch ? e.position : null;
       // A simulated contact may carry a button. Keep it from down to up,
@@ -953,7 +953,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
       _contactButton = widget.model.touchAsMouse && buttons != 0
           ? buttons
           : kPrimaryMouseButton;
-      _drag = _right = _multi = false;
+      _drag = _right = false;
       if (!rect.contains(_start)) return;
       _send(_start, 0);
       if (widget.model.touchAsMouse) {
@@ -970,9 +970,6 @@ class _GuestSurfaceState extends State<GuestSurface> {
         });
       }
     } else {
-      // The first contact has been released above. Ignore every remaining
-      // contact until all fingers lift, including the last finger's tap.
-      _multi = true;
       _panelTouch = null;
     }
   }
@@ -982,7 +979,11 @@ class _GuestSurfaceState extends State<GuestSurface> {
       if (!widget.model.pointerLocked) _send(e.localPosition, e.buttons & 7);
       return;
     }
-    if (_multi || !_touches.contains(e.pointer)) return;
+    if (!_touches.isSingle(e.pointer)) {
+      final units = _touches.move(e);
+      if (units != 0) widget.model.scroll(units, 0, fromTouch: true);
+      return;
+    }
     if (_right || !rect.contains(_start)) return;
     if (!_drag && (e.localPosition - _start).distance > 5) {
       _hold?.cancel();
@@ -999,9 +1000,9 @@ class _GuestSurfaceState extends State<GuestSurface> {
       _pressed = null;
       return;
     }
-    if (!_touches.remove(e.pointer)) return;
+    if (!_touches.up(e.pointer)) return;
     _hold?.cancel();
-    if (_multi || _right) return;
+    if (_right) return;
     if (_drag) {
       _send(e.localPosition, 0);
     } else if (e is PointerUpEvent && rect.contains(_start)) {

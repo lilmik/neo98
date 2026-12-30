@@ -1,8 +1,12 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 01:44（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 01:48（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 第 33 版 · 双指滚轮
+
+OPPO 已从第 32 版原位更新到第 33 版并打开。Win98 画面和触控板共用双指垂直滚轮，默认 36 个逻辑像素一格。触控板滚动不移动指针，保留独占模式下的触摸输入。93 项 Flutter 测试与静态分析通过，涵盖方向、余量、捏合、横滑、第三指中断、触控板指针锁定与解除。真机滚动手感留给用户体验，iPad 仅同步共享代码。
 
 ## 第 32 版 · 固定 Win98 画面
 
