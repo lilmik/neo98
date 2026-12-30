@@ -164,6 +164,7 @@ class RuntimeModel extends ChangeNotifier {
   Size panel = const Size(800, 600), frame = Size.zero;
   Resolution resolution = Resolution.classic;
   int texture = -1;
+  bool screenPlane = false;
   String startupProgram = '';
   String active = '', window = '', stopped = '', error = '';
   bool halfWidth = false;
@@ -237,6 +238,8 @@ class RuntimeModel extends ChangeNotifier {
             supportsPointerLock && capturing && state['locked'] == true;
       case 'frame':
         _frame(value as Map);
+      case 'textureFallback':
+        screenPlane = false;
       case 'ready':
         ready = true;
       case 'stopped':
@@ -290,6 +293,7 @@ class RuntimeModel extends ChangeNotifier {
     active = data['active'] as String;
     startupProgram = data['startupProgram'] as String? ?? '';
     texture = data['texture'] as int;
+    screenPlane = data['screenPlane'] == true;
     programs = Program.all
         .where((p) => (data['programs'] as List).contains(p.id))
         .toList();

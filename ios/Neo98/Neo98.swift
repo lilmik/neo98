@@ -70,6 +70,8 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private let channel: FlutterMethodChannel
     private weak var window: GuestWindow?
     private var textureID: Int64 = -1
+    private let planeFactory = GuestPlaneFactory()
+    private var usePlane = false
     private let host = n98_host_create()!
     private var worker: WindowsWorker?
     #if DEBUG && targetEnvironment(simulator)
@@ -114,19 +116,83 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private var lastDisplayPath = "pending"
     private var demoStart: TimeInterval?
     private var demoFrames = [TimeInterval]()
+    private var demoDirectFrames = 0
+    private var demoSamples = [[String: Any]]()
+    private var demoDisplay: TrialDisplay?
+    private var demoMonitor: Task<Void, Never>?
+    private var demoBatteryMonitoring = false
+    private var demoInterruption: String?
+    private let demoDim = ProcessInfo.processInfo.arguments.contains("--test-dim")
 
-    private func finishDemoTiming() {
+    private func beginDemoTiming(_ run: String) {
+        demoStart = ProcessInfo.processInfo.systemUptime
+        demoDisplay = TrialDisplay(run: run)
+        demoBatteryMonitoring = UIDevice.current.isBatteryMonitoringEnabled
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        sampleDemo()
+        demoMonitor = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
+                guard let self, self.demoStart != nil else { break }
+                self.sampleDemo()
+            }
+        }
+    }
+
+    private func interruptDemo(_ reason: String) {
+        guard demoStart != nil, demoInterruption == nil else { return }
+        demoInterruption = reason
+        demoDisplay?.restore()
+        worker?.requestDemoStop()
+    }
+
+    private func sampleDemo(checkSafety: Bool = true) {
+        guard let start = demoStart else { return }
+        let info = ProcessInfo.processInfo, device = UIDevice.current
+        if checkSafety && demoInterruption == nil && foreground { demoDisplay?.activate(dim: demoDim) }
+        demoSamples.append([
+            "at_ms": (info.systemUptime - start) * 1000,
+            "thermal": info.thermalState.rawValue, "battery": device.batteryLevel,
+            "power": device.batteryState.rawValue, "brightness": UIScreen.main.brightness,
+            "cpu_ms": Double(clock()) * 1000 / Double(CLOCKS_PER_SEC)
+        ])
+        if checkSafety {
+            if !foreground || UIApplication.shared.applicationState == .background {
+                interruptDemo("background")
+            } else if info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
+                interruptDemo("thermal")
+            } else if device.batteryState == .unplugged && device.batteryLevel >= 0 && device.batteryLevel < 0.15 {
+                interruptDemo("battery")
+            }
+        }
+    }
+
+    private func finishDemoTiming(_ event: WindowsWorker.Event) {
         guard let run = testRun, demoStart != nil else { return }
         // Write once, outside the render loop. Times record texture handoff
-        // to Flutter. The display compositor may still drop or repeat frames.
+        // to the host. The display compositor may still drop or repeat frames.
+        sampleDemo(checkSafety: false)
+        demoDisplay?.restore()
+        demoMonitor?.cancel()
+        UIDevice.current.isBatteryMonitoringEnabled = demoBatteryMonitoring
+        var status = "failed"
+        if case .stopped(let reason) = event, reason == "Direct3D 测试已完成" { status = "ok" }
+        if demoInterruption != nil { status = "interrupted" }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(run + "-demo-frames.json")
         let timing: [String: Any] = [
-            "run": run, "seconds": demoFrames,
+            "run": run, "seconds": demoFrames, "samples": demoSamples,
+            "status": status, "interruption": demoInterruption ?? "",
+            "direct_frames": demoDirectFrames, "pool_misses": worker?.texture.poolMissCount ?? 0,
             "uncapped": ProcessInfo.processInfo.environment["NEO98_UNCAPPED"] != nil
         ]
         try? JSONSerialization.data(withJSONObject: timing).write(to: url, options: .atomic)
         demoStart = nil
         demoFrames.removeAll()
+        demoSamples.removeAll()
+        demoDirectFrames = 0
+        demoDisplay = nil
+        demoMonitor = nil
+        demoInterruption = nil
     }
 
     // A development-signed, opt-in build can report state to devicectl.
@@ -164,6 +230,19 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         engine.run()
         channel = FlutterMethodChannel(name: "org.neo98/mobile", binaryMessenger: engine.binaryMessenger)
         super.init()
+        if let registrar = engine.registrar(forPlugin: "Neo98Screen") {
+            registrar.register(planeFactory, withId: "org.neo98/screen")
+            usePlane = true
+            #if NEO98_DEVICE_TESTING || (DEBUG && targetEnvironment(simulator))
+            if ProcessInfo.processInfo.environment["NEO98_FLUTTER_TEXTURE"] == "1" { usePlane = false }
+            #endif
+            planeFactory.fallback = { [weak self] in
+                guard let self, self.usePlane else { return }
+                self.usePlane = false
+                self.channel.invokeMethod("textureFallback", arguments: nil)
+                if self.textureID >= 0 { self.engine.textureRegistry.textureFrameAvailable(self.textureID) }
+            }
+        }
         channel.setMethodCallHandler { [weak self] call, result in
             self?.handle(call, result)
         }
@@ -232,6 +311,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             "resolution": UserDefaults.standard.string(forKey: "display") ?? "",
             "active": activeID, "programs": programs, "startupProgram": startupProgram,
             "texture": textureID, "width": Int(frameSize.width), "height": Int(frameSize.height),
+            "screenPlane": usePlane,
             "ready": ready, "paused": paused, "stopped": stopped ?? "", "window": frameDescription ?? "",
             "halfWidth": n98_host_state(host).half_width, "supportsPointerLock": GuestWindow.supportsPointerLock,
             "volume": volume
@@ -345,6 +425,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 worker = machine
                 window?.worker = machine
                 textureID = engine.textureRegistry.register(machine.texture)
+                planeFactory.texture = machine.texture
                 var path = String(cString: n98_host_boot_path(host))
                 #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
                 if ProcessInfo.processInfo.arguments.contains("--test-mark") {
@@ -360,11 +441,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                    programPath("demo3d") != nil {
                     path = "C:\\N98TEST\\DEMO3D.EXE"
                     // The worker stops the isolated demo after 35 seconds.
-                    // Restore the idle timer on every terminal event below.
-                    if testRun != nil {
-                        demoStart = ProcessInfo.processInfo.systemUptime
-                        UIApplication.shared.isIdleTimerDisabled = true
-                    }
+                    if let run = testRun { beginDemoTiming(run) }
                 }
                 #endif
                 #endif
@@ -424,7 +501,16 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     func setForeground(_ active: Bool) {
         n98_host_foreground(host, active)
         if !active { window?.capture(false) }
+        #if NEO98_DEVICE_TESTING
+        if active && demoInterruption == nil {
+            demoDisplay?.activate(dim: demoDim)
+        } else if !active {
+            trial?.restoreDisplay()
+            interruptDemo("background")
+        }
+        #endif
         worker?.setPaused(n98_host_suspended(host))
+        if active && usePlane { _ = planeFactory.refresh() }
         #if DEBUG && targetEnvironment(simulator)
         syncSimulatorWindow()
         #endif
@@ -450,11 +536,18 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             testFrame(after: 0.4)
         #endif
         case .frame(let size, let description, let hint):
-            engine.textureRegistry.textureFrameAvailable(textureID)
+            let wasUsingPlane = usePlane
+            let direct = wasUsingPlane && planeFactory.refresh()
+            // The fallback callback already submitted this frame if the layer failed.
+            if !direct && usePlane == wasUsingPlane && textureID >= 0 {
+                engine.textureRegistry.textureFrameAvailable(textureID)
+            }
             #if NEO98_DEVICE_TESTING
+            if direct { trial?.directFrames += 1 }
             trial?.frame(size, description)
             if let start = demoStart, ready, size == CGSize(width: 1024, height: 768), demoFrames.count < 8192 {
                 demoFrames.append(ProcessInfo.processInfo.systemUptime - start)
+                if direct { demoDirectFrames += 1 }
             }
             #endif
             let changed = n98_host_frame(host, Int32(size.width), Int32(size.height), hint, description)
@@ -501,15 +594,22 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 restart = true
             }
             if textureID >= 0 { engine.textureRegistry.unregisterTexture(textureID) }
+            planeFactory.texture = nil
+            planeFactory.plane = nil
             textureID = -1
+            #if NEO98_DEVICE_TESTING
+            if demoStart != nil {
+                finishDemoTiming(event)
+            } else {
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+            #endif
             worker = nil
             #if DEBUG && targetEnvironment(simulator)
             syncSimulatorWindow()
             #endif
             #if NEO98_DEVICE_TESTING
             trial = nil
-            UIApplication.shared.isIdleTimerDisabled = false
-            finishDemoTiming()
             report("stopped")
             #endif
             channel.invokeMethod(restart ? "reboot" : "stopped", arguments: stopped)

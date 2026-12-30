@@ -147,7 +147,7 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testAdaptivePortrait() {
-        halfWidthDesktop()
+        halfWidthDesktop(disposable: true)
         capture("PortraitHalf")
         openProgram("desktop.notepad")
         waitForWindow("Notepad")
@@ -519,7 +519,7 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testRotateDuringDirect3D() {
-        halfWidthDesktop()
+        halfWidthDesktop(disposable: true)
         openProgram("desktop.demo3d", group: "checks")
         waitForWindow("NEO98Demo3D", settle: 2)
         wait(display, for: "exclusive mode") { $0.label.contains("640 × 480") }
@@ -548,7 +548,7 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testPortraitInput() {
-        launchDesktop()
+        launchDesktop(disposable: true)
         XCUIDevice.shared.orientation = .portrait
         let pad = element("desktop.trackpad")
         let left = element("desktop.mouse1"), right = element("desktop.mouse2")
@@ -971,7 +971,7 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testSimulatedMouseButtons() {
-        launchDesktop()
+        launchDesktop(disposable: true)
         XCUIDevice.shared.orientation = .portrait
         let right = element("desktop.mouse2")
         wait(right, for: "explicit right button") { $0.isHittable }
@@ -987,7 +987,7 @@ final class Neo98UITests: XCTestCase {
     #endif
 
     func testContextMenu() {
-        launchDesktop(touchscreen: true)
+        launchDesktop(disposable: true, touchscreen: true)
         // Progman exists before Explorer finishes its first logon.
         wait(element("desktop.programs"), for: "running shell") { $0.isEnabled }
         waitForWindow("Progman", settle: 4)
@@ -1006,7 +1006,16 @@ final class Neo98UITests: XCTestCase {
     }
 
     func testDesktopGestures() throws {
-        launchDesktop()
+        try desktopGestures(screenshotSuffix: "Plane")
+    }
+
+    func testDesktopGesturesTexture() throws {
+        app.launchEnvironment["NEO98_FLUTTER_TEXTURE"] = "1"
+        try desktopGestures(screenshotSuffix: "Texture")
+    }
+
+    private func desktopGestures(screenshotSuffix: String) throws {
+        launchDesktop(disposable: true)
         openProgram("desktop.calc")
         waitForWindow("SciCalc", text: "0.")
         let fields = try XCTUnwrap(display.value as? String).components(separatedBy: "|")
@@ -1019,11 +1028,19 @@ final class Neo98UITests: XCTestCase {
             guard frame.count == 4, let left = Int(frame[1]), let top = Int(frame[2]) else { return false }
             return CGFloat(left) > x + 40 && CGFloat(top) > y + 25
         }
-        capture("Drag")
-        let original = display.frame
+        let resolution = "800 × 600"
+        XCTAssertTrue(display.label.contains(resolution))
+        XCTAssertFalse(display.label.contains("，缩放 "))
+        capture("Drag" + screenshotSuffix)
         display.pinch(withScale: 1.8, velocity: 1.5)
-        wait(display, for: "zoomed desktop") { $0.frame.width > original.width * 1.08 }
-        capture("Zoom")
+        wait(display, for: "zoomed desktop") { item in
+            let prefix = "Windows 98 桌面，" + resolution + "，缩放 "
+            let label = item.label
+            guard label.hasPrefix(prefix), label.hasSuffix("%"),
+                  let zoom = Int(label.dropFirst(prefix.count).dropLast()) else { return false }
+            return zoom > 108
+        }
+        capture("Zoom" + screenshotSuffix)
     }
 
     func testNotepadSave() {

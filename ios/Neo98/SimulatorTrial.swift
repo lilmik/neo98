@@ -3,10 +3,44 @@
 import UIKit
 import CoreVideo
 
+/// A test-only display lease. The brightness receipt belongs to the run that
+/// changed the display, and restoring the lease is safe on repeated events.
+@MainActor
+final class TrialDisplay {
+    private let run: String
+    private(set) var originalBrightness: CGFloat?
+    private var originalIdle: Bool?
+
+    init(run: String) { self.run = run }
+
+    func activate(dim: Bool) {
+        guard originalIdle == nil, UIApplication.shared.applicationState == .active else { return }
+        originalIdle = UIApplication.shared.isIdleTimerDisabled
+        if dim {
+            originalBrightness = UIScreen.main.brightness
+            UIScreen.main.brightness = min(UIScreen.main.brightness, 0.04)
+        }
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func restore() {
+        guard let idle = originalIdle else { return }
+        originalIdle = nil
+        UIApplication.shared.isIdleTimerDisabled = idle
+        guard let brightness = originalBrightness else { return }
+        originalBrightness = nil
+        UIScreen.main.brightness = brightness
+        let ack = FileManager.default.temporaryDirectory.appendingPathComponent(run + "-restored.json")
+        try? JSONSerialization.data(withJSONObject: ["run": run, "original": brightness,
+            "restored": UIScreen.main.brightness]).write(to: ack, options: .atomic)
+    }
+}
+
 /// The real Win98 browser on a disposable copy. No network server, custom
 /// browser settings or host JavaScript engine. The page uses ES3-era APIs.
 @MainActor
 final class SimulatorTrial {
+    nonisolated static let energy = ProcessInfo.processInfo.arguments.contains("--test-energy")
     nonisolated static let homeOnly = ProcessInfo.processInfo.arguments.contains("--test-browser-home")
     nonisolated static let requested = homeOnly || ProcessInfo.processInfo.arguments.contains("--test-browser-bench")
 
@@ -61,9 +95,71 @@ final class SimulatorTrial {
     var shell = false { didSet { checkDesktop() } }
     private enum Failure: Error { case timeout, interrupted, page, invalidResult }
     private var stage = "desktop"
+    private var frames = 0
+    var directFrames = 0
+    private var samples = [[String: Any]]()
+    private var hot = false
+    private let display: TrialDisplay
+
+    func restoreDisplay() { display.restore() }
+
+    private func holdDisplay() async {
+        let release = FileManager.default.temporaryDirectory.appendingPathComponent(run + "-release")
+        let deadline = now + 900
+        while display.originalBrightness != nil && now < deadline &&
+                !FileManager.default.fileExists(atPath: release.path) {
+            if ProcessInfo.processInfo.thermalState.rawValue >= 2 { break }
+            let device = UIDevice.current
+            if device.batteryState == .unplugged && device.batteryLevel >= 0 && device.batteryLevel < 0.15 { break }
+            do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
+        }
+    }
+
+    private func sample(_ marker: String) {
+        let info = ProcessInfo.processInfo
+        let device = UIDevice.current
+        let a = neo98_trial_stats()
+        let level = device.batteryLevel
+        if info.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue ||
+            (device.batteryState == .unplugged && level >= 0 && level < 0.15) { hot = true }
+        samples.append([
+            "at_ms": (now - start) * 1000, "marker": marker, "stage": stage,
+            "cpu_ms": Double(clock()) * 1000 / Double(CLOCKS_PER_SEC),
+            "main_us": clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1000, "worker_us": a.worker_cpu,
+            "thermal": info.thermalState.rawValue, "battery": level,
+            "brightness": UIScreen.main.brightness, "power": device.batteryState.rawValue, "low_power": info.isLowPowerModeEnabled,
+            "frames": frames, "pumps": a.pumps, "sleeps": a.sleeps, "audio": a.audio,
+            "direct_frames": directFrames, "pool_misses": worker.texture.poolMissCount,
+            "shared": a.shared, "resident": a.resident, "copies": a.copies, "unchanged": a.unchanged,
+            "engine_us": a.engine, "display_us": a.display, "display_wait_us": a.display_wait
+        ])
+    }
+
+    private func exerciseDesktop() async throws {
+        stage = "idle"
+        sample("idle_begin")
+        try await wait(6000)
+        sample("idle_end")
+        guard window.hasPrefix("Progman|") else { throw Failure.interrupted }
+        stage = "pointer"
+        sample("pointer_begin")
+        let origin = now
+        // About four seconds of pointer-only Win98 redraws, no clicks or buttons.
+        for i in 0..<240 {
+            let x = Int32(size.width / 2) + Int32(abs(i % 120 - 60) - 30) * 5
+            worker.send(.pointer(x, Int32(size.height / 2), 0))
+            let remaining = origin + Double(i + 1) / 60 - now
+            if remaining > 0 { try await wait(UInt64(remaining * 1000)) }
+        }
+        try await wait(150)
+        sample("pointer_end")
+        worker.send(.pointer(Int32(size.width / 2), Int32(size.height / 2), 0))
+        try await wait(350)
+    }
 
     init(run: String, machine: String, worker: WindowsWorker, start: TimeInterval) {
         self.run = run
+        self.display = TrialDisplay(run: run)
         self.machine = machine
         self.worker = worker
         self.start = start
@@ -74,6 +170,7 @@ final class SimulatorTrial {
     }
 
     func frame(_ extent: CGSize, _ description: String?) {
+        frames += 1
         size = extent
         window = description ?? ""
         checkDesktop()
@@ -121,7 +218,7 @@ final class SimulatorTrial {
 
     private func wait(_ ms: UInt64) async throws {
         try await Task.sleep(nanoseconds: ms * 1_000_000)
-        guard UIApplication.shared.applicationState == .active else { throw Failure.interrupted }
+        guard !hot, UIApplication.shared.applicationState == .active else { throw Failure.interrupted }
     }
 
     private func until(_ seconds: Double, _ condition: () -> Bool) async throws {
@@ -160,21 +257,51 @@ final class SimulatorTrial {
     func measure(_ path: String) async {
         let root = FileManager.default.temporaryDirectory
         let previous = UIApplication.shared.isIdleTimerDisabled
+        if Self.energy && ProcessInfo.processInfo.arguments.contains("--test-dim") {
+            display.activate(dim: true)
+        }
         UIApplication.shared.isIdleTimerDisabled = true
-        defer { UIApplication.shared.isIdleTimerDisabled = previous }
+        let battery = UIDevice.current.isBatteryMonitoringEnabled
+        var monitor: Task<Void, Never>?
+        if Self.energy {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            sample("start")
+            monitor = Task {
+                while !Task.isCancelled {
+                    do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { break }
+                    sample("tick")
+                }
+            }
+        }
+        defer {
+            restoreDisplay()
+            monitor?.cancel()
+            if Self.energy { UIDevice.current.isBatteryMonitoringEnabled = battery }
+            UIApplication.shared.isIdleTimerDisabled = previous
+        }
         var status = "ok", navigate = 0.0
         do {
             try await until(15) { desktop > 0 }
             try await wait(1500)
             guard window.hasPrefix("Progman|") else { throw Failure.interrupted }
+            if Self.energy { try await exerciseDesktop() }
             stage = "home"
+            if Self.energy { sample("home_begin") }
             thermalStart = ProcessInfo.processInfo.thermalState.rawValue
             opened = now
             cpuStart = clock()
             worker.send(.launch(path))
             try await until(75) { home > 0 }
+            if Self.energy { sample("home_end") }
             try worker.texture.saveTestFrame(to: root.appendingPathComponent(run + "-home.png"))
             if !Self.homeOnly { navigate = try await measurePage() }
+            if Self.energy {
+                try await wait(1500)
+                stage = "browser_idle"
+                sample("browser_begin")
+                try await wait(6000)
+                sample("browser_end")
+            }
         } catch { status = stage + "-" + String(describing: error) }
         var report: [String: Any] = [
             "run": run, "status": status, "prompt": prompt, "machine": machine,
@@ -190,11 +317,24 @@ final class SimulatorTrial {
                 report[key] = value
             }
         }
+        if Self.energy {
+            sample("end")
+            let a = neo98_trial_stats()
+            report["samples"] = samples
+            report["boot_stages_ms"] = worker.bootStagesMilliseconds(since: start)
+            report["startup_us"] = ["mount": a.mount, "fonts": a.fonts, "registry": a.registry,
+                                    "replay": a.replay, "setup": a.setup, "video": a.video, "start": a.start]
+        }
         if !Self.homeOnly || status != "ok" {
             try? worker.texture.saveTestFrame(to: root.appendingPathComponent(run + "-browser.png"))
         }
+        monitor?.cancel()
+        if Self.energy { worker.setPaused(true) }
         try? JSONSerialization.data(withJSONObject: report).write(
             to: root.appendingPathComponent(run + "-browser.json"), options: .atomic)
+        if status == "ok" && !hot && display.originalBrightness != nil {
+            await holdDisplay()
+        }
     }
 }
 #endif

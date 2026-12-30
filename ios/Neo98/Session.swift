@@ -68,8 +68,73 @@ final class WindowsWorker: @unchecked Sendable {
     func releaseInput() { n98_session_release(session) }
     func setPaused(_ value: Bool) { n98_session_pause(session, value ? 1 : 0) }
 
+    #if NEO98_DEVICE_TESTING
+    // Each milestone has one producer, but delivery can finish off the worker
+    // thread. Keep the partial record available even on an interrupted boot.
+    private final class BootStages: @unchecked Sendable {
+        private let lock = NSLock()
+        private var times: [String: TimeInterval] = [:]
+
+        func record(_ stage: String) {
+            let time = ProcessInfo.processInfo.systemUptime
+            lock.lock()
+            if times[stage] == nil { times[stage] = time }
+            lock.unlock()
+        }
+
+        func milliseconds(since start: TimeInterval) -> [String: Double] {
+            lock.lock()
+            defer { lock.unlock() }
+            return times.mapValues { ($0 - start) * 1000 }
+        }
+    }
+
+    private let bootStages = BootStages()
+    @MainActor private var pendingMainShell = false
+    @MainActor private var pendingMainProgman = false
+
+    func bootStagesMilliseconds(since start: TimeInterval) -> [String: Double] {
+        bootStages.milliseconds(since: start)
+    }
+
+    @MainActor private func recordMainBootStage(_ event: Event) {
+        switch event {
+        case .trialStart:
+            pendingMainShell = SimulatorTrial.energy
+            pendingMainProgman = SimulatorTrial.energy
+        case .shell where pendingMainShell:
+            bootStages.record("main_shell")
+            pendingMainShell = false
+        case .frame(_, let description, _) where pendingMainProgman:
+            if description?.hasPrefix("Progman|") == true {
+                bootStages.record("main_progman")
+                pendingMainProgman = false
+            }
+        default: break
+        }
+    }
+
+    private let demoStopLock = NSLock()
+    private var demoStop = false
+
+    func requestDemoStop() {
+        demoStopLock.lock()
+        demoStop = true
+        demoStopLock.unlock()
+    }
+
+    private var demoStopRequested: Bool {
+        demoStopLock.lock()
+        defer { demoStopLock.unlock() }
+        return demoStop
+    }
+    #endif
+
     private func publish(_ event: Event) {
         DispatchQueue.main.async { [self] in
+            #if NEO98_DEVICE_TESTING
+            recordMainBootStage(event)
+            #endif
             receive(event)
             if case .frame = event { n98_session_frame_done(session, 0) }
         }
@@ -133,6 +198,13 @@ final class WindowsWorker: @unchecked Sendable {
             return
         }
         #endif
+        #if NEO98_DEVICE_TESTING
+        if program == "C:\\N98TEST\\DEMO3D.EXE" &&
+           ProcessInfo.processInfo.arguments.contains("--test-copy") && demoStopRequested {
+            publish(.stopped("Direct3D 测试已中断"))
+            return
+        }
+        #endif
         var drive = machine.drive
         var afterPump: (@convention(c) () -> Void)?
         #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
@@ -153,6 +225,7 @@ final class WindowsWorker: @unchecked Sendable {
         }
         #endif
         #if NEO98_DEVICE_TESTING
+        var traceBoot = false
         if drive != machine.drive && inspect && program == "C:\\WINDOWS\\EXPLORER.EXE" &&
            SimulatorTrial.requested {
             if !SimulatorTrial.homeOnly {
@@ -164,12 +237,24 @@ final class WindowsWorker: @unchecked Sendable {
                     return
                 }
             }
+            traceBoot = SimulatorTrial.energy
             publish(.trialStart(ProcessInfo.processInfo.systemUptime))
+        }
+        #endif
+        #if NEO98_DEVICE_TESTING
+        let isolatedDemo = program == "C:\\N98TEST\\DEMO3D.EXE" && drive != machine.drive
+        if isolatedDemo && demoStopRequested {
+            publish(.stopped("Direct3D 测试已中断"))
+            return
         }
         #endif
         let started = autoreleasepool {
             n98_session_start(session, drive.path, program, Int32(screen.width), Int32(screen.height))
         }
+        #if NEO98_DEVICE_TESTING
+        if traceBoot { bootStages.record("session_start_return") }
+        var pendingProgmanCapture = traceBoot
+        #endif
         guard started == 1 else {
             publish(.stopped(String(cString: n98_session_error(session))))
             return
@@ -181,11 +266,13 @@ final class WindowsWorker: @unchecked Sendable {
         #endif
         #if NEO98_DEVICE_TESTING
         // End the unattended demo even if Wi-Fi disconnects during a run.
-        let stopDemo = program == "C:\\N98TEST\\DEMO3D.EXE" && drive != machine.drive
-            ? ProcessInfo.processInfo.systemUptime + 35 : .infinity
+        let stopDemo = isolatedDemo ? ProcessInfo.processInfo.systemUptime + 35 : .infinity
         #endif
         while true {
             let step = autoreleasepool { n98_session_step(session, afterPump) }
+            #if NEO98_DEVICE_TESTING
+            if traceBoot && step.shell != 0 { bootStages.record("worker_shell") }
+            #endif
             #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
             if afterPump != nil && neo98_mark_active() == 0 {
                 afterPump = nil
@@ -203,10 +290,10 @@ final class WindowsWorker: @unchecked Sendable {
             if step.shell != 0 { publish(.shell) }
             if step.volume >= 0 { publish(.volume(step.volume, step.muted != 0)) }
             #if NEO98_DEVICE_TESTING
-            if stopDemo.isFinite && ProcessInfo.processInfo.systemUptime >= stopDemo {
+            if stopDemo.isFinite && (demoStopRequested || ProcessInfo.processInfo.systemUptime >= stopDemo) {
                 if step.present != 0 { n98_session_frame_done(session, 0) }
                 autoreleasepool { n98_session_stop(session) }
-                publish(.stopped("Direct3D 测试已完成"))
+                publish(.stopped(demoStopRequested ? "Direct3D 测试已中断" : "Direct3D 测试已完成"))
                 break
             }
             #endif
@@ -224,8 +311,18 @@ final class WindowsWorker: @unchecked Sendable {
                 #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
                 if inspect { description = String(cString: neo98_test_window()) }
                 #endif
+                #if NEO98_DEVICE_TESTING
+                let firstProgmanCapture = pendingProgmanCapture && description?.hasPrefix("Progman|") == true
+                if firstProgmanCapture {
+                    bootStages.record("progman_capture")
+                    pendingProgmanCapture = false
+                }
+                #endif
                 autoreleasepool {
                     texture.present { [self, description] delivery in
+                        #if NEO98_DEVICE_TESTING
+                        if firstProgmanCapture { bootStages.record("progman_callback") }
+                        #endif
                         switch delivery {
                         case .frame(let size): publish(.frame(size, description, hint))
                         case .retry: n98_session_frame_done(session, 1)

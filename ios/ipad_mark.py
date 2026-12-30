@@ -53,11 +53,14 @@ class RunReader:
         hint = 'Check the iPad and resume with --collect.' if can_collect else 'Check the iPad and the current run.'
         raise ValueError(reason + '. ' + hint)
 
-    def wait_for_copy(self, run, required, timeout=90):
+    def wait_for_copy(self, run, required, timeout=90, *, machine=None):
         """Wait for this process to finish copying the drive and starting Windows."""
         for state in self.run_states(run, timeout, can_collect=True):
-            if not state.get('testCopy') or state['systems'] != 1:
+            if not state.get('testCopy') or (machine is None and state['systems'] != 1):
                 raise ValueError('Expected one Windows system and --test-copy')
+            if machine is not None and (state['systems'] < 1 or
+                    ((state.get('id') or state['ready']) and state.get('id') != machine)):
+                raise ValueError('Unexpected Windows system')
             if state['phase'] == 'stopped':
                 raise ValueError('Windows stopped before the checks started')
             if state['ready']:
@@ -67,7 +70,7 @@ class RunReader:
 
 
 class IPad(RunReader):
-    def __init__(self, device, app):
+    def __init__(self, device, app, *, allow_phone=False):
         self.device = device
         self.app = app
         self.bundle = plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleIdentifier']
@@ -75,11 +78,13 @@ class IPad(RunReader):
             raise ValueError('Expected the Neo98 test app')
         data = self.command('info', 'details')
         hardware, software = data['hardwareProperties'], data['deviceProperties']
-        if (hardware['reality'] != 'physical' or not hardware['marketingName'].startswith('iPad')
+        self.phone = hardware['marketingName'].startswith('iPhone')
+        supported = hardware['marketingName'].startswith('iPad') or (allow_phone and self.phone)
+        if (hardware['reality'] != 'physical' or not supported
                 or software['developerModeStatus'] != 'enabled'):
-            raise ValueError('Select a paired physical iPad with Developer Mode enabled')
+            raise ValueError('Select a supported paired device with Developer Mode enabled')
         self.name = hardware['marketingName']
-        self.os = 'iPadOS ' + software['osVersionNumber']
+        self.os = ('iOS ' if self.phone else 'iPadOS ') + software['osVersionNumber']
         self.domain = ['--domain-type', 'appDataContainer', '--domain-identifier', self.bundle]
 
     def command(self, *args, launch=None):

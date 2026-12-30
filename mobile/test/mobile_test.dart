@@ -609,6 +609,60 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('screen plane fallback keeps the host texture ID', (t) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform_views,
+            (call) async => null);
+    final port = await show(t, desktop: true);
+    final model = t.widget<Neo98App>(find.byType(Neo98App)).model;
+    final textureId = t.widget<Texture>(find.byType(Texture)).textureId;
+    expect(model.screenPlane, isFalse);
+    expect(find.byType(UiKitView), findsNothing);
+    const screenLabel = 'Windows 98 桌面，800 × 600';
+    expect(find.bySemanticsLabel(screenLabel), findsOneWidget);
+
+    await t.tap(find.byTooltip('系统库'));
+    await t.pumpAndSettle();
+    port.state['screenPlane'] = true;
+    await t.tap(find.text('返回桌面'));
+    await t.pumpAndSettle();
+    expect(model.screenPlane, isTrue);
+    expect(model.texture, textureId);
+    expect(t.widget<UiKitView>(find.byType(UiKitView)).viewType,
+        'org.neo98/screen');
+    expect(find.byType(Texture), findsNothing);
+
+    final plane = find.descendant(
+        of: find.byType(GuestSurface), matching: find.byType(UiKitView));
+    final rect = t.getRect(plane);
+    expect(find.bySemanticsLabel(screenLabel), findsOneWidget);
+    final first =
+        await t.startGesture(rect.center - const Offset(60, 0), pointer: 1);
+    final second =
+        await t.startGesture(rect.center + const Offset(60, 0), pointer: 2);
+    await first.moveBy(const Offset(-60, 0));
+    await second.moveBy(const Offset(60, 0));
+    await t.pump();
+    final zoomed = t.getRect(plane);
+    expect(zoomed.width, closeTo(rect.width * 2, .01));
+    final zoomPercent = (zoomed.width / rect.width * 100).round();
+    final zoomedLabel = '$screenLabel，缩放 $zoomPercent%';
+    expect(find.bySemanticsLabel(zoomedLabel), findsOneWidget);
+    await first.up();
+    await second.up();
+    expect(port.args('pointer').map((e) => (e as List).last), everyElement(0));
+
+    await port.callback!('textureFallback', null);
+    await t.pumpAndSettle();
+    expect(model.screenPlane, isFalse);
+    expect(find.byType(UiKitView), findsNothing);
+    expect(t.widget<Texture>(find.byType(Texture)).textureId, textureId);
+    expect(t.getRect(find.byType(Texture)), zoomed);
+    expect(find.bySemanticsLabel(zoomedLabel), findsOneWidget);
+    expect(port.args('start'), hasLength(2));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('guest Enter and Space cannot activate a focused toolbar button',
       (t) async {
     final port = await show(t, desktop: true, size: const Size(820, 1180));

@@ -148,7 +148,7 @@ Windows 程序通过 Winsock 和 WSOCK2.VXD 使用与 Mac 版共用的 [POSIX �
 
 [移动端构建脚本](dependencies.py)复用[桌面端的 Unicorn 补丁](../tools/build_unicorn_host.py)，包括映射缓存、代码页和写脏跟踪、块预算、退出检查、寄存器访问、临时寄存器、异常处理和暂停计时。TCI 执行数据字节码，跳过原生 JIT 的可执行内存写保护补丁。内存操作后的退出检查用专门的字节码执行。遇到内存钩子、权限变化、跨页或需要退出时保留原有检查与异常恢复。
 
-Xcode 的 iPhone、iPad、模拟器和 iPadOS 15 兼容构建默认使用 **TUNED**。它保留 TCI 的访存、异常和指令预算语义，使用预编译的 ARM64 分派、寄存器常驻、静态融合、批量复制和填充、间接跳转、映射复用及常用访存预解码。运行时不生成可执行代码。可在 Xcode 指定 `NEO98_TCI_VARIANT=PATHS` 做上一版对照，或用 `NEO98_TCI_VARIANT=DEFAULT` 显式选择原版 TCI。
+Xcode 的 iPhone、iPad、模拟器和 iPadOS 15 兼容构建默认使用 **REUSE**，链接 `tci-lab/libNeo98-reuse.a`。A14 同路径四组实测中，REUSE 的 RetroZilla 首页耗时降低 7.94%，离线页耗时降低 4.59%，因此选作移动应用默认。它保留 TCI 的访存、异常和指令预算语义，并在 TUNED 的预编译 ARM64 分派、寄存器常驻、静态融合、批量复制和填充、间接跳转、页映射复用及常用访存预解码基础上，保留 COMPACT 的紧凑布局，把每块重复的预算检查慢路径集中到解释器中。运行时不生成可执行代码。可在 Xcode 指定 `NEO98_TCI_VARIANT=TUNED` 显式选择 TUNED，或指定 `NEO98_TCI_VARIANT=DEFAULT` 显式选择原版 TCI。
 
 ### iPad Air 兼容构建
 
@@ -166,8 +166,9 @@ Xcode 设置 `NEO98_IOS15=YES` 会把应用与运行核心的部署目标一起�
 | `PATHS` | 在 ASM_REGS 上同时启用 REP 和 INDIRECT |
 | `RAM` | 在 PATHS 上复用权限变更时的页映射并预解码常用访存 |
 | `FUSION` | 在 PATHS 上加入按桌面执行频率选择的融合操作 |
-| `TUNED` | 当前默认，在 PATHS 上同时启用 RAM 和 FUSION |
+| `TUNED` | 在 PATHS 上同时启用 RAM 和 FUSION，可用 `NEO98_TCI_VARIANT=TUNED` 显式选择 |
 | `COMPACT` | 实验版，在 TUNED 上减少解释器翻译块的对齐填充 |
+| `REUSE` | 当前默认，链接 `tci-lab/libNeo98-reuse.a`，沿用 COMPACT 的紧凑布局，统一处理翻译块的预算慢路径 |
 
 在仓库根目录运行以下命令可以构建无签名的 Air 测试包。用于设备安装时，按[真机说明](DEVICE.md)选择设备和签名团队，并移除 `CODE_SIGNING_ALLOWED=NO`。安装前先核对系统版本。
 
@@ -195,7 +196,7 @@ python3 ios/benchmark_tci.py --drive /path/to/system/C
 
 输出在 `build/ios/tci-lab/`。快速检查写入 `smoke.json`，正式对照写入 `results.json`，包含每轮 CPU 时间、墙钟时间、校验值和汇总。计数文件为 `profile.json` 和 `fusion-profile.json`。可选的系统测试写入 `system.json` 和 `system-profile.json`。再次执行同种测试会更新相应文件。
 
-在需要交叉编译时运行 `python3 ios/build_core.py iphoneos --tci-lab` 或 `python3 ios/build_core.py iphonesimulator --tci-lab`。实验库单独放在 `build/ios/<SDK>/tci-lab/`，文件名为 `libNeo98-super.a`、`libNeo98-tcti.a` 和 `libNeo98-combined.a`。原版 TCI 对照库仍叫 `libNeo98Core.a`，Xcode 默认构建并链接 `tci-lab/libNeo98-tuned.a`。
+在需要交叉编译时运行 `python3 ios/build_core.py iphoneos --tci-lab` 或 `python3 ios/build_core.py iphonesimulator --tci-lab`。实验库单独放在 `build/ios/<SDK>/tci-lab/`，文件名为 `libNeo98-super.a`、`libNeo98-tcti.a` 和 `libNeo98-combined.a`。原版 TCI 对照库仍叫 `libNeo98Core.a`，Xcode 默认构建并链接 `tci-lab/libNeo98-reuse.a`。
 
 ### ARM64 寄存器与汇编对照
 
@@ -321,7 +322,7 @@ python3 ios/benchmark_graphics.py --drive /path/to/system/C --out build/ios/resu
 - 自定义 gamma、鼠标轨迹等仍可由 USER 合成。无法安全共享内存或 Metal 不可用时保留 CPU 复制。程序主动锁定、读取显存时也仍需同步。
 - 支持 BC 采样的 GPU 直接使用压缩纹理。其他设备尝试[用 Metal 解码 DXT1 至 DXT5](../tools/host_metal_dxt.h)，包括立方体贴图和多级纹理。解码后的 RGBA 纹理占用额外显存，着色器初始化失败时不会向程序声明支持。
 
-在 Mac 上用 `sh ios/test-core.sh` 默认测试 TUNED，可设置 `NEO98_TCI_VARIANT=PATHS` 或 `NEO98_TCI_VARIANT=DEFAULT` 复查上一版或原版。该脚本回归测试共用 C++ 模块、Swift 鼠标适配、移动版 CPU 后端及画面转换。要独立验证共用模块，见 [CMake 测试](../mobile/README.md#单独构建运行层)。iPad 的触控、图形测试和测量限制见[测试记录](TEST-RESULTS.md)。
+在 Mac 上用 `sh ios/test-core.sh` 默认测试 REUSE，可设置 `NEO98_TCI_VARIANT=TUNED`、`NEO98_TCI_VARIANT=PATHS` 或 `NEO98_TCI_VARIANT=DEFAULT` 选择其他核心。该脚本回归测试共用 C++ 模块、Swift 鼠标适配、移动版 CPU 后端及画面转换。要独立验证共用模块，见 [CMake 测试](../mobile/README.md#单独构建运行层)。iPad 的触控、图形测试和测量限制见[测试记录](TEST-RESULTS.md)。
 
 如果有包含计算器、记事本、画图、写字板和 MS-DOS 的已安装系统，还可以从仓库根目录运行跨程序的逐像素对照。把 `NEO98_TEST_DRIVE` 指向已退出的系统的 C 盘目录。脚本会复制该目录和同级的 `C.registry` 到临时目录，结束后清理测试副本。
 

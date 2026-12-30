@@ -11,6 +11,7 @@ import struct
 import subprocess
 import uuid
 
+from ipad_browser import release_display
 from ipad_mark import IPad, RunReader
 from simulator import BUNDLE, BUILD, container, device, drive, sha, sim
 
@@ -84,32 +85,81 @@ def metrics(data):
 
 
 def delivery_metrics(data, run, uncapped):
-    """Time between Flutter texture notifications, excluding five seconds of warmup."""
+    """Time between frame deliveries, excluding five seconds of warmup."""
     timing = json.loads(data)
     if timing.get('run') != run or timing.get('uncapped') is not uncapped:
         raise ValueError('Wrong demo run or pacing mode')
+    if timing.get('status', 'ok') != 'ok':
+        raise ValueError('Demo did not complete successfully')
     times = timing['seconds']
-    if (not times or any(not math.isfinite(t) or t < 0 for t in times)
+    if (not isinstance(times, list) or not times or any(not isinstance(t, (int, float)) or
+            isinstance(t, bool) or not math.isfinite(t) or t < 0 for t in times)
             or any(a >= b for a, b in zip(times, times[1:]))):
         raise ValueError('Invalid delivery timestamps')
     ticks = [t for t in times if t - times[0] >= 5]
     if len(ticks) < 3 or ticks[-1] - ticks[0] < 4:
-        raise ValueError('Not enough Flutter frames after warmup')
+        raise ValueError('Not enough delivered frames after warmup')
     gaps = sorted((b - a) * 1000 for a, b in zip(ticks, ticks[1:]))
     elapsed = ticks[-1] - ticks[0]
-    return dict(delivery_seconds=elapsed, deliveries_per_second=len(gaps) / elapsed,
-                gap_ms_p50=gaps[math.ceil(0.50 * len(gaps)) - 1],
-                gap_ms_p95=gaps[math.ceil(0.95 * len(gaps)) - 1],
-                gap_ms_p99=gaps[math.ceil(0.99 * len(gaps)) - 1],
-                gap_ms_max=gaps[-1], gaps_over_25ms=sum(g > 25 for g in gaps),
-                gaps_over_50ms=sum(g > 50 for g in gaps))
+    report = dict(delivery_seconds=elapsed, delivery_count=len(times),
+                  delivery_count_after_warmup=len(ticks), deliveries_per_second=len(gaps) / elapsed,
+                  gap_ms_p50=gaps[math.ceil(0.50 * len(gaps)) - 1],
+                  gap_ms_p95=gaps[math.ceil(0.95 * len(gaps)) - 1],
+                  gap_ms_p99=gaps[math.ceil(0.99 * len(gaps)) - 1],
+                  gap_ms_max=gaps[-1], gaps_over_25ms=sum(g > 25 for g in gaps),
+                  gaps_over_50ms=sum(g > 50 for g in gaps))
+    for key in ('direct_frames', 'pool_misses'):
+        if key in timing:
+            value = timing[key]
+            if type(value) is not int or value < 0:
+                raise ValueError('Invalid delivery counter ' + key)
+            report[key] = value
+    if 'samples' in timing:
+        report.update(sample_metrics(timing['samples']))
+    return report
 
 
-def collect(ipad, run, out, uncapped=True):
+def sample_metrics(samples):
+    def valid(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+
+    keys = ('at_ms', 'thermal', 'battery', 'power', 'brightness', 'cpu_ms')
+    if not isinstance(samples, list) or len(samples) < 2:
+        raise ValueError('Not enough demo energy samples')
+    previous = None
+    for row in samples:
+        if not isinstance(row, dict) or not all(valid(row.get(key)) for key in keys):
+            raise ValueError('Invalid demo energy sample')
+        if (row['thermal'] not in range(4) or row['power'] not in range(4)
+                or not (row['battery'] == -1 or 0 <= row['battery'] <= 1)
+                or not 0 <= row['brightness'] <= 1 or row['at_ms'] < 0 or row['cpu_ms'] < 0):
+            raise ValueError('Invalid demo energy measurement')
+        if row['thermal'] >= 2:
+            raise ValueError('Thermal state is too high for demo measurement')
+        if previous is not None and (row['at_ms'] <= previous['at_ms'] or row['cpu_ms'] < previous['cpu_ms']):
+            raise ValueError('Invalid or regressing demo energy counters')
+        previous = row
+    first, last = samples[0], samples[-1]
+    return dict(sample_count=len(samples), thermal_min=min(row['thermal'] for row in samples),
+                thermal_max=max(row['thermal'] for row in samples), battery_start=first['battery'],
+                battery_end=last['battery'], power_start=first['power'], power_end=last['power'],
+                brightness_min=min(row['brightness'] for row in samples),
+                brightness_max=max(row['brightness'] for row in samples),
+                cpu_pct=100 * (last['cpu_ms'] - first['cpu_ms']) / (last['at_ms'] - first['at_ms']))
+
+
+def read_demo(ipad, run, out, uncapped=True, *, machine=None):
     # The app stops this workload after 35 seconds. Collect the texture from
     # within the app, never a recording or screenshot of the iPad itself.
     state = json.loads(ipad.pull('tmp/Neo98Device.json'))
-    if (state.get('run') != run or not state.get('testCopy') or state.get('systems') != 1
+    if (state.get('run') != run or not state.get('testCopy')
+            or (machine is None and state.get('systems') != 1)
+            or (machine is not None and (state.get('systems', 0) < 1 or state.get('id') != machine))
             or 'demo3d' not in state.get('programs', [])):
         raise ValueError('Expected a matching isolated test run')
     if state.get('phase') != 'stopped':
@@ -127,10 +177,33 @@ def collect(ipad, run, out, uncapped=True):
     report = dict(model=ipad.name, runtime=ipad.os, physical_ipad=isinstance(ipad, IPad),
                   host_sha256=sha(ipad.app / 'Neo98'), display_path=state.get('displayPath'),
                   resolution=[1024, 768], detail=2, uncapped=uncapped, **metrics(data), **cadence)
-    (out / 'summary.json').write_text(json.dumps(report, indent=2) + '\n')
-    print(json.dumps(report, indent=2))
     if report['errors'] or not report['tnl_primitives_per_present'] or not report['resident']:
         raise ValueError('Check the GPU or display path in profile.csv')
+    return report
+
+
+def collect(ipad, run, out, uncapped=True, *, machine=None, dim=False):
+    try:
+        report = read_demo(ipad, run, out, uncapped, machine=machine)
+    finally:
+        if dim:
+            release_display(ipad, out)
+    (out / 'summary.json').write_text(json.dumps(report, indent=2, allow_nan=False) + '\n')
+    print(json.dumps(report, indent=2, allow_nan=False))
+
+
+def launch_options(run, paced, machine, dim, flutter_texture):
+    env = dict(NEO98_TEST_RUN=run, NEO98_PROFILE='1')
+    flags = ['--test-start', '--test-copy', '--test-demo', '--test-50']
+    if not paced:
+        env['NEO98_UNCAPPED'] = '1'
+    if machine is not None:
+        flags.extend(['--test-inspect', '--test-machine=' + machine])
+    if dim:
+        flags.append('--test-dim')
+    if flutter_texture:
+        env['NEO98_FLUTTER_TEXTURE'] = '1'
+    return flags, env
 
 
 def main():
@@ -138,15 +211,19 @@ def main():
     parser.add_argument('--device', required=True)
     parser.add_argument('--app', type=Path, help='local copy of the installed physical test app')
     parser.add_argument('--simulator', action='store_true', help='use an explicitly selected booted QA simulator')
+    parser.add_argument('--machine', help='UUID of the installed physical iPad Windows system')
     parser.add_argument('--paced', action='store_true', help='retain guest vsync and the normal frame clock')
+    parser.add_argument('--dim', action='store_true', help='dim and restore the physical iPad display')
+    parser.add_argument('--flutter-texture', action='store_true', help='use Flutter texture rendering')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--collect', action='store_true', help='read the last run without launching the app')
     args = parser.parse_args()
     os.umask(0o077)
     try:
+        machine = str(uuid.UUID(args.machine)).upper() if args.machine is not None else None
         if args.simulator:
-            if args.app is not None:
-                raise ValueError('The simulator uses its installed app')
+            if args.app is not None or machine is not None or args.dim:
+                raise ValueError('The simulator uses its installed app and single system without display dimming')
             ipad = DemoSimulator(args.device)
             if args.out.resolve().is_relative_to(ipad.root.resolve()):
                 raise ValueError('Write results outside the simulator container')
@@ -160,10 +237,7 @@ def main():
             args.out.mkdir(parents=True)
             run = str(uuid.uuid4()).upper()
             (args.out / 'run.txt').write_text(run + '\n')
-            env = dict(NEO98_TEST_RUN=run, NEO98_PROFILE='1')
-            if not args.paced:
-                env['NEO98_UNCAPPED'] = '1'
-            flags = ['--test-start', '--test-copy', '--test-demo', '--test-50']
+            flags, env = launch_options(run, args.paced, machine, args.dim, args.flutter_texture)
             if args.simulator:
                 parent = {k: v for k, v in os.environ.items() if not k.startswith('SIMCTL_CHILD_NEO98_')}
                 parent.update({'SIMCTL_CHILD_' + k: v for k, v in env.items()})
@@ -171,11 +245,18 @@ def main():
             else:
                 ipad.command('process', 'launch', '--terminate-existing', '--environment-variables',
                              json.dumps(env), launch=[ipad.bundle, '--', *flags])
-            ipad.wait_for_copy(run, ('demo3d',))
-            for state in ipad.run_states(run, 75, can_collect=True):
-                if state['phase'] == 'stopped':
-                    break
-        collect(ipad, run, args.out, uncapped=not args.paced)
+            try:
+                ipad.wait_for_copy(run, ('demo3d',), machine=machine)
+                for state in ipad.run_states(run, 75, can_collect=True):
+                    if machine is not None and state.get('id') != machine:
+                        raise ValueError('Unexpected Windows system')
+                    if state['phase'] == 'stopped':
+                        break
+            except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError):
+                if args.dim:
+                    release_display(ipad, args.out)
+                raise
+        collect(ipad, run, args.out, uncapped=not args.paced, machine=machine, dim=args.dim)
     except (OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
         parser.error(str(exc))
 

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
 
 import 'portrait_controls.dart';
@@ -1080,6 +1081,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
           _offset = Offset.zero;
         }
         if (_area.isEmpty) return const SizedBox.shrink();
+        final zoomPercent = (_zoom * 100).round();
         return Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: _down,
@@ -1109,11 +1111,18 @@ class _GuestSurfaceState extends State<GuestSurface> {
                 child: Semantics(
                   identifier: 'desktop.screen',
                   image: true,
-                  label: 'Windows 98 桌面，${Resolution.dimensions(_picture)}',
+                  label: 'Windows 98 桌面，${Resolution.dimensions(_picture)}'
+                      '${zoomPercent > 100 ? '，缩放 $zoomPercent%' : ''}',
                   value: widget.model.window,
-                  child: Texture(
-                      textureId: widget.model.texture,
-                      filterQuality: FilterQuality.none),
+                  child: widget.model.screenPlane
+                      ? UiKitView(
+                          key: ValueKey(widget.model.texture),
+                          viewType: 'org.neo98/screen',
+                          hitTestBehavior:
+                              PlatformViewHitTestBehavior.transparent)
+                      : Texture(
+                          textureId: widget.model.texture,
+                          filterQuality: FilterQuality.none),
                 )),
           ]),
         );

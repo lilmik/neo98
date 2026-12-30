@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export NEO98_CPU=unicorn
-case "${NEO98_TCI_VARIANT:-TUNED}" in
+case "${NEO98_TCI_VARIANT:-REUSE}" in
     REUSE) python3 ios/build_core.py macosx -j 3 --tci-tuned
            core=build/ios/macosx/tci-lab/libNeo98-reuse.a ;;
     TUNED) python3 ios/build_core.py macosx -j 3 --tci-tuned
