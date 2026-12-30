@@ -57,6 +57,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   bool _shortcuts = true;
   bool _imeWasVisible = false;
   bool? _forceHalfWidth;
+  final _toolsPosition = ValueNotifier<Alignment?>(null);
   Alignment _exitPosition = Alignment.centerRight;
   bool get _halfWidth => _forceHalfWidth ?? model.halfWidth;
   String _input(String text) => _halfWidth ? halfWidthInput(text) : text;
@@ -88,6 +89,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
       _setChrome();
     }
     FocusManager.instance.removeEarlyKeyEventHandler(_routeKey);
+    _toolsPosition.dispose();
     _editor.dispose();
     _focus.dispose();
     super.dispose();
@@ -477,7 +479,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
 
   Widget _toolbar(double width) {
     final enabled = model.ready && !model.paused && model.stopped.isEmpty;
-    // Leave room for all seven actions on a phone or in a narrow split view.
+    // Leave room for the actions in a narrow split view.
     final compact = width < 400;
     final actions = <Widget>[
       _button(
@@ -532,10 +534,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         _button('shortcuts', '系统快捷键', Icons.bolt_rounded,
             enabled ? _toggleShortcuts : null,
             selected: _shortcuts),
-      _captureButton(enabled),
-      _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
-          enabled ? _toggleKeyboard : null,
-          selected: _keyboard),
       _button(
           'pause',
           model.paused ? '继续' : '暂停',
@@ -547,8 +545,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                   if (_keyboard) _toggleKeyboard();
                   model.pause(!model.paused);
                 }),
-      _button('full', '全屏', Icons.fullscreen,
-          enabled ? () => _fullscreen(true) : null),
     ];
     return ColoredBox(
       color: _bar,
@@ -559,6 +555,77 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 ? [for (final action in actions) Expanded(child: action)]
                 : actions),
       ),
+    );
+  }
+
+  // Only the overlay updates while dragging. Its normalized position
+  // survives rotation and fullscreen without resizing the guest surface.
+  Widget _floatingTools(bool enabled, double? monitorHeight) {
+    const width = kMinInteractiveDimension;
+    const height = width * 3 + 20;
+    final panel = Material(
+      color: const Color(0xf21b353e),
+      elevation: 5,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: Colors.white24),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: Column(children: [
+          const SizedBox(
+            key: ValueKey('desktop.toolsGrip'),
+            width: width,
+            height: 20,
+            child: Icon(Icons.drag_indicator, size: 18, color: Colors.white54),
+          ),
+          _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
+              enabled ? _toggleKeyboard : null,
+              selected: _keyboard),
+          _captureButton(enabled),
+          _button('full', '全屏', Icons.fullscreen,
+              enabled ? () => _fullscreen(true) : null),
+        ]),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.all(10),
+      child: LayoutBuilder(builder: (context, box) {
+        final scale = math.min(
+            1.0, math.min(box.maxHeight / height, box.maxWidth / width));
+        final dx = math.max(1.0, box.maxWidth - width * scale);
+        final dy = math.max(1.0, box.maxHeight - height * scale);
+        return ValueListenableBuilder<Alignment?>(
+          valueListenable: _toolsPosition,
+          child: panel,
+          builder: (context, saved, child) {
+            // Center beside the monitor, not over Pause on tall tablets.
+            final initialY = monitorHeight == null
+                ? 0.0
+                : ((monitorHeight - 20 - height * scale) / dy - 1)
+                    .clamp(-1.0, 1.0);
+            final position = saved ?? Alignment(1, initialY);
+            return Align(
+              alignment: position,
+              child: GestureDetector(
+                key: const ValueKey('desktop.floatingTools'),
+                behavior: HitTestBehavior.opaque,
+                dragStartBehavior: DragStartBehavior.down,
+                onPanUpdate: (event) {
+                  final current = _toolsPosition.value ?? position;
+                  _toolsPosition.value = Alignment(
+                    (current.x + 2 * event.delta.dx / dx).clamp(-1.0, 1.0),
+                    (current.y + 2 * event.delta.dy / dy).clamp(-1.0, 1.0),
+                  );
+                },
+                child: FittedBox(fit: BoxFit.scaleDown, child: child),
+              ),
+            );
+          },
+        );
+      }),
     );
   }
 
@@ -780,18 +847,22 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
               right: !_full,
               child: LayoutBuilder(builder: (context, box) {
                 final controls = portrait && box.maxHeight > 260;
+                final fillPortrait = _full && box.maxHeight > box.maxWidth;
                 final screen = Stack(fit: StackFit.expand, children: [
                   const ColoredBox(color: Colors.black),
                   if (model.texture >= 0 && !model.frame.isEmpty)
                     Center(
                         child: AspectRatio(
                             key: const ValueKey('desktop.viewport'),
-                            aspectRatio: output.aspectRatio,
+                            aspectRatio: fillPortrait
+                                ? box.biggest.aspectRatio
+                                : output.aspectRatio,
                             child: IgnorePointer(
                                 ignoring: blocked,
                                 child: GuestSurface(
                                     key: _surface,
                                     model: model,
+                                    fillViewport: fillPortrait,
                                     alignTop: controls)))),
                   if (_keyboard)
                     Positioned(
@@ -839,47 +910,55 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 // toolbar. Only then fit the whole desktop into the gap.
                 final height = math.min(
                     normalHeight, math.max(0.0, contentHeight - imeInset));
+                final desktop = Column(children: [
+                  if (!_full && !portrait) _toolbar(box.maxWidth),
+                  if (controls)
+                    SizedBox(height: height, child: screen)
+                  else
+                    Expanded(child: screen),
+                  if (portrait) _toolbar(box.maxWidth),
+                  if (_shortcuts &&
+                      !_full &&
+                      !blocked &&
+                      !controls &&
+                      box.maxHeight > 190)
+                    SystemShortcuts(onSend: _shortcut),
+                  if (_keyboard && controls)
+                    Expanded(child: _portraitIme(imeInset, blocked))
+                  else if (_keyboard)
+                    _keys()
+                  else if (controls)
+                    Expanded(
+                        child: blocked
+                            ? const SizedBox.shrink()
+                            : PortraitControls(
+                                model: model, shortcuts: _shortcuts))
+                  else if (!_full && model.startupProgram == 'elemarts')
+                    _gameKeys(!blocked)
+                  else if (!_full && _shortcuts && !blocked)
+                    const SizedBox.shrink()
+                  else if (!_full)
+                    Padding(
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 9, horizontal: 12),
+                        child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                                '${Resolution.dimensions(output)}    ·    $gestures    双指缩放与平移',
+                                style: const TextStyle(
+                                    color: Color(0xffbdd1d6), fontSize: 12)))),
+                ]);
                 return Listener(
                     onPointerDown: (_) => _soloWin = null,
                     onPointerSignal: (_) => _soloWin = null,
-                    child: Column(children: [
-                      if (!_full && !portrait) _toolbar(box.maxWidth),
-                      if (controls)
-                        SizedBox(height: height, child: screen)
-                      else
-                        Expanded(child: screen),
-                      if (portrait) _toolbar(box.maxWidth),
-                      if (_shortcuts &&
-                          !_full &&
-                          !blocked &&
-                          !controls &&
-                          box.maxHeight > 190)
-                        SystemShortcuts(onSend: _shortcut),
-                      if (_keyboard && controls)
-                        Expanded(child: _portraitIme(imeInset, blocked))
-                      else if (_keyboard)
-                        _keys()
-                      else if (controls)
-                        Expanded(
-                            child: blocked
-                                ? const SizedBox.shrink()
-                                : PortraitControls(
-                                    model: model, shortcuts: _shortcuts))
-                      else if (!_full && model.startupProgram == 'elemarts')
-                        _gameKeys(!blocked)
-                      else if (!_full && _shortcuts && !blocked)
-                        const SizedBox.shrink()
-                      else if (!_full)
-                        Padding(
-                            padding: const EdgeInsets.symmetric(
-                                vertical: 9, horizontal: 12),
-                            child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                    '${Resolution.dimensions(output)}    ·    $gestures    双指缩放与平移',
-                                    style: const TextStyle(
-                                        color: Color(0xffbdd1d6),
-                                        fontSize: 12)))),
+                    child: Stack(fit: StackFit.expand, children: [
+                      desktop,
+                      if (!_full)
+                        Positioned.fill(
+                          bottom: imeInset,
+                          child: _floatingTools(
+                              !blocked, controls ? height : null),
+                        ),
                     ]));
               })),
         ));
@@ -957,11 +1036,16 @@ class _CaptureHintState extends State<_CaptureHint> {
 }
 
 /// Map the current guest picture, including DOS mode switches, into a
-/// letterboxed viewport. Keep coordinates relative to the zoomed picture.
+/// viewport. Keep coordinates relative to the displayed picture, including
+/// non-uniform scaling in portrait fullscreen.
 class GuestSurface extends StatefulWidget {
-  const GuestSurface({super.key, required this.model, this.alignTop = false});
+  const GuestSurface(
+      {super.key,
+      required this.model,
+      this.alignTop = false,
+      this.fillViewport = false});
   final RuntimeModel model;
-  final bool alignTop;
+  final bool alignTop, fillViewport;
   @override
   State<GuestSurface> createState() => _GuestSurfaceState();
 }
@@ -1013,7 +1097,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
   Rect get _fitted {
     final fit =
         math.min(_area.width / _picture.width, _area.height / _picture.height);
-    final size = _picture * (fit * _zoom);
+    final size = widget.fillViewport ? _area * _zoom : _picture * (fit * _zoom);
     final align = widget.alignTop && size.height <= _area.height
         ? Alignment.topCenter
         : Alignment.center;

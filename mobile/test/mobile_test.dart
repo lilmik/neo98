@@ -859,6 +859,36 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('portrait fullscreen fills both axes and maps the entire guest',
+      (t) async {
+    const size = Size(800, 1200);
+    final port = await show(t, desktop: true, size: size);
+    final picture = find.byType(Texture);
+    final original = t.getRect(picture);
+    await t.tap(find.byTooltip('全屏'));
+    await t.pumpAndSettle();
+    expect(t.getRect(picture), Offset.zero & size);
+    expect(find.byKey(const ValueKey('trackpad')), findsNothing);
+    for (final x in [0, 799]) {
+      for (final y in [0, 1199]) {
+        await t.tapAt(Offset(x + .5, y + .5));
+        await t.pump(const Duration(milliseconds: 120));
+        expect(port.args('pointer').last, [x, y ~/ 2, 0]);
+      }
+    }
+    await port.callback!('frame', {'width': 640, 'height': 400});
+    await t.pumpAndSettle();
+    expect(t.getRect(picture), Offset.zero & size);
+    await t.tapAt(const Offset(400, 900));
+    await t.pump(const Duration(milliseconds: 120));
+    expect(port.args('pointer').last, [320, 300, 0]);
+    await port.callback!('frame', {'width': 800, 'height': 600});
+    await t.tap(find.byTooltip('退出全屏'));
+    await t.pumpAndSettle();
+    expect(t.getRect(picture), original);
+    expect(port.args('start'), hasLength(1));
+  });
+
   testWidgets('screen plane fallback keeps the host texture ID', (t) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(

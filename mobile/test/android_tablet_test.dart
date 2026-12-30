@@ -209,6 +209,82 @@ void main() {
   );
 
   testWidgets(
+    'Android floating desktop tools drag, clamp, rotate, and survive fullscreen',
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(800, 1280);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final port = TabletPort();
+      await t.pumpWidget(Neo98App(model: RuntimeModel(port)));
+      await t.pumpAndSettle();
+      await t.tap(find.text('启动 Windows'));
+      await t.pumpAndSettle();
+
+      final tools = find.byKey(const ValueKey('desktop.floatingTools'));
+      final grip = find.byKey(const ValueKey('desktop.toolsGrip'));
+      expect(tools, findsOneWidget);
+      expect(grip, findsOneWidget);
+      expect(find.byTooltip('键盘'), findsOneWidget);
+      final captureButton = find.byTooltip('捕获键鼠');
+      expect(captureButton, findsOneWidget);
+      expect(find.byTooltip('全屏'), findsOneWidget);
+      expect(800 - t.getRect(tools).right, lessThan(24));
+      final keyboardRect = t.getRect(find.byTooltip('键盘'));
+      final captureRect = t.getRect(captureButton);
+      final fullRect = t.getRect(find.byTooltip('全屏'));
+      expect(keyboardRect.center.dy, lessThan(captureRect.center.dy));
+      expect(captureRect.center.dy, lessThan(fullRect.center.dy));
+      final initial = t.getRect(tools);
+
+      final pointerCallsBeforeDrag = port.args('pointer').length;
+      final drag = await t.startGesture(t.getCenter(grip));
+      await drag.moveBy(const Offset(-240, 170));
+      await drag.up();
+      await t.pumpAndSettle();
+      final moved = t.getRect(tools);
+      expect(moved.left, lessThan(initial.left - 100));
+      expect(moved.top, greaterThan(initial.top + 80));
+      expect(port.args('pointer'), hasLength(pointerCallsBeforeDrag));
+
+      // A far edge drag is clamped to the screen, without depending on the
+      // floating column's exact width or height.
+      final edgeDrag = await t.startGesture(t.getCenter(grip));
+      await edgeDrag.moveBy(const Offset(-2000, -2000));
+      await edgeDrag.up();
+      await t.pumpAndSettle();
+      final clamped = t.getRect(tools);
+      expect(clamped.left, greaterThanOrEqualTo(0));
+      expect(clamped.top, greaterThanOrEqualTo(0));
+      expect(clamped.right, lessThanOrEqualTo(800));
+      expect(clamped.bottom, lessThanOrEqualTo(1280));
+
+      t.view.physicalSize = const Size(1280, 800);
+      await t.pumpAndSettle();
+      final landscape = t.getRect(tools);
+      expect(landscape.left, greaterThanOrEqualTo(0));
+      expect(landscape.top, greaterThanOrEqualTo(0));
+      expect(landscape.right, lessThanOrEqualTo(1280));
+      expect(landscape.bottom, lessThanOrEqualTo(800));
+      expect(find.byTooltip('全屏'), findsOneWidget);
+
+      await t.tap(find.byTooltip('全屏'));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('desktop.floatingTools')), findsNothing);
+      expect(find.byTooltip('退出全屏'), findsOneWidget);
+      await t.tap(find.byTooltip('退出全屏'));
+      await t.pumpAndSettle();
+      expect(
+          find.byKey(const ValueKey('desktop.floatingTools')), findsOneWidget);
+      expect(t.getRect(tools), landscape);
+      expect(find.byTooltip('全屏'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+    variant:
+        const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
+  );
+
+  testWidgets(
     'Android portrait native keyboard preserves desktop layout and restores controls',
     (t) async {
       t.view.devicePixelRatio = 1;
@@ -227,7 +303,10 @@ void main() {
       await port.callback!('frame', {'width': 1280, 'height': 800});
       await t.pumpAndSettle();
 
-      final toolbar = find.byTooltip('键盘');
+      // The pause control measures the persistent original toolbar while the
+      // keyboard button remains the entry point for text mode.
+      final toolbar = find.byTooltip('暂停');
+      final keyboardButton = find.byTooltip('键盘');
       final viewport = find.byKey(const ValueKey('desktop.viewport'));
       final texture = find.byType(Texture);
       final pad = find.byKey(const ValueKey('trackpad'));
@@ -236,7 +315,7 @@ void main() {
       final viewportRect = t.getRect(viewport);
       final textureRect = t.getRect(texture);
 
-      await t.tap(toolbar);
+      await t.tap(keyboardButton);
       await t.pumpAndSettle();
       expect(find.byType(TextField), findsOneWidget);
       expect(pad, findsNothing);
@@ -320,7 +399,8 @@ void main() {
       await port.callback!('frame', {'width': 1280, 'height': 800});
       await t.pumpAndSettle();
 
-      final toolbar = find.byTooltip('键盘');
+      final toolbar = find.byTooltip('暂停');
+      final keyboardButton = find.byTooltip('键盘');
       final viewport = find.byKey(const ValueKey('desktop.viewport'));
       final texture = find.byType(Texture);
       final pad = find.byKey(const ValueKey('trackpad'));
@@ -329,7 +409,7 @@ void main() {
       final originalTextureRect = t.getRect(texture);
       expect(pad, findsOneWidget);
 
-      await t.tap(toolbar);
+      await t.tap(keyboardButton);
       await t.pumpAndSettle();
       // Before the platform reports an IME inset, input mode remains active.
       expect(find.byType(TextField), findsOneWidget);

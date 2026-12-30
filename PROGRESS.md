@@ -1,8 +1,14 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 01:02（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 01:07（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 键盘、鼠标与全屏按钮布局
+
+OPPO 已同签名原位升级到第 25 版，Neo98 已在前台，交由用户体验。键盘、鼠标与全屏按钮改为右侧可拖动浮栏。横竖屏切换和退出全屏后保留当前会话内的相对位置。全屏保留原有键鼠释放与退出控件。
+
+竖屏全屏时按屏幕宽高拉伸完整画面，不裁剪或改变 Win98 分辨率。普通竖屏和横屏显示比例不变。Flutter 85/85、静态分析通过，覆盖浮栏拖动和边界、输入法、四角点击、游戏模式切换及全屏还原。签名、FEX、Vulkan、16 KB 对齐通过。OPPO 已确认安装和启动，未代用户操作 Win98，未安装到 iPad。
 
 ## 输入法遮挡与恢复
 
