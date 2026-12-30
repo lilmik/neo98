@@ -880,6 +880,38 @@ void Application::DeleteModule(unsigned index)
         modules[i].dependencies.Remove(index);
     while (module_watermark > 1 && !modules[module_watermark - 1].kind) --module_watermark;
 }
+// A worker can still be inside a shared image when another worker drops
+// the last LoadLibrary reference. In particular, a suspended Win32 call
+// resumes at the saved return address, with the image's SEH frames live.
+// Keep those images and their imports through the end of the call. Inspect
+// actual instruction pointers and gate returns, never arbitrary stack words.
+bool Application::RetainBusyImages(ModuleSet &reachable)
+{
+    bool retained = false;
+    for (unsigned i = 0, limit = ThreadSlotLimit(); i < limit; ++i)
+    {
+        const auto &thread = threads[i];
+        if (i == current_thread || !thread.context || thread.done) continue;
+        unsigned address = ThreadEip(i);
+        if (thread.pending && address - GateBase < GateRegionBytes)
+        {
+            unsigned esp = 0;
+            if (cpu->ContextGet(thread.context, Reg::Esp, esp) != CpuError::Ok ||
+                cpu->Read(esp, &address, sizeof address) != CpuError::Ok) continue;
+        }
+        if (!Win98SessionArena::InSharedArena(address)) continue;
+        for (unsigned slot = 1; slot < module_watermark; ++slot)
+        {
+            const auto &m = modules[slot];
+            if (m.kind != 3 || !m.attached || !m.pe || reachable.Has(slot) ||
+                address - m.handle >= m.pe->SizeOfImage()) continue;
+            reachable.Add(slot);
+            retained = true;
+            break;
+        }
+    }
+    return retained;
+}
 void Application::CollectModules()
 {
     // Process detach keeps every image mapped until all entry points return.
@@ -895,15 +927,26 @@ void Application::CollectModules()
         for (unsigned i = 1; i < module_watermark; ++i)
             if (modules[i].references || modules[i].initializing)
                 reachable.Add(i);
-        for (unsigned pass = 0; pass < module_watermark; ++pass)
+        auto markImports = [&]()
         {
-            ModuleSet before = reachable;
-            for (unsigned i = 0; i < module_watermark; ++i)
-                if (reachable.Has(i))
-                    reachable.Merge(modules[i].dependencies);
-            if (reachable == before)
+            for (unsigned pass = 0; pass < module_watermark; ++pass)
+            {
+                ModuleSet before = reachable;
+                for (unsigned i = 0; i < module_watermark; ++i)
+                    if (reachable.Has(i))
+                        reachable.Merge(modules[i].dependencies);
+                if (reachable == before) break;
+            }
+        };
+        markImports();
+        deferred_module_cleanup = false;
+        for (unsigned i = 1; i < module_watermark; ++i)
+            if (!reachable.Has(i) && modules[i].kind == 3 && Win98SessionArena::InSharedArena(modules[i].handle))
+            {
+                deferred_module_cleanup = RetainBusyImages(reachable);
+                if (deferred_module_cleanup) markImports();
                 break;
-        }
+            }
         unsigned chosen = Missing;
         for (unsigned i = 1; i < module_watermark; ++i)
             if (modules[i].kind && !reachable.Has(i) &&
@@ -962,6 +1005,10 @@ void Application::NotifyModules(unsigned reason)
             Call(m.pe->Entry(), args, 3);
         }
     }
+    // RunEnd holds the loader lock here. Recheck any other live workers
+    // before detaching the image whose last worker just returned.
+    if (reason == 3 && deferred_module_cleanup && state != Failed && state != Exited)
+        CollectModules();
 }
 void Application::TerminateModules()
 {

@@ -1,10 +1,21 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-30 21:55（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.2) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-30 22:24（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+
+**平板 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## DirectX 运行环境复核
+
+| 检查 | 结果 | 边界 |
+| --- | --- | --- |
+| 原系统对照 | OPPO 连续运行后出现 3DMark 2000 要求 DirectX 7 和正确驱动的提示。只重启原系统后，3DMark 2000、《魔法少年》和《仙剑 98》均能启动，游戏退出后再次启动 3DMark 也成功 | 原报错有间歇性。仅凭弹窗无法确定系统缺少哪个版本 |
+| 运行库 | 旧包 86 个文件与 9.0c 清单相符，DxDiag 首次启动仍报 0x80040154。独立副本运行原版 DXSETUP 并重启，完成 43 项替换、43 项清理，零失败。DxDiag 显示 4.09.0000.0904，声音、音乐、输入和网络页无错误 | 应用更新不会改动旧系统的 DirectX 注册。库内原系统保留原存档 |
+| 导入和图形 | 独立包回读校验 C 盘 7153 个文件、D 盘 3609 个文件及注册表。原 13 个游戏入口保留。「系统测试」含 CPU-Z 和 DxDiag。OPPO 上 Vulkan、DirectDraw、Direct3D 已启用，DxDiag 旋转方块 7、8、9 均报告成功。三款程序进入菜单或标题页 | 真机图形和游戏在第 15 版上验证。第 16 版仅启动至桌面，未跑分 |
+| 连续退出 | 本机 Metal 日志记录到 DDHELP 一个线程仍等待返回 DDRAW，另一线程已卸载该模块。通用加载器在存在活动调用时保留共享映像和依赖，在后续回收或工作线程退出时重查。两种顺序的独立 DLL 用例都完成两次卸载。两轮和六轮交替退出后，3DMark 均进入选择页 | 修复了可复现的卸载问题。未确认它能解释平板上每一种 DirectX 提示。未按游戏名修改行为 |
 
 **平板 0.1.2（15）**　OPPO 已原位安装，原应用身份和首次安装时间保持不变。真机安装文件的 SHA-256 与正式 APK 一致。真机复测结束时回到 Win98 桌面，鼠标捕获已释放。iPadOS 15 及以上的未签名 IPA 已构建并校验，本轮按计划留包，未安装到 iPad。私人系统、游戏、CPU-Z、音色库、签名凭据和设备标识均不随公开版本发布。
 
-## 本轮兼容性验证
+## 0.1.2 兼容性验证
 
 基线为 0.1.1（12）。在系统库的齿轮菜单里设置方向键、MIDI 和全屏关闭行为，正常关机后可切换。三项设置对所有程序通用。保留 REUSE、FEX、Metal、Vulkan 和像素清晰模式。
 

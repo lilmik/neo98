@@ -1,6 +1,6 @@
 # Neo98 移动界面
 
-[下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.2) · [安装、校验与发布](RELEASE.md) · [近期验证](../PROGRESS.md)
+[下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装、校验与发布](RELEASE.md) · [近期验证](../PROGRESS.md)
 
 这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 已在两种系统页大小的模拟器和一台 ARM64 平板上验证。鸿蒙待接入。
 

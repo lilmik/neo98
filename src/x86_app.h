@@ -857,7 +857,7 @@ private:
     void FreeProcessHeapBlock(unsigned address);
     unsigned binding_module = 0, module_order = 0, loader_owner = 0, loader_depth = 0;
     unsigned next_module_alias = 0x8007;
-    bool collecting_modules = false, modules_terminated = false;
+    bool collecting_modules = false, modules_terminated = false, deferred_module_cleanup = false;
     struct LibraryExEnvironment;
     unsigned ModuleApi(ApiName, const unsigned *);
     unsigned NullModuleIndex();
@@ -915,6 +915,7 @@ private:
     bool InitializeModule(unsigned);
     bool LockLoader();
     void UnlockLoader();
+    bool RetainBusyImages(ModuleSet &reachable);
     void CollectModules();
     void DeleteModule(unsigned);
     // src/x86_module_image.cpp: the readable PE header page of a native
