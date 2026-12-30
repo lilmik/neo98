@@ -45,7 +45,7 @@ typedef struct {
     N98KeyPhase phase;
     bool forward;
 } N98HostKey;
-typedef enum { N98KeysHost, N98KeysConsumed, N98KeysStart, N98KeysReleaseCapture } N98KeyRoute;
+typedef enum { N98KeysHost, N98KeysConsumed, N98KeysStart } N98KeyRoute;
 N98KeyRoute n98_input_keys(N98HostInput *input, N98HostKey *keys, size_t count, bool alternateStart);
 
 #ifdef __cplusplus

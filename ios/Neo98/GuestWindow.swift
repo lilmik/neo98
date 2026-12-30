@@ -158,7 +158,6 @@ final class GuestWindow: UIWindow {
             for (i, press) in presses.enumerated() { keys[i] = Self.hostKey(press) }
             switch n98_input_keys(&input, keys.baseAddress, keys.count, alternateStart) {
             case N98KeysStart: openStartMenu?()
-            case N98KeysReleaseCapture: capture(false)
             case N98KeysConsumed:
                 for key in keys where key.forward {
                     worker.send(.hardware(key.usage, key.phase == N98KeyDown))

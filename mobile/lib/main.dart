@@ -84,10 +84,9 @@ class _Neo98AppState extends State<Neo98App> {
           builder: (context, _) {
             final portrait =
                 MediaQuery.orientationOf(context) == Orientation.portrait;
-            if (portrait != model.portrait) {
-              WidgetsBinding.instance
-                  .addPostFrameCallback((_) => model.orient(portrait));
-            }
+            final window = MediaQuery.sizeOf(context);
+            WidgetsBinding.instance
+                .addPostFrameCallback((_) => model.orient(portrait, window));
             if (!model.loaded) {
               return const Scaffold(
                   body: Center(child: CircularProgressIndicator()));

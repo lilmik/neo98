@@ -180,8 +180,7 @@ public final class MainActivity extends FlutterActivity {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (host != 0) {
             CapturedKeyboard.Route route = capturedKeyboard.route(event, capturing,
-                    (usage, down) -> nativeInput(host, "hardware", new long[]{usage, down ? 1 : 0}),
-                    () -> setCapture(false));
+                    (usage, down) -> nativeInput(host, "hardware", new long[]{usage, down ? 1 : 0}));
             if (route == CapturedKeyboard.Route.CAPTURED) return true;
             if (route == CapturedKeyboard.Route.ANDROID) return false;
         }

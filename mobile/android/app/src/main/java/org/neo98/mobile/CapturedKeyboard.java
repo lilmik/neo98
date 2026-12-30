@@ -67,7 +67,7 @@ final class CapturedKeyboard {
             if (!held.containsValue(usage)) sink.send(usage, false);
     }
 
-    Route route(KeyEvent event, boolean capturing, Sink sink, Runnable releaseCapture) {
+    Route route(KeyEvent event, boolean capturing, Sink sink) {
         int action = event.getAction();
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return Route.FLUTTER;
         boolean down = action == KeyEvent.ACTION_DOWN;
@@ -104,11 +104,6 @@ final class CapturedKeyboard {
             return Route.ANDROID;
         }
         if (event.isSystem() || !down) return Route.FLUTTER;
-        if (code == KeyEvent.KEYCODE_G && event.isCtrlPressed() && event.isAltPressed()) {
-            consumed.add(key);
-            releaseCapture.run();
-            return Route.CAPTURED;
-        }
         int usage = usage(event);
         if (usage == 0) return Route.FLUTTER;
         if (event.getRepeatCount() == 0) {

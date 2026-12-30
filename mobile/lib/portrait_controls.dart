@@ -531,7 +531,6 @@ class HeldArrowKey extends StatefulWidget {
     required this.builder,
     this.identifier,
     this.enabled = true,
-    this.onShortcut,
     this.onStart,
     this.onEnd,
   });
@@ -541,7 +540,6 @@ class HeldArrowKey extends StatefulWidget {
   final String label;
   final String? identifier;
   final bool enabled;
-  final bool Function()? onShortcut;
   final VoidCallback? onStart, onEnd;
   final Widget Function(bool pressed) builder;
 
@@ -563,9 +561,8 @@ class _HeldArrowKeyState extends State<HeldArrowKey>
 
   void _press() {
     widget.onStart?.call();
-    final shortcut = widget.onShortcut?.call() == true;
     if (!widget.model.continuousArrows) {
-      if (!shortcut) widget.model.key(widget.vk);
+      widget.model.key(widget.vk);
       if (_finger != null) {
         _repeat = Timer(const Duration(milliseconds: 430), () {
           _repeat = Timer.periodic(const Duration(milliseconds: 85),
@@ -574,7 +571,6 @@ class _HeldArrowKeyState extends State<HeldArrowKey>
       }
       return;
     }
-    if (shortcut) return;
     _held = true;
     widget.model.arrow(widget.vk, true);
   }

@@ -19,7 +19,7 @@ public final class TestCapturedKeyboard {
 
         void route(CapturedKeyboard.Route expected, KeyEvent event) {
             CapturedKeyboard.Route actual = keyboard.route(event, capturing,
-                    (usage, down) -> edges.add(new Edge(usage, down)), this::loseFocus);
+                    (usage, down) -> edges.add(new Edge(usage, down)));
             equal(expected, actual);
         }
 
@@ -135,20 +135,20 @@ public final class TestCapturedKeyboard {
         s.expectEdges(up(4));
     }
 
-    private static void captureExitChord() {
+    private static void capturedCtrlAltG() {
         Scenario s = new Scenario();
         s.route(CAPTURED, key(ACTION_DOWN, 113, 29, 1, 0, META_CTRL_ON));
         s.route(CAPTURED, key(ACTION_DOWN, 58, 100, 1, 0, META_CTRL_ON | META_ALT_ON));
         s.route(CAPTURED, key(ACTION_DOWN, KEYCODE_G, 34, 1, 0,
                 META_CTRL_ON | META_ALT_ON));
-        equal(false, s.capturing);
-        equal(1, s.releaseCount);
-        s.expectEdges(down(0xe0), down(0xe6));
-        s.route(CAPTURED, key(ACTION_DOWN, KEYCODE_G, 34, 1, 1, META_ALT_ON));
-        s.route(CAPTURED, key(ACTION_UP, KEYCODE_G, 34, 1, 0, META_ALT_ON));
+        equal(true, s.capturing);
+        equal(0, s.releaseCount);
+        s.expectEdges(down(0xe0), down(0xe6), down(0x0a));
+        s.route(CAPTURED, key(ACTION_DOWN, KEYCODE_G, 34, 1, 1, META_CTRL_ON | META_ALT_ON));
+        s.route(CAPTURED, key(ACTION_UP, KEYCODE_G, 34, 1, 0, META_CTRL_ON | META_ALT_ON));
         s.route(CAPTURED, key(ACTION_UP, 113, 29, 1, 0, META_ALT_ON));
         s.route(CAPTURED, key(ACTION_UP, 58, 100, 1, 0, 0));
-        s.expectEdges();
+        s.expectEdges(up(0x0a), up(0xe0), up(0xe6));
     }
 
     private static void uncapturedAndCanceled() {
@@ -171,7 +171,7 @@ public final class TestCapturedKeyboard {
         sideModifiers(59, 42, 0xe1, 60, 54, 0xe5, META_SHIFT_ON);
         sideModifiers(57, 56, 0xe2, 58, 100, 0xe6, META_ALT_ON);
         androidChordsAndLostUp();
-        captureExitChord();
+        capturedCtrlAltG();
         uncapturedAndCanceled();
         System.out.println("CapturedKeyboard: 9 scenarios passed");
     }

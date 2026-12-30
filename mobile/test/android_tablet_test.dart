@@ -152,7 +152,7 @@ void main() {
   );
 
   testWidgets(
-    'Android large tablet starts at half, rotates to portrait 4:3, and accepts input',
+    'Android large tablet keeps custom controls separate by orientation',
     (t) async {
       t.view.devicePixelRatio = 2;
       t.view.physicalSize = const Size(2560, 1600);
@@ -170,6 +170,8 @@ void main() {
       expect(t.getSize(find.byType(Texture)).aspectRatio, closeTo(1.6, .001));
       final pad = find.byKey(const ValueKey('trackpad'));
       expect(pad, findsNothing); // Landscape uses a mouse-style touch surface.
+      expect(find.text('Enter'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
       expect(find.byTooltip('键盘'), findsOneWidget);
 
       t.view.physicalSize = const Size(1600, 2560);
@@ -180,27 +182,64 @@ void main() {
       expect(t.getSize(find.byType(Texture)).aspectRatio, closeTo(4 / 3, .001));
       expect(pad, findsOneWidget);
       expect(find.text('Enter'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
 
+      // The portrait default is the custom key panel. Enter is sent as a
+      // guest key and the panel toggle returns to the trackpad surface.
+      await t.tap(find.text('Enter'));
+      await t.pump();
+      expect(port.args('key').last, [13, 0x200]);
       await t.tap(find.byTooltip('键盘'));
       await t.pumpAndSettle();
       expect(pad, findsNothing);
-      expect(find.byType(TextField), findsOneWidget);
-      t.testTextInput.updateEditingValue(const TextEditingValue(
-        text: '\u200b平板输入',
-        selection: TextSelection.collapsed(offset: 5),
-      ));
-      await t.pump();
-      expect(port.args('text'), ['平板输入']);
+      expect(find.text('Enter'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(t.testTextInput.isVisible, isFalse);
 
       await t.tap(find.byTooltip('键盘'));
       await t.pumpAndSettle();
       expect(pad, findsOneWidget);
+      expect(find.text('Enter'), findsOneWidget);
+
+      // External keyboard input continues through the hardware path while
+      // the custom portrait controls are shown.
+      await t.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      expect(
+          port.args('hardware'),
+          containsAll([
+            [4, 1],
+            [4, 0],
+          ]));
+
+      // The portrait choice does not carry into the landscape mode, whose
+      // default is the mouse-style touch surface.
       t.view.physicalSize = const Size(2560, 1600);
       await t.pumpAndSettle();
       expect(port.args('resize').last, [1280, 800]);
       await port.callback!('frame', {'width': 1280, 'height': 800});
       await t.pumpAndSettle();
       expect(t.getSize(find.byType(Texture)).aspectRatio, closeTo(1.6, .001));
+      expect(pad, findsNothing);
+      expect(find.text('Enter'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+
+      // A landscape-only toggle opens its compact guest keyboard without
+      // changing the saved portrait controls state.
+      await t.tap(find.byTooltip('键盘'));
+      await t.pumpAndSettle();
+      expect(find.text('Esc'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      await t.tap(find.byTooltip('键盘'));
+      await t.pumpAndSettle();
+      expect(find.text('Esc'), findsNothing);
+      t.view.physicalSize = const Size(1600, 2560);
+      await t.pumpAndSettle();
+      await port.callback!('frame', {'width': 800, 'height': 600});
+      await t.pumpAndSettle();
+      expect(pad, findsOneWidget);
+      expect(find.text('Enter'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
       expect(port.args('start'), hasLength(1));
       expect(t.takeException(), isNull);
     },
@@ -209,7 +248,7 @@ void main() {
   );
 
   testWidgets(
-    'Android floating desktop tools drag, clamp, rotate, and survive fullscreen',
+    'Android fullscreen tools stay fixed through rotation and keyboard mode',
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(800, 1280);
@@ -222,62 +261,77 @@ void main() {
       await t.pumpAndSettle();
 
       final tools = find.byKey(const ValueKey('desktop.floatingTools'));
-      final grip = find.byKey(const ValueKey('desktop.toolsGrip'));
-      expect(tools, findsOneWidget);
-      expect(grip, findsOneWidget);
-      expect(find.byTooltip('键盘'), findsOneWidget);
-      final captureButton = find.byTooltip('捕获键鼠');
-      expect(captureButton, findsOneWidget);
+      expect(tools, findsNothing);
+      expect(find.byTooltip('暂停'), findsOneWidget);
       expect(find.byTooltip('全屏'), findsOneWidget);
-      expect(800 - t.getRect(tools).right, lessThan(24));
-      final keyboardRect = t.getRect(find.byTooltip('键盘'));
-      final captureRect = t.getRect(captureButton);
-      final fullRect = t.getRect(find.byTooltip('全屏'));
-      expect(keyboardRect.center.dy, lessThan(captureRect.center.dy));
-      expect(captureRect.center.dy, lessThan(fullRect.center.dy));
-      final initial = t.getRect(tools);
+      await t.tap(find.byTooltip('全屏'));
+      await t.pumpAndSettle();
+      expect(tools, findsOneWidget);
+      expect(port.args('resize').last, [800, 1280]);
+      await port.callback!('frame', {'width': 800, 'height': 1280});
+      await t.pumpAndSettle();
+      expect(t.getSize(find.byType(Texture)), const Size(800, 1280));
+      expect(find.byKey(const ValueKey('desktop.toolsGrip')), findsNothing);
+      expect(find.byTooltip('暂停'), findsNothing);
+      final keyboardButton = find.byTooltip('键盘');
+      final captureButton = find.byTooltip('捕获键鼠');
+      final exitButton = find.byTooltip('退出全屏');
+      expect(keyboardButton, findsOneWidget);
+      expect(captureButton, findsOneWidget);
+      expect(exitButton, findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Enter'), findsNothing); // Fullscreen defaults closed.
+      final toolsRect = t.getRect(tools);
+      expect(toolsRect.right, lessThanOrEqualTo(800));
+      expect((toolsRect.center.dy - 640).abs(), lessThan(180));
+      expect(t.getRect(keyboardButton).center.dy,
+          lessThan(t.getRect(captureButton).center.dy));
+      expect(t.getRect(captureButton).center.dy,
+          lessThan(t.getRect(exitButton).center.dy));
 
       final pointerCallsBeforeDrag = port.args('pointer').length;
-      final drag = await t.startGesture(t.getCenter(grip));
-      await drag.moveBy(const Offset(-240, 170));
+      final beforeButtonDrag = t.getRect(tools);
+      final drag = await t.startGesture(t.getCenter(keyboardButton));
+      await drag.moveBy(const Offset(-180, 120));
       await drag.up();
       await t.pumpAndSettle();
-      final moved = t.getRect(tools);
-      expect(moved.left, lessThan(initial.left - 100));
-      expect(moved.top, greaterThan(initial.top + 80));
+      expect(t.getRect(tools), beforeButtonDrag);
       expect(port.args('pointer'), hasLength(pointerCallsBeforeDrag));
 
-      // A far edge drag is clamped to the screen, without depending on the
-      // floating column's exact width or height.
-      final edgeDrag = await t.startGesture(t.getCenter(grip));
-      await edgeDrag.moveBy(const Offset(-2000, -2000));
-      await edgeDrag.up();
+      await t.tap(keyboardButton);
       await t.pumpAndSettle();
-      final clamped = t.getRect(tools);
-      expect(clamped.left, greaterThanOrEqualTo(0));
-      expect(clamped.top, greaterThanOrEqualTo(0));
-      expect(clamped.right, lessThanOrEqualTo(800));
-      expect(clamped.bottom, lessThanOrEqualTo(1280));
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Esc'), findsOneWidget);
+      expect(find.byTooltip('键盘'), findsOneWidget);
+      await t.tap(find.byTooltip('键盘'));
+      await t.pumpAndSettle();
+      expect(find.text('Esc'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(tools, findsOneWidget);
 
       t.view.physicalSize = const Size(1280, 800);
       await t.pumpAndSettle();
-      final landscape = t.getRect(tools);
-      expect(landscape.left, greaterThanOrEqualTo(0));
-      expect(landscape.top, greaterThanOrEqualTo(0));
-      expect(landscape.right, lessThanOrEqualTo(1280));
-      expect(landscape.bottom, lessThanOrEqualTo(800));
-      expect(find.byTooltip('全屏'), findsOneWidget);
+      expect(port.args('resize').last, [1280, 800]);
+      final landscapeRect = t.getRect(tools);
+      expect(landscapeRect.left, greaterThanOrEqualTo(0));
+      expect(landscapeRect.top, greaterThanOrEqualTo(0));
+      expect(landscapeRect.right, lessThanOrEqualTo(1280));
+      expect(landscapeRect.bottom, lessThanOrEqualTo(800));
+      expect((landscapeRect.center.dy - 400).abs(), lessThan(180));
 
-      await t.tap(find.byTooltip('全屏'));
-      await t.pumpAndSettle();
-      expect(find.byKey(const ValueKey('desktop.floatingTools')), findsNothing);
-      expect(find.byTooltip('退出全屏'), findsOneWidget);
       await t.tap(find.byTooltip('退出全屏'));
       await t.pumpAndSettle();
-      expect(
-          find.byKey(const ValueKey('desktop.floatingTools')), findsOneWidget);
-      expect(t.getRect(tools), landscape);
+      expect(tools, findsNothing);
       expect(find.byTooltip('全屏'), findsOneWidget);
+      await t.tap(find.byTooltip('全屏'));
+      await t.pumpAndSettle();
+      expect(tools, findsOneWidget);
+      final reentered = t.getRect(tools);
+      expect(reentered.left, greaterThanOrEqualTo(0));
+      expect(reentered.top, greaterThanOrEqualTo(0));
+      expect(reentered.right, lessThanOrEqualTo(1280));
+      expect(reentered.bottom, lessThanOrEqualTo(800));
+      expect((reentered.center.dy - 400).abs(), lessThan(180));
       expect(t.takeException(), isNull);
     },
     variant:
@@ -285,7 +339,7 @@ void main() {
   );
 
   testWidgets(
-    'Android portrait native keyboard preserves desktop layout and restores controls',
+    'Android portrait custom controls never request the platform keyboard',
     (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(800, 1280);
@@ -303,150 +357,41 @@ void main() {
       await port.callback!('frame', {'width': 1280, 'height': 800});
       await t.pumpAndSettle();
 
-      // The pause control measures the persistent original toolbar while the
-      // keyboard button remains the entry point for text mode.
-      final toolbar = find.byTooltip('暂停');
-      final keyboardButton = find.byTooltip('键盘');
-      final viewport = find.byKey(const ValueKey('desktop.viewport'));
-      final texture = find.byType(Texture);
       final pad = find.byKey(const ValueKey('trackpad'));
-      expect(pad, findsOneWidget);
-      final toolbarRect = t.getRect(toolbar);
-      final viewportRect = t.getRect(viewport);
-      final textureRect = t.getRect(texture);
+      final viewport = find.byKey(const ValueKey('desktop.viewport'));
+      expect(find.text('Enter'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(t.testTextInput.isVisible, isFalse);
+      final shownRect = t.getRect(viewport);
 
-      await t.tap(keyboardButton);
+      await t.tap(find.text('Esc'));
+      await t.pump();
+      expect(port.args('key').last, [27, 0x200]);
+      expect(t.testTextInput.isVisible, isFalse);
+
+      await t.tap(find.byTooltip('键盘'));
       await t.pumpAndSettle();
-      expect(find.byType(TextField), findsOneWidget);
       expect(pad, findsNothing);
-      expect(find.text('Esc'), findsOneWidget);
-      // A zero inset before the IME opens must not cancel text-entry mode.
-      expect(t.getRect(toolbar), toolbarRect);
-      expect(t.takeException(), isNull);
+      expect(find.text('Enter'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(t.testTextInput.isVisible, isFalse);
+      final hiddenRect = t.getRect(viewport);
+      expect(hiddenRect.top, greaterThan(shownRect.top + 40));
+      expect((hiddenRect.center.dy - 640).abs(), lessThan(180));
 
-      // An actual IME can report changing inset values while animating. These
-      // must not move or resize the guest viewport or the persistent toolbar.
-      for (final inset in <double>[0, 150, 360]) {
+      // Inset changes alone never create an editor or show the system IME.
+      for (final inset in <double>[0, 180, 420]) {
         t.view.viewInsets = FakeViewPadding(bottom: inset);
         await t.pumpAndSettle();
-        expect(t.getRect(toolbar), toolbarRect);
-        expect(t.getRect(find.text('Esc')).bottom,
-            lessThanOrEqualTo(1280 - inset));
-        expect(find.text('Ctrl+Alt+Del'), findsOneWidget);
-        expect(t.getRect(viewport), viewportRect);
-        expect(t.getRect(texture), textureRect);
-        expect(t.takeException(), isNull);
+        expect(find.byType(TextField), findsNothing);
+        expect(t.testTextInput.isVisible, isFalse);
       }
-
-      final escKey = find.text('Esc');
-      final keyboardRect = t.getRect(escKey);
-      expect(keyboardRect.width, greaterThan(0));
-      await t.tap(escKey);
-      await t.pump();
-      expect(port.args('key').last, [27, 0]);
-
-      // A visible system IME closing returns directly to virtual controls.
-      t.view.viewInsets = const FakeViewPadding(bottom: 620);
-      await t.pumpAndSettle();
-      expect(t.getRect(toolbar), toolbarRect);
-      expect(t.getRect(toolbar).bottom, lessThanOrEqualTo(1280 - 620));
-      expect(t.getRect(texture), textureRect);
-      expect(find.text('Ctrl+Alt+Del'), findsNothing);
-      expect(escKey, findsNothing);
-      expect(t.takeException(), isNull);
       t.view.viewInsets = FakeViewPadding.zero;
       await t.pumpAndSettle();
-      expect(t.getRect(toolbar), toolbarRect);
-      expect(t.getRect(viewport), viewportRect);
-      expect(t.getRect(texture), textureRect);
-      expect(find.byType(Texture), findsOneWidget);
-      expect(find.byType(TextField), findsNothing);
-      expect(pad, findsOneWidget);
-      expect(t.takeException(), isNull);
-    },
-    variant:
-        const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
-  );
-
-  testWidgets(
-    'OPPO portrait IME fits the desktop and restores controls after dismissal',
-    (t) async {
-      const dpr = 2.625;
-      const physicalHeight = 2520.0;
-      // FlutterView reports physical pixels, widget bounds are logical.
-      const topInset = 105.0;
-      const bottomInset = 18.0;
-      const imeInset = 1082.0;
-      t.view.padding =
-          const FakeViewPadding(top: topInset, bottom: bottomInset);
-      addTearDown(t.view.resetPadding);
-      t.view.devicePixelRatio = dpr;
-      t.view.physicalSize = const Size(1680, physicalHeight);
-      t.view.viewPadding = const FakeViewPadding(
-        top: topInset,
-        bottom: bottomInset,
-      );
-      addTearDown(t.view.resetViewPadding);
-      addTearDown(t.view.resetPhysicalSize);
-      addTearDown(t.view.resetDevicePixelRatio);
-      addTearDown(t.view.resetViewInsets);
-
-      final port = TabletPort();
-      await t.pumpWidget(Neo98App(model: RuntimeModel(port)));
+      await t.tap(find.byTooltip('键盘'));
       await t.pumpAndSettle();
-      await t.tap(find.text('启动 Windows'));
-      await t.pumpAndSettle();
-      await port.callback!('frame', {'width': 1280, 'height': 800});
-      await t.pumpAndSettle();
-
-      final toolbar = find.byTooltip('暂停');
-      final keyboardButton = find.byTooltip('键盘');
-      final viewport = find.byKey(const ValueKey('desktop.viewport'));
-      final texture = find.byType(Texture);
-      final pad = find.byKey(const ValueKey('trackpad'));
-      final originalToolbarRect = t.getRect(toolbar);
-      final originalViewportRect = t.getRect(viewport);
-      final originalTextureRect = t.getRect(texture);
-      expect(pad, findsOneWidget);
-
-      await t.tap(keyboardButton);
-      await t.pumpAndSettle();
-      // Before the platform reports an IME inset, input mode remains active.
-      expect(find.byType(TextField), findsOneWidget);
-      expect(pad, findsNothing);
-      expect(find.text('Esc'), findsOneWidget);
-
-      t.view.viewInsets = const FakeViewPadding(bottom: imeInset);
-      await t.pumpAndSettle();
-      const keyboardTop = (physicalHeight - imeInset) / dpr;
-      final imeToolbarRect = t.getRect(toolbar);
-      final imeViewportRect = t.getRect(viewport);
-      final imeTextureRect = t.getRect(texture);
-      expect(imeToolbarRect.top, greaterThanOrEqualTo(topInset / dpr));
-      expect(imeToolbarRect.bottom, lessThanOrEqualTo(keyboardTop + 0.001));
-      expect(imeViewportRect.top, greaterThanOrEqualTo(topInset / dpr));
-      expect(imeViewportRect.bottom, lessThanOrEqualTo(keyboardTop + 0.001));
-      expect(imeTextureRect.top, greaterThanOrEqualTo(imeViewportRect.top));
-      expect(imeTextureRect.bottom, lessThanOrEqualTo(imeViewportRect.bottom));
-      expect(
-        imeViewportRect.bottom,
-        lessThanOrEqualTo(imeToolbarRect.top),
-        reason: 'Windows picture and toolbar must not overlap with the IME up',
-      );
-      expect(find.byType(TextField), findsOneWidget);
-      expect(imeViewportRect.height, greaterThan(400));
-      expect(
-          imeViewportRect.width / imeViewportRect.height, closeTo(4 / 3, .001));
-      expect(find.text('Esc'), findsNothing);
-      expect(t.takeException(), isNull);
-
-      t.view.viewInsets = FakeViewPadding.zero;
-      await t.pumpAndSettle();
-      expect(find.byType(TextField), findsNothing);
-      expect(pad, findsOneWidget);
-      expect(t.getRect(toolbar), originalToolbarRect);
-      expect(t.getRect(viewport), originalViewportRect);
-      expect(t.getRect(texture), originalTextureRect);
+      expect(find.text('Enter'), findsOneWidget);
+      expect(t.getRect(viewport).top, closeTo(shownRect.top, 1));
       expect(t.takeException(), isNull);
     },
     variant:

@@ -44,29 +44,24 @@ class Desktop extends StatefulWidget {
 
 class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   RuntimeModel get model => widget.model;
-  static const _empty = TextEditingValue(
-      text: '\u200b', selection: TextSelection.collapsed(offset: 1));
-  final _editor = TextEditingController.fromValue(_empty);
-  String _committed = _empty.text;
-  final _focus = FocusNode();
   final _surface = GlobalKey<_GuestSurfaceState>();
   final _held = <int>{};
   PhysicalKeyboardKey? _soloWin;
   bool _hostTab = false;
-  bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
-  bool _shortcuts = true;
-  bool _imeWasVisible = false;
-  bool? _forceHalfWidth;
-  final _toolsPosition = ValueNotifier<Alignment?>(null);
-  Alignment _exitPosition = Alignment.centerRight;
-  bool get _halfWidth => _forceHalfWidth ?? model.halfWidth;
-  String _input(String text) => _halfWidth ? halfWidthInput(text) : text;
+  bool _full = false, _shortcuts = true;
+  bool _portraitKeys = true, _landscapeKeys = false, _fullscreenKeys = false;
+  bool get _vertical =>
+      MediaQuery.orientationOf(context) == Orientation.portrait;
+  bool get _keyboard => _full
+      ? _fullscreenKeys
+      : _vertical
+          ? _portraitKeys
+          : _landscapeKeys;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _editor.addListener(_commit);
     model.onOpenStartMenu = _openStartMenu;
     model.onSimulatorPointer = (phase, position, vertical, horizontal) =>
         _surface.currentState
@@ -89,9 +84,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
       _setChrome();
     }
     FocusManager.instance.removeEarlyKeyEventHandler(_routeKey);
-    _toolsPosition.dispose();
-    _editor.dispose();
-    _focus.dispose();
     super.dispose();
   }
 
@@ -110,7 +102,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   }
 
   void _capture() {
-    if (_keyboard) _toggleKeyboard();
     _surface.currentState?._cancelInput();
     _soloWin = null;
     _hostTab = false;
@@ -127,7 +118,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         : model.pointerLocked
             ? '键鼠已捕获'
             : '键盘已捕获，鼠标未锁定';
-    final release = '$status  ·  Ctrl+Alt+G 释放';
+    final release = '$status  ·  点捕获按钮释放';
     if (!model.hostReservedKeys) return release;
     return _full
         ? '$release  ·  Win/Alt+Tab 由系统保留，退出全屏后用快捷键'
@@ -140,114 +131,29 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   }
 
   void _fullscreen(bool enabled) {
-    if (_keyboard) _toggleKeyboard();
-    setState(() => _full = enabled);
+    setState(() {
+      _full = enabled;
+      _fullscreenKeys = false;
+    });
+    model.setFullscreen(enabled);
     _setChrome();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Android Back can dismiss the IME without taking focus from the
-    // TextField. Wait for a real open -> closed transition: an initial
-    // zero inset is also normal while opening or using a hardware keyboard.
-    final inset = MediaQuery.viewInsetsOf(context).bottom;
-    if (!_keyboard || Theme.of(context).platform != TargetPlatform.android) {
-      return;
-    }
-    if (inset > 0) {
-      _imeWasVisible = true;
-    } else if (_imeWasVisible) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            _keyboard &&
-            _imeWasVisible &&
-            MediaQuery.viewInsetsOf(context).bottom == 0) {
-          _toggleKeyboard();
-        }
-      });
-    }
-  }
-
+  // This button only changes the PC keyboard. Do not attach a platform
+  // text editor or ask Android/iPadOS to show a second keyboard.
   void _toggleKeyboard() {
-    _releaseHardware();
     setState(() {
-      _keyboard = !_keyboard;
-      _imeWasVisible = false;
-      _forceHalfWidth = null;
-      _ctrl = false;
-      _alt = false;
+      if (_full) {
+        _fullscreenKeys = !_fullscreenKeys;
+      } else if (_vertical) {
+        _portraitKeys = !_portraitKeys;
+      } else {
+        _landscapeKeys = !_landscapeKeys;
+      }
     });
-    if (_keyboard) {
-      _committed = _empty.text;
-      _editor.value = _empty;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _keyboard) _focus.requestFocus();
-      });
-    } else {
-      _focus.unfocus();
-    }
-  }
-
-  void _key(int vk, [int modifiers = 0]) {
-    model.key(vk, modifiers | (_ctrl ? 2 : 0) | (_alt ? 4 : 0));
-    if (_ctrl || _alt) {
-      setState(() {
-        _ctrl = false;
-        _alt = false;
-      });
-    }
-  }
-
-  void _shortcut(int vk, int modifiers) {
-    if (_ctrl || _alt) setState(() => _ctrl = _alt = false);
-    model.key(vk, modifiers);
   }
 
   void _toggleShortcuts() => setState(() => _shortcuts = !_shortcuts);
-
-  // iOS can send several successive editing snapshots before receiving a
-  // Dart reply. Clearing on every callback replays earlier keystrokes. Keep
-  // the committed state and forward just the changed suffix after composition.
-  void _commit() {
-    final state = _editor.value;
-    if (!_keyboard ||
-        !state.composing.isCollapsed ||
-        state.text == _committed) {
-      return;
-    }
-    final previous = _committed;
-    _committed = state.text;
-    var shared = 0;
-    while (shared < previous.length &&
-        shared < state.text.length &&
-        previous.codeUnitAt(shared) == state.text.codeUnitAt(shared)) {
-      shared++;
-    }
-    if (shared > 0 &&
-        shared < previous.length &&
-        (previous.codeUnitAt(shared - 1) & 0xfc00) == 0xd800) {
-      shared--;
-    }
-    final removed =
-        previous.substring(shared).replaceAll('\u200b', '').runes.length;
-    for (var i = 0; i < removed; i++) {
-      _key(8);
-    }
-    if (state.text.isEmpty && previous == _empty.text) _key(8);
-    var text = _input(state.text.substring(shared).replaceAll('\u200b', ''));
-    // iOS may commit the shortcut and the next menu accelerator together.
-    // A latched modifier applies to one key, regardless of edit boundaries.
-    if ((_ctrl || _alt) && RegExp('^[A-Za-z0-9]').hasMatch(text)) {
-      _key(text[0].toUpperCase().codeUnitAt(0));
-      text = text.substring(1);
-    }
-    if (text.isNotEmpty) model.type(text);
-    if (state.text.isEmpty || state.text.length > 4096) {
-      _committed = _empty.text;
-      _editor.value = _empty;
-    }
-  }
 
   static final _virtualKeys = <LogicalKeyboardKey, int>{
     LogicalKeyboardKey.escape: 27,
@@ -280,12 +186,11 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
       model.ready &&
       !model.paused &&
       model.stopped.isEmpty &&
-      ModalRoute.of(context)?.isCurrent == true &&
-      _editor.value.composing.isCollapsed;
+      ModalRoute.of(context)?.isCurrent == true;
 
   void _openStartMenu() {
     _soloWin = null;
-    if (_acceptsHardware && !_keyboard) model.key(0x5b);
+    if (_acceptsHardware) model.key(0x5b);
   }
 
   bool _hardware(KeyEvent event) {
@@ -312,7 +217,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
       }
       if (event is KeyDownEvent &&
           !event.synthesized &&
-          !_keyboard &&
           k.physicalKeysPressed.length == 1) {
         _soloWin = key;
       } else if (event is KeyUpEvent) {
@@ -333,24 +237,13 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
       return false;
     }
     if (model.capturing) {
-      // UIKit handles the release chord in the native input path. Also
-      // accept it if the host routes the keyboard through Flutter instead.
-      if (event is KeyDownEvent &&
-          event.physicalKey == PhysicalKeyboardKey.keyG &&
-          k.isControlPressed &&
-          k.isAltPressed) {
-        _releaseHardware();
-        return true;
-      }
       // Android owns captured HID before Flutter gets a key event. Any
       // remaining system key must be left with the host.
       return !model.hostReservedKeys || (hid >> 16) == 7;
     }
     // Preserve simultaneous physical keys, including left/right modifiers.
     // The Win98 keyboard controller supplies repeats until the real key-up.
-    // Keep the text editor's IME path separate so it cannot type twice.
-    if (!_keyboard &&
-        (hid >> 16) == 7 &&
+    if ((hid >> 16) == 7 &&
         ((usage >= 4 && usage <= 0x65) ||
             (usage >= 0xe0 && usage <= 0xe6 && usage != 0xe3))) {
       if (event is KeyDownEvent && !event.synthesized) {
@@ -365,18 +258,20 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         (k.isAltPressed ? 4 : 0);
     final down = event is KeyDownEvent || event is KeyRepeatEvent;
     if (vk != null) {
-      if (down) _key(vk, modifiers);
+      if (down) model.key(vk, modifiers);
       return true;
     }
     final label = event.logicalKey.keyLabel.toUpperCase();
     if ((modifiers & 6) != 0 &&
         label.length == 1 &&
         label.codeUnitAt(0) < 128) {
-      if (down) _key(label.codeUnitAt(0), modifiers);
+      if (down) model.key(label.codeUnitAt(0), modifiers);
       return true;
     }
-    if (!_keyboard && event.character != null && down) {
-      model.type(_input(event.character!));
+    if (event.character != null && down) {
+      model.type(model.halfWidth
+          ? halfWidthInput(event.character!)
+          : event.character!);
       return true;
     }
     return false;
@@ -384,7 +279,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
 
   Future<void> _programs([String group = '']) async {
     _releaseHardware();
-    if (_keyboard) _toggleKeyboard();
     final result = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -479,7 +373,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
 
   Widget _toolbar(double width) {
     final enabled = model.ready && !model.paused && model.stopped.isEmpty;
-    // Leave room for the actions in a narrow split view.
+    // Leave room for all seven actions on a phone or in a narrow split view.
     final compact = width < 400;
     final actions = <Widget>[
       _button(
@@ -534,6 +428,10 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         _button('shortcuts', '系统快捷键', Icons.bolt_rounded,
             enabled ? _toggleShortcuts : null,
             selected: _shortcuts),
+      _captureButton(enabled),
+      _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
+          enabled ? _toggleKeyboard : null,
+          selected: _keyboard),
       _button(
           'pause',
           model.paused ? '继续' : '暂停',
@@ -542,9 +440,10 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
               ? null
               : () {
                   _releaseHardware();
-                  if (_keyboard) _toggleKeyboard();
                   model.pause(!model.paused);
                 }),
+      _button('full', '全屏', Icons.fullscreen,
+          enabled ? () => _fullscreen(true) : null),
     ];
     return ColoredBox(
       color: _bar,
@@ -558,77 +457,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     );
   }
 
-  // Only the overlay updates while dragging. Its normalized position
-  // survives rotation and fullscreen without resizing the guest surface.
-  Widget _floatingTools(bool enabled, double? monitorHeight) {
-    const width = kMinInteractiveDimension;
-    const height = width * 3 + 20;
-    final panel = Material(
-      color: const Color(0xf21b353e),
-      elevation: 5,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: Colors.white24),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: width,
-        height: height,
-        child: Column(children: [
-          const SizedBox(
-            key: ValueKey('desktop.toolsGrip'),
-            width: width,
-            height: 20,
-            child: Icon(Icons.drag_indicator, size: 18, color: Colors.white54),
-          ),
-          _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
-              enabled ? _toggleKeyboard : null,
-              selected: _keyboard),
-          _captureButton(enabled),
-          _button('full', '全屏', Icons.fullscreen,
-              enabled ? () => _fullscreen(true) : null),
-        ]),
-      ),
-    );
-    return Padding(
-      padding: const EdgeInsets.all(10),
-      child: LayoutBuilder(builder: (context, box) {
-        final scale = math.min(
-            1.0, math.min(box.maxHeight / height, box.maxWidth / width));
-        final dx = math.max(1.0, box.maxWidth - width * scale);
-        final dy = math.max(1.0, box.maxHeight - height * scale);
-        return ValueListenableBuilder<Alignment?>(
-          valueListenable: _toolsPosition,
-          child: panel,
-          builder: (context, saved, child) {
-            // Center beside the monitor, not over Pause on tall tablets.
-            final initialY = monitorHeight == null
-                ? 0.0
-                : ((monitorHeight - 20 - height * scale) / dy - 1)
-                    .clamp(-1.0, 1.0);
-            final position = saved ?? Alignment(1, initialY);
-            return Align(
-              alignment: position,
-              child: GestureDetector(
-                key: const ValueKey('desktop.floatingTools'),
-                behavior: HitTestBehavior.opaque,
-                dragStartBehavior: DragStartBehavior.down,
-                onPanUpdate: (event) {
-                  final current = _toolsPosition.value ?? position;
-                  _toolsPosition.value = Alignment(
-                    (current.x + 2 * event.delta.dx / dx).clamp(-1.0, 1.0),
-                    (current.y + 2 * event.delta.dy / dy).clamp(-1.0, 1.0),
-                  );
-                },
-                child: FittedBox(fit: BoxFit.scaleDown, child: child),
-              ),
-            );
-          },
-        );
-      }),
-    );
-  }
-
   Widget _captureButton(bool enabled) {
     final target = model.supportsPointerLock ? '键鼠' : '外接键盘';
     final icon = !model.supportsPointerLock
@@ -638,10 +466,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
             : model.capturing
                 ? Icons.keyboard_outlined
                 : Icons.mouse_outlined;
-    return _button(
-        'capture',
-        model.capturing ? '释放$target (Ctrl + Alt + G)' : '捕获$target',
-        icon,
+    return _button('capture', model.capturing ? '释放$target' : '捕获$target', icon,
         enabled ? _capture : null,
         selected: model.capturing);
   }
@@ -659,7 +484,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
               foregroundColor: pressed || vk == 13 ? _bar : Colors.white,
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10))),
-          onPressed: enabled ? () => _key(vk) : null,
+          onPressed: enabled ? () => model.key(vk) : null,
           child: Text(label, style: TextStyle(fontSize: vk >= 37 ? 22 : 15)),
         );
     return Padding(
@@ -682,96 +507,12 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                             vk: vk,
                             label: label,
                             enabled: enabled,
-                            onShortcut: () {
-                              if (!_ctrl && !_alt) return false;
-                              _key(vk);
-                              return true;
-                            },
                             builder: (pressed) => ExcludeFocus(
                                 child: IgnorePointer(
                                     child: button(label, vk, pressed))),
                           )
                         : button(label, vk, false))),
         ]));
-  }
-
-  // Let a tall system keyboard displace the accessory rows, never the
-  // monitor or its toolbar. The IME owns the space below the bottom inset.
-  Widget _portraitIme(double inset, bool blocked) {
-    const keyRowHeight = kMinInteractiveDimension + 6; // vertical padding
-    return LayoutBuilder(builder: (context, area) {
-      final room = math.max(0.0, area.maxHeight - inset);
-      return Align(
-        alignment: Alignment.topCenter,
-        child: SizedBox(
-          height: room,
-          child: Column(children: [
-            if (_shortcuts &&
-                !blocked &&
-                room >= SystemShortcuts.barHeight + keyRowHeight)
-              SystemShortcuts(onSend: _shortcut),
-            if (room >= keyRowHeight)
-              Expanded(
-                  child:
-                      Align(alignment: Alignment.bottomCenter, child: _keys())),
-          ]),
-        ),
-      );
-    });
-  }
-
-  Widget _keys() {
-    Widget key(String name, VoidCallback press, [bool? on]) => Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: Semantics(
-            // Expose each key as a single named button with its latch state.
-            // With a nested semantics node VoiceOver reads the label and
-            // the selected trait on separate accessibility elements.
-            excludeSemantics: true,
-            label: name,
-            button: true,
-            selected: on,
-            onTap: press,
-            child: TextButton(
-                style: TextButton.styleFrom(
-                    foregroundColor: on == true ? _bar : Colors.white,
-                    backgroundColor:
-                        on == true ? _accent : const Color(0xff30454c),
-                    minimumSize: const Size(42, 38),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8))),
-                onPressed: press,
-                child: Text(name)),
-          ),
-        );
-    return Material(
-        color: _bar,
-        child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            child: Row(children: [
-              key('Ctrl', () => setState(() => _ctrl = !_ctrl), _ctrl),
-              key('Alt', () => setState(() => _alt = !_alt), _alt),
-              key('半角', () => setState(() => _forceHalfWidth = !_halfWidth),
-                  _halfWidth),
-              for (final (name, vk) in [
-                ('Esc', 27),
-                ('Tab', 9),
-                ('↵', 13),
-                ('←', 37),
-                ('↑', 38),
-                ('↓', 40),
-                ('→', 39),
-                ('Del', 46),
-                ('Home', 36),
-                ('End', 35),
-                ('PgUp', 33),
-                ('PgDn', 34),
-                for (int i = 1; i <= 12; ++i) ('F$i', 111 + i),
-              ])
-                key(name, () => _key(vk)),
-            ])));
   }
 
   Widget _overlay() => ColoredBox(
@@ -819,16 +560,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final blocked = model.paused || !model.ready || model.stopped.isNotEmpty;
-    final portrait =
-        !_full && MediaQuery.orientationOf(context) == Orientation.portrait;
-    // SafeArea reserves the navigation inset even with the IME up.
-    // Only count the part of the keyboard above that inset.
-    final imeInset = portrait && _keyboard
-        ? math.max(
-            0.0,
-            MediaQuery.viewInsetsOf(context).bottom -
-                MediaQuery.viewPaddingOf(context).bottom)
-        : 0.0;
+    final portrait = !_full && _vertical;
     // The selected desktop defines the monitor. Games may switch scanout
     // modes, but that must never resize the toolbar, keys or trackpad.
     final output = model.desktopSize;
@@ -838,7 +570,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
         value: SystemUiOverlayStyle.light,
         child: Scaffold(
           backgroundColor: _bar,
-          resizeToAvoidBottomInset: !portrait,
+          resizeToAvoidBottomInset: false,
           body: SafeArea(
               maintainBottomViewPadding: portrait,
               top: !_full,
@@ -846,47 +578,27 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
               left: !_full,
               right: !_full,
               child: LayoutBuilder(builder: (context, box) {
-                final controls = portrait && box.maxHeight > 260;
-                final fillPortrait = _full && box.maxHeight > box.maxWidth;
+                final controls = _keyboard && box.maxHeight > 180;
+                final portraitFullscreen = _full && _vertical;
+                final surface = IgnorePointer(
+                  ignoring: blocked,
+                  child: GuestSurface(
+                      key: _surface, model: model, alignTop: controls),
+                );
+                const viewportKey = ValueKey('desktop.viewport');
                 final screen = Stack(fit: StackFit.expand, children: [
                   const ColoredBox(color: Colors.black),
                   if (model.texture >= 0 && !model.frame.isEmpty)
-                    Center(
+                    if (portraitFullscreen)
+                      SizedBox.expand(key: viewportKey, child: surface)
+                    else
+                      Center(
                         child: AspectRatio(
-                            key: const ValueKey('desktop.viewport'),
-                            aspectRatio: fillPortrait
-                                ? box.biggest.aspectRatio
-                                : output.aspectRatio,
-                            child: IgnorePointer(
-                                ignoring: blocked,
-                                child: GuestSurface(
-                                    key: _surface,
-                                    model: model,
-                                    fillViewport: fillPortrait,
-                                    alignTop: controls)))),
-                  if (_keyboard)
-                    Positioned(
-                        left: 0,
-                        top: 0,
-                        width: 2,
-                        height: 2,
-                        child: IgnorePointer(
-                          child: TextField(
-                              focusNode: _focus,
-                              controller: _editor,
-                              maxLines: null,
-                              keyboardType: TextInputType.multiline,
-                              textInputAction: TextInputAction.newline,
-                              enableSuggestions: false,
-                              autocorrect: false,
-                              enableInteractiveSelection: false,
-                              smartQuotesType: SmartQuotesType.disabled,
-                              smartDashesType: SmartDashesType.disabled,
-                              decoration: null,
-                              style: const TextStyle(
-                                  color: Colors.transparent, fontSize: 1),
-                              showCursor: false),
-                        )),
+                          key: viewportKey,
+                          aspectRatio: output.aspectRatio,
+                          child: surface,
+                        ),
+                      ),
                   if (blocked) _overlay(),
                   if (_full && model.capturing)
                     IgnorePointer(
@@ -898,18 +610,18 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                                   key: ValueKey(model.pointerLocked),
                                   label: _captureStatus),
                             ))),
-                  if (_full) _exitControl(),
+                  if (_full) _fullscreenTools(!blocked),
                 ]);
-                // In portrait the picture's top edge meets the safe area.
-                // Let a short split view shrink it just enough to fit the keys.
+                // Keep the regular portrait monitor at its selected aspect.
+                // Other modes only reserve keyboard space on explicit request.
                 const toolbarHeight = kMinInteractiveDimension + 6;
-                final contentHeight = box.maxHeight - toolbarHeight;
-                final normalHeight = math.min(
-                    box.maxWidth / output.aspectRatio, contentHeight * .69);
-                // Keep the normal size until the IME would overlap the
-                // toolbar. Only then fit the whole desktop into the gap.
-                final height = math.min(
-                    normalHeight, math.max(0.0, contentHeight - imeInset));
+                final available = box.maxHeight - (_full ? 0.0 : toolbarHeight);
+                final shortcuts =
+                    _shortcuts && !_full && !blocked && available > 190;
+                final height = portrait
+                    ? math.min(
+                        box.maxWidth / output.aspectRatio, available * .69)
+                    : available - math.min(380.0, available * .44);
                 final desktop = Column(children: [
                   if (!_full && !portrait) _toolbar(box.maxWidth),
                   if (controls)
@@ -917,27 +629,20 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                   else
                     Expanded(child: screen),
                   if (portrait) _toolbar(box.maxWidth),
-                  if (_shortcuts &&
-                      !_full &&
-                      !blocked &&
-                      !controls &&
-                      box.maxHeight > 190)
-                    SystemShortcuts(onSend: _shortcut),
-                  if (_keyboard && controls)
-                    Expanded(child: _portraitIme(imeInset, blocked))
-                  else if (_keyboard)
-                    _keys()
-                  else if (controls)
+                  if (controls)
                     Expanded(
-                        child: blocked
-                            ? const SizedBox.shrink()
-                            : PortraitControls(
-                                model: model, shortcuts: _shortcuts))
-                  else if (!_full && model.startupProgram == 'elemarts')
+                      child: blocked
+                          ? const SizedBox.shrink()
+                          : PortraitControls(
+                              model: model,
+                              shortcuts:
+                                  shortcuts && available - height >= 190),
+                    )
+                  else if (shortcuts)
+                    SystemShortcuts(onSend: model.key),
+                  if (!controls && !_full && model.startupProgram == 'elemarts')
                     _gameKeys(!blocked)
-                  else if (!_full && _shortcuts && !blocked)
-                    const SizedBox.shrink()
-                  else if (!_full)
+                  else if (!controls && !_full && !shortcuts)
                     Padding(
                         padding: const EdgeInsets.symmetric(
                             vertical: 9, horizontal: 12),
@@ -951,51 +656,40 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 return Listener(
                     onPointerDown: (_) => _soloWin = null,
                     onPointerSignal: (_) => _soloWin = null,
-                    child: Stack(fit: StackFit.expand, children: [
-                      desktop,
-                      if (!_full)
-                        Positioned.fill(
-                          bottom: imeInset,
-                          child: _floatingTools(
-                              !blocked, controls ? height : null),
-                        ),
-                    ]));
+                    child: desktop);
               })),
         ));
   }
 
-  // Keep the Windows title-bar buttons usable. Move the control out of
-  // the way of the active program without leaving the full-screen view.
-  Widget _exitControl() => SafeArea(
-        minimum: const EdgeInsets.all(6),
-        child: LayoutBuilder(
-            builder: (context, constraints) => Align(
-                  alignment: _exitPosition,
-                  child: GestureDetector(
-                    onPanUpdate: (event) {
-                      final dx = 2 *
-                          event.delta.dx /
-                          math.max(constraints.maxWidth - 96, 1);
-                      final dy = 2 *
-                          event.delta.dy /
-                          math.max(constraints.maxHeight - 48, 1);
-                      setState(() {
-                        _exitPosition = Alignment(
-                          (_exitPosition.x + dx).clamp(-1.0, 1.0).toDouble(),
-                          (_exitPosition.y + dy).clamp(-1.0, 1.0).toDouble(),
-                        );
-                      });
-                    },
-                    child: Material(
-                        color: Colors.black38,
-                        shape: const StadiumBorder(),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          _captureButton(model.ready && !model.paused),
-                          _button('restore', '退出全屏', Icons.fullscreen_exit,
-                              () => _fullscreen(false)),
-                        ])),
-                  ),
-                )),
+  Widget _fullscreenTools(bool enabled) => SafeArea(
+        minimum: const EdgeInsets.all(10),
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Listener(
+              key: const ValueKey('desktop.floatingTools'),
+              behavior: HitTestBehavior.opaque,
+              child: Material(
+                color: const Color(0xe61b353e),
+                elevation: 5,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                  side: const BorderSide(color: Colors.white24),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  _button('keyboard', '键盘', Icons.keyboard_alt_outlined,
+                      enabled ? _toggleKeyboard : null,
+                      selected: _keyboard),
+                  _captureButton(enabled),
+                  _button('restore', '退出全屏', Icons.fullscreen_exit,
+                      () => _fullscreen(false)),
+                ]),
+              ),
+            ),
+          ),
+        ),
       );
 }
 
@@ -1036,16 +730,11 @@ class _CaptureHintState extends State<_CaptureHint> {
 }
 
 /// Map the current guest picture, including DOS mode switches, into a
-/// viewport. Keep coordinates relative to the displayed picture, including
-/// non-uniform scaling in portrait fullscreen.
+/// viewport. Keep coordinates relative to the displayed picture.
 class GuestSurface extends StatefulWidget {
-  const GuestSurface(
-      {super.key,
-      required this.model,
-      this.alignTop = false,
-      this.fillViewport = false});
+  const GuestSurface({super.key, required this.model, this.alignTop = false});
   final RuntimeModel model;
-  final bool alignTop, fillViewport;
+  final bool alignTop;
   @override
   State<GuestSurface> createState() => _GuestSurfaceState();
 }
@@ -1097,7 +786,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
   Rect get _fitted {
     final fit =
         math.min(_area.width / _picture.width, _area.height / _picture.height);
-    final size = widget.fillViewport ? _area * _zoom : _picture * (fit * _zoom);
+    final size = _picture * (fit * _zoom);
     final align = widget.alignTop && size.height <= _area.height
         ? Alignment.topCenter
         : Alignment.center;

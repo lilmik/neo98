@@ -12,7 +12,7 @@
 
 ### 键鼠捕获
 
-在 Windows 工具栏点鼠标图标，检查状态是否显示「键鼠已捕获」。此时鼠标移动按相对位移送入 Windows，支持左、中、右键和横纵滚轮。再点锁图标或按 **Ctrl+Alt+G** 释放。切换应用、暂停或离开前台时会释放按住的键和鼠标按钮。只显示「键盘已捕获」时，鼠标继续使用原来的坐标方式。
+在 Windows 工具栏点鼠标图标，检查状态是否显示「键鼠已捕获」。此时鼠标移动按相对位移送入 Windows，支持左、中、右键和横纵滚轮。第 26 版起，再点捕获按钮释放，Ctrl+Alt+G 交给 Windows。切换应用、暂停或离开前台时会释放按住的键和鼠标按钮。只显示「键盘已捕获」时，鼠标继续使用原来的坐标方式。
 
 Android 对部分实体按键保留系统操作。要在 Win98 中开开始菜单或切换窗口，可在「快捷键」里点 **Win** 或 **Alt+Tab**。捕获后快捷栏自动展开，全屏时先退出全屏。参阅 [Android 指针捕获说明](https://developer.android.com/develop/ui/views/touch-and-input/gestures/movement#pointer-capture)和 [Android 16 的系统按键处理](https://android.googlesource.com/platform/frameworks/base/+/android16-release/services/core/java/com/android/server/policy/PhoneWindowManager.java#3933)。
 

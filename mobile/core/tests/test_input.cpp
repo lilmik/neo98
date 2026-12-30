@@ -30,7 +30,9 @@ static void shortcuts() {
     start[1].modifiers |= N98ModShift;
     assert(n98_input_keys(&input, start + 1, 1, true) == N98KeysConsumed && start[1].forward);
     N98HostKey release{0x0a, ctrlAlt, N98KeyDown, false};
-    assert(n98_input_keys(&input, &release, 1, false) == N98KeysReleaseCapture && !release.forward);
+    assert(n98_input_keys(&input, &release, 1, false) == N98KeysConsumed && release.forward);
+    release.phase = N98KeyUp;
+    assert(n98_input_keys(&input, &release, 1, false) == N98KeysConsumed && release.forward);
     assert(n98_input_capture(&input, false, true, true));
     assert(n98_input_keys(&input, &release, 1, false) == N98KeysHost);
 }

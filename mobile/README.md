@@ -2,7 +2,7 @@
 
 [下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装、校验与发布](RELEASE.md) · [近期验证](../PROGRESS.md)
 
-这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 已在两种系统页大小的模拟器和一台 ARM64 平板上验证。鸿蒙待接入。
+这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、虚拟键盘、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 已在两种系统页大小的模拟器和一台 ARM64 平板上验证。鸿蒙待接入。
 
 ## 本地验证
 
@@ -107,7 +107,7 @@ Android 和 Linux 共用 [Vulkan 渲染器](../tools/host_vulkan.cpp)，各自�
 - `progress` 传入 0 到 1 的导入进度。
 - `simulatorRight` 只用于开启鼠标转发且设置了 `touchAsMouse` 的模拟器。参数 `[phase, x, y]` 的阶段 1 至 4 分别表示右键按下、拖动、松开和取消，5 表示无按键移动。坐标相对于整个 Flutter 视图归一化。滚轮使用 `[6, x, y, vertical, horizontal]`，每格 120，向上和向右为正。客户端仅处理命中当前 Windows 画面的事件。滚动前先更新指针位置，拖动期间忽略额外的悬停和滚轮事件。
 - `volume` 与完整状态中的同名字段使用 `{level, muted}`，分别为 0 至 100 的主音量百分数和静音状态。数值来自 Win98 混音器。长按音量键的重复由 Flutter 处理，静音只触发一次。
-- `openStartMenu` 表示宿主已接收开始菜单快捷键。仅当前台桌面可接受硬件输入、没有打开输入法或模态菜单时执行。
+- `openStartMenu` 表示宿主已接收开始菜单快捷键。仅当前台桌面可接受硬件输入、没有打开模态菜单时执行。
 - `capture` 传入 `enabled` 和 `locked`，分别表示已捕获键盘和系统已锁定指针。完整状态中 `supportsPointerLock` 为 `false` 时只允许捕获键盘，Flutter 忽略过期的锁定通知并保留鼠标绝对坐标和滚轮事件。iPad 模拟器使用此模式。旧宿主未提供该字段时沿用原有行为。
 - `frame` 传入 `width`、`height`、`halfWidth` 和可选 `window`。元数据变化时才需要发送。新帧通过平台纹理的可用通知交给 Flutter。
 - `ready` 表示 Windows 外壳或指定启动程序已经可以接受输入。
@@ -119,4 +119,4 @@ Android 和 Linux 共用 [Vulkan 渲染器](../tools/host_vulkan.cpp)，各自�
 1. 为目标系统准备 Flutter 宿主、文件选择器、应用私有目录、显示尺寸和生命周期处理。导入时先在临时目录校验文件，最后原子迁移。原始 ZIP 保持不变。
 2. 将共用运行层和 Windows 引擎交叉编译到目标架构。对接 [Runtime.h](core/Runtime.h)，按目标平台配置 x86 执行后端和系统线程。Apple 专用入口保留在 [Mobile.h](../ios/runtime/Mobile.h)。
 3. 按[图形和音频后端](#图形和音频后端)接入原生设备。宿主保证在 Flutter 读取完上一帧之前不复写那块缓冲区。
-4. 用真机验证触摸坐标与画面比例、软键盘和中文输入法、硬件键盘、后台恢复和性能。鸿蒙还需先在所选 Flutter 引擎上核对双向通道与外接纹理能力。完成这些检查前，不能据界面测试判断目标系统已经可运行。
+4. 用真机验证触摸坐标与画面比例、虚拟键盘、硬件键盘、后台恢复和性能。鸿蒙还需先在所选 Flutter 引擎上核对双向通道与外接纹理能力。完成这些检查前，不能据界面测试判断目标系统已经可运行。

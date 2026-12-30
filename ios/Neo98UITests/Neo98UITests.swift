@@ -84,18 +84,15 @@ final class Neo98UITests: XCTestCase {
     }
 
     private func keyboard() {
-        element("desktop.keyboard").tap()
+        if !element("desktop.key.27").exists { element("desktop.keyboard").tap() }
         waitForKeyboardToolbar()
     }
 
     private func waitForKeyboardToolbar() {
-        // The iPad keyboard animates in after the Flutter toolbar. The
-        // first frame can be empty or at the previous position. On iPadOS
-        // 18 querying isHittable during that transition can fail the test.
         let bounds = app.frame
         var lastFrame = CGRect.null
         var since = 0.0
-        wait(element("Esc"), for: "stable keyboard toolbar", timeout: 15) { key in
+        wait(element("desktop.key.27"), for: "stable keyboard toolbar", timeout: 15) { key in
             let frame = key.frame
             guard !frame.isEmpty, bounds.contains(frame) else {
                 lastFrame = .null
@@ -111,10 +108,19 @@ final class Neo98UITests: XCTestCase {
         }
     }
 
-    private func latch(_ name: String) {
-        let modifier = element(name)
-        modifier.tap()
-        wait(modifier, for: "\(name) active", timeout: 5) { $0.isSelected }
+    // Send physical US key events without a focused platform text editor.
+    private func typeGuest(_ text: String) {
+        let shifted = Dictionary(uniqueKeysWithValues:
+            zip("~!@#$%^&*()_+{}|:\"<>?", "`1234567890-=[]\\;',./"))
+        for c in text {
+            if c == "\n" {
+                app.typeKey(.return, modifierFlags: [])
+            } else if let key = shifted[c] {
+                app.typeKey(String(key), modifierFlags: [.shift])
+            } else {
+                app.typeKey(String(c).lowercased(), modifierFlags: c.isUppercase ? [.shift] : [])
+            }
+        }
     }
 
     func testHeldToolbarButtons() {
@@ -124,7 +130,7 @@ final class Neo98UITests: XCTestCase {
             element("desktop.keyboard").press(forDuration: duration)
             waitForKeyboardToolbar()
             element("desktop.keyboard").tap()
-            XCTAssertTrue(element("Esc").waitForNonExistence(timeout: 5))
+            XCTAssertTrue(element("desktop.key.27").waitForNonExistence(timeout: 5))
         }
         element("desktop.programs").press(forDuration: 0.8)
         let calc = element("desktop.calc")
@@ -234,7 +240,7 @@ final class Neo98UITests: XCTestCase {
             XCTAssertTrue(app.launchArguments.contains("--test-copy"))
             capture("RetroZillaSessionPrompt")
             keyboard()
-            element("Esc").tap()
+            element("desktop.key.27").tap()
             element("desktop.keyboard").tap()
         }
         // The title and toolbar appear well before the about:home document
@@ -264,17 +270,11 @@ final class Neo98UITests: XCTestCase {
 
     private func navigate(_ url: String, ie: Bool = false) {
         keyboard()
-        // A full-width colon turns a URL into a search in IE. Use the
-        // existing ASCII punctuation button for test URLs on any keyboard.
-        if !element("半角").isSelected { latch("半角") }
-        let modifier = ie ? "Alt" : "Ctrl"
-        latch(modifier)
-        app.typeText(ie ? "d" : "l")
-        wait(element(modifier), for: "address shortcut consumed", timeout: 10) { !$0.isSelected }
+        app.typeKey(ie ? "d" : "l", modifierFlags: ie ? [.alternate] : [.control])
         capture("BrowserAddressSelected")
-        app.typeText(url)
+        typeGuest(url)
         capture("BrowserAddressEntered")
-        element("↵").tap()
+        element("desktop.key.13").tap()
         element("desktop.keyboard").tap()
     }
 
@@ -302,7 +302,7 @@ final class Neo98UITests: XCTestCase {
             let window = value.hasPrefix("IEFrame|")
             if !window && !(value.hasPrefix("#32770|") && value.hasSuffix("|安全警报")) { break }
             if !window { capture("InternetExplorerStartNotice") }
-            element("Esc").tap()
+            element("desktop.key.27").tap()
             if window && (display.value as? String)?.hasPrefix("IEFrame|") == true { break }
         }
         element("desktop.keyboard").tap()
@@ -529,7 +529,7 @@ final class Neo98UITests: XCTestCase {
         XCTAssertTrue(display.label.contains("640 × 480"))
         capture("Direct3DLandscape")
         keyboard()
-        element("Esc").tap()
+        element("desktop.key.27").tap()
         element("desktop.keyboard").tap()
         wait(display, for: "new desktop mode after the game") { $0.label.contains("1180 × 820") }
         openProgram("desktop.calc")
@@ -643,25 +643,25 @@ final class Neo98UITests: XCTestCase {
         // Keep each redirection inside an unused DOS 8.3 filename.
         let stem = "d" + String(UUID().uuidString.prefix(3)).lowercased()
         print("DOS fixture \(stem)")
-        app.typeText("ver\n")
-        app.typeText("dir /a c:\\command.com>c:\\\(stem)dir.txt\n")
-        app.typeText("dir c:\\windows\\calc.exe>>c:\\\(stem)dir.txt\n")
-        app.typeText("attrib c:\\command.com>c:\\\(stem)attr.txt\n")
-        app.typeText("type c:\\\(stem)dir.txt\n")
-        app.typeText("mem>c:\\\(stem)mem.txt\n")
-        app.typeText("echo neo98-ipad>c:\\\(stem)dos.txt\n")
-        app.typeText("type c:\\\(stem)dos.txt\n")
-        app.typeText("ver>c:\\\(stem)ver.txt\n")
+        typeGuest("ver\n")
+        typeGuest("dir /a c:\\command.com>c:\\\(stem)dir.txt\n")
+        typeGuest("dir c:\\windows\\calc.exe>>c:\\\(stem)dir.txt\n")
+        typeGuest("attrib c:\\command.com>c:\\\(stem)attr.txt\n")
+        typeGuest("type c:\\\(stem)dir.txt\n")
+        typeGuest("mem>c:\\\(stem)mem.txt\n")
+        typeGuest("echo neo98-ipad>c:\\\(stem)dos.txt\n")
+        typeGuest("type c:\\\(stem)dos.txt\n")
+        typeGuest("ver>c:\\\(stem)ver.txt\n")
         element("desktop.keyboard").tap()
         waitForWindow("tty", text: "DOS")
         capture("DOS")
         keyboard()
-        app.typeText("type c:\\\(stem)mem.txt\n")
+        typeGuest("type c:\\\(stem)mem.txt\n")
         element("desktop.keyboard").tap()
         waitForWindow("tty", text: "DOS")
         capture("Memory")
         keyboard()
-        app.typeText("exit\n")
+        typeGuest("exit\n")
         waitForWindow("Progman")
         element("desktop.keyboard").tap()
         capture("AfterDOS")
@@ -678,7 +678,7 @@ final class Neo98UITests: XCTestCase {
         openProgram("desktop.wordpad")
         waitForWindow("WordPadClass")
         keyboard()
-        app.typeText("iPad 简体中文")
+        typeGuest("iPad 98")
         element("desktop.keyboard").tap()
         waitForWindow("WordPadClass")
         capture("WordPad")
@@ -845,7 +845,7 @@ final class Neo98UITests: XCTestCase {
     func testWord() {
         office("word", "OpusApp")
         keyboard()
-        app.typeText("Neo98 简体中文\nWord XP on iPad")
+        typeGuest("Neo98 test\nWord XP on iPad")
         element("desktop.keyboard").tap()
         // Word can display the first few characters before it loads the
         // Chinese font and consumes the rest of the posted input.
@@ -856,7 +856,7 @@ final class Neo98UITests: XCTestCase {
     func testExcel() {
         office("excel", "XLMAIN")
         keyboard()
-        app.typeText("37\n5\n=sum(a1:a2)\n")
+        typeGuest("37\n5\n=sum(a1:a2)\n")
         element("desktop.keyboard").tap()
         waitForWindow("XLMAIN", settle: 2)
         capture("excel")
@@ -866,7 +866,7 @@ final class Neo98UITests: XCTestCase {
         office("powerpoint", "PP10FrameClass")
         point(292, 242).tap()
         keyboard()
-        app.typeText("Neo98 iPad")
+        typeGuest("Neo98 iPad")
         element("desktop.keyboard").tap()
         waitForWindow("PP10FrameClass", settle: 2)
         capture("powerpoint")
@@ -1047,17 +1047,16 @@ final class Neo98UITests: XCTestCase {
         openProgram("desktop.notepad")
         waitForWindow("Notepad")
         keyboard()
-        app.typeText("Neo98 中文存盘")
-        waitForWindow("Notepad", text: "Neo98 中文存盘")
+        typeGuest("Neo98 saved")
+        waitForWindow("Notepad", text: "Neo98 saved")
         // Win98 Notepad's File > Save As menu accelerators.
-        latch("Alt")
-        app.typeText("f")
-        app.typeText("a")
+        app.typeKey("f", modifierFlags: [.alternate])
+        typeGuest("a")
         waitForWindow("#32770")
         // A new filename for each run. Keep previous test files untouched.
         let file = "N98" + String(UUID().uuidString.prefix(5)) + ".TXT"
-        app.typeText("c:\\" + file.lowercased() + "\n")
-        waitForWindow("Notepad", text: "Neo98 中文存盘")
+        typeGuest("c:\\" + file.lowercased() + "\n")
+        waitForWindow("Notepad", text: "Neo98 saved")
         element("desktop.keyboard").tap()
         print("Saved \(file)")
         capture("Saved")
@@ -1071,12 +1070,11 @@ final class Neo98UITests: XCTestCase {
         keyboard()
         // The Chinese Win98 SE Notepad menu uses Alt+F, O. Its accelerator
         // table has Ctrl+X/C/V/Z but no Ctrl+O.
-        latch("Alt")
-        app.typeText("f")
-        app.typeText("o")
+        app.typeKey("f", modifierFlags: [.alternate])
+        typeGuest("o")
         waitForWindow("#32770")
-        app.typeText("c:\\" + file.lowercased() + "\n")
-        waitForWindow("Notepad", text: "Neo98 中文存盘")
+        typeGuest("c:\\" + file.lowercased() + "\n")
+        waitForWindow("Notepad", text: "Neo98 saved")
         element("desktop.keyboard").tap()
         capture("Reopened")
     }
@@ -1086,9 +1084,8 @@ final class Neo98UITests: XCTestCase {
         openProgram("desktop.notepad")
         waitForWindow("Notepad")
         keyboard()
-        element("半角").tap()
         let text = "dir /a c:\\command.com>c:\\temp.txt"
-        app.typeText(text)
+        typeGuest(text)
         waitForWindow("Notepad", text: text)
     }
 
@@ -1126,12 +1123,12 @@ final class Neo98UITests: XCTestCase {
         openProgram("desktop.notepad")
         waitForWindow("Notepad")
         element("desktop.keyboard").tap()
-        XCTAssertTrue(element("Esc").waitForExistence(timeout: 5))
-        app.typeText("简体中文98")
-        waitForWindow("Notepad", text: "简体中文98")
+        XCTAssertTrue(element("desktop.key.27").waitForExistence(timeout: 5))
+        typeGuest("Neo98 98")
+        waitForWindow("Notepad", text: "Neo98 98")
         element("desktop.keyboard").tap()
         XCUIDevice.shared.orientation = .portrait
-        waitForWindow("Notepad", text: "简体中文98")
+        waitForWindow("Notepad", text: "Neo98 98")
         capture("Notepad")
     }
 }

@@ -55,7 +55,7 @@ N98LockChange n98_input_lock(N98HostInput *input, bool available, bool requested
 }
 
 N98KeyRoute n98_input_keys(N98HostInput *input, N98HostKey *keys, size_t count, bool alternateStart) {
-    constexpr uint32_t escape = 0x29, w = 0x1a, g = 0x0a;
+    constexpr uint32_t escape = 0x29, w = 0x1a;
     constexpr uint32_t ctrlAlt = N98ModCtrl | N98ModAlt;
     N98HostKey *trigger = nullptr;
     size_t changes = 0;
@@ -90,8 +90,6 @@ N98KeyRoute n98_input_keys(N98HostInput *input, N98HostKey *keys, size_t count, 
     for (size_t i = 0; i < count; ++i) {
         auto &key = keys[i];
         const auto usage = key.usage;
-        if (key.phase == N98KeyDown && usage == g && (key.modifiers & ctrlAlt) == ctrlAlt)
-            return N98KeysReleaseCapture;
         if (!((usage >= 4 && usage <= 0x65) || (usage >= 0xe0 && usage <= 0xe6)) ||
             usage == 0xe3) continue;
         auto &byte = input->held[usage / 8];

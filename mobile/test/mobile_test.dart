@@ -117,91 +117,20 @@ void main() {
     expect(halfWidthInput(r'C:\WINDOWS\CALC.EXE'), r'C:\WINDOWS\CALC.EXE');
   });
 
-  testWidgets('a held toolbar tap still opens the keyboard and program list',
+  testWidgets('the keyboard button toggles custom controls without an IME',
       (t) async {
     await show(t, desktop: true);
     await t.longPress(find.byTooltip('键盘'));
     await t.pumpAndSettle();
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.text('Esc'), findsOneWidget);
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.text('Esc'), findsNothing);
     await t.longPress(find.byTooltip('打开程序'));
     await t.pumpAndSettle();
     expect(find.text('记事本'), findsOneWidget);
-  });
-
-  testWidgets('a batched edit uses the latched modifier only on its first key',
-      (t) async {
-    final port = await show(t, desktop: true);
-    await t.tap(find.byTooltip('键盘'));
-    await t.pumpAndSettle();
-    Future<void> edit(String value) async {
-      t.testTextInput.updateEditingValue(TextEditingValue(
-          text: '\u200b$value',
-          selection: TextSelection.collapsed(offset: value.length + 1)));
-      await t.pump();
-    }
-
-    await edit('中文');
-    await t.tap(find.text('Alt'));
-    await t.pump();
-    final alt = find.bySemanticsLabel('Alt');
-    expect(alt, findsOneWidget);
-    expect(
-        t.getSemantics(alt),
-        containsSemantics(
-            label: 'Alt',
-            isButton: true,
-            isSelected: true,
-            hasTapAction: true));
-    await edit('中文fa');
-    expect(t.getSemantics(alt), containsSemantics(isSelected: false));
-    await edit('中文fa');
-    await t.tap(find.text('Ctrl'));
-    await t.pump();
-    await edit('中文falhttp');
-    await edit('中文falhttp://');
-    final input = port.calls
-        .where((c) => c.method == 'text' || c.method == 'key')
-        .map((c) => c.arguments)
-        .toList();
-    expect(input, [
-      '中文',
-      [70, 4],
-      'a',
-      [76, 2],
-      'http',
-      '://'
-    ]);
-  });
-
-  testWidgets('text editors preserve punctuation until half-width is selected',
-      (t) async {
-    final port = await show(t, desktop: true);
-    await t.tap(find.byTooltip('键盘'));
-    await t.pumpAndSettle();
-    Future<void> enter(String text) async {
-      t.testTextInput.updateEditingValue(TextEditingValue(
-          text: '\u200b$text',
-          selection: TextSelection.collapsed(offset: text.length + 1)));
-      await t.pump();
-    }
-
-    await enter('中文。');
-    await t.tap(find.text('半角'));
-    await t.pump();
-    await enter('中文。Ｃ：、a。txt');
-    expect(port.args('text'), ['中文。', r'C:\a.txt']);
-    await t.tap(find.byTooltip('键盘'));
-    await t.pumpAndSettle();
-    await port.callback!(
-        'frame', {'width': 800, 'height': 600, 'halfWidth': true});
-    await t.pump();
-    await t.tap(find.byTooltip('键盘'));
-    await t.pumpAndSettle();
-    await enter('ｖｅｒ》ｃ：、a。txt');
-    expect(port.args('text').last, r'ver>c:\a.txt');
   });
 
   test('iPad resolutions are bounded, proportional and distinct', () {
@@ -381,7 +310,7 @@ void main() {
     final before = t.getCenter(restore);
     await t.drag(restore, const Offset(-160, 100));
     await t.pumpAndSettle();
-    expect(t.getCenter(restore).dx, lessThan(before.dx - 100));
+    expect(t.getCenter(restore), before);
     expect(port.args('pointer'), isEmpty);
     await t.tap(find.byTooltip('退出全屏'));
     await t.pumpAndSettle();
@@ -790,7 +719,8 @@ void main() {
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
     expect(pad, findsNothing);
-    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.text('Esc'), findsNothing);
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
     expect(pad, findsOneWidget);
@@ -841,7 +771,7 @@ void main() {
     expect(t.getSize(picture).aspectRatio, closeTo(4 / 3, .001));
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
-    expect(find.text('Esc'), findsOneWidget);
+    expect(find.text('Esc'), findsNothing);
     t.view.physicalSize = const Size(667, 375);
     t.view.viewInsets = const FakeViewPadding(bottom: 176);
     addTearDown(t.view.resetViewInsets);
@@ -867,25 +797,66 @@ void main() {
     final original = t.getRect(picture);
     await t.tap(find.byTooltip('全屏'));
     await t.pumpAndSettle();
+    expect(port.args('resize').last, [800, 1200]);
+    expect(t.getSize(picture), const Size(800, 600));
+    await port.callback!('frame', {'width': 800, 'height': 1200});
+    await t.pumpAndSettle();
     expect(t.getRect(picture), Offset.zero & size);
     expect(find.byKey(const ValueKey('trackpad')), findsNothing);
     for (final x in [0, 799]) {
       for (final y in [0, 1199]) {
         await t.tapAt(Offset(x + .5, y + .5));
         await t.pump(const Duration(milliseconds: 120));
-        expect(port.args('pointer').last, [x, y ~/ 2, 0]);
+        expect(port.args('pointer').last, [x, y, 0]);
       }
     }
     await port.callback!('frame', {'width': 640, 'height': 400});
     await t.pumpAndSettle();
-    expect(t.getRect(picture), Offset.zero & size);
-    await t.tapAt(const Offset(400, 900));
+    expect(t.getRect(picture), const Rect.fromLTWH(0, 350, 800, 500));
+    await t.tapAt(const Offset(400, 725));
     await t.pump(const Duration(milliseconds: 120));
     expect(port.args('pointer').last, [320, 300, 0]);
     await port.callback!('frame', {'width': 800, 'height': 600});
     await t.tap(find.byTooltip('退出全屏'));
     await t.pumpAndSettle();
+    expect(port.args('resize').last, [800, 600]);
     expect(t.getRect(picture), original);
+    expect(port.args('start'), hasLength(1));
+  });
+
+  testWidgets('portrait, landscape and fullscreen keep keyboard modes separate',
+      (t) async {
+    final port = await show(t, desktop: true, size: const Size(820, 1180));
+    final pad = find.byKey(const ValueKey('trackpad'));
+    expect(pad, findsOneWidget);
+    expect(find.text('Esc'), findsOneWidget);
+
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(find.text('Esc'), findsNothing);
+    expect(find.byType(EditableText), findsNothing);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(pad, findsOneWidget);
+
+    t.view.physicalSize = const Size(1180, 820);
+    await t.pumpAndSettle();
+    expect(pad, findsNothing);
+    expect(find.text('Esc'), findsNothing);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(find.text('Esc'), findsOneWidget);
+    await t.tap(find.byTooltip('全屏'));
+    await t.pumpAndSettle();
+    expect(find.text('Esc'), findsNothing);
+    expect(find.byTooltip('退出全屏'), findsOneWidget);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(find.text('Esc'), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    await t.tap(find.byTooltip('退出全屏'));
+    await t.pumpAndSettle();
+    expect(find.text('Esc'), findsOneWidget);
     expect(port.args('start'), hasLength(1));
   });
 
@@ -1217,6 +1188,7 @@ void main() {
     await t.pumpAndSettle();
     await shortcut();
     expect(port.args('key'), [
+      [91, 0],
       [91, 0]
     ]);
     expect(port.args('hardware'), isEmpty);
@@ -1242,12 +1214,22 @@ void main() {
     ]);
     expect(port.args('text'), isEmpty);
     expect(port.args('key'), isEmpty);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(find.byType(EditableText), findsNothing);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyB);
+    expect(port.args('hardware').sublist(8), [
+      [5, 1],
+      [5, 0],
+    ]);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
     await t.sendKeyDownEvent(LogicalKeyboardKey.keyW);
     await t.sendKeyRepeatEvent(LogicalKeyboardKey.keyW);
     await t.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
     await t.sendKeyRepeatEvent(LogicalKeyboardKey.arrowLeft);
     await t.sendKeyUpEvent(LogicalKeyboardKey.keyW);
-    expect(port.args('hardware').sublist(8), [
+    expect(port.args('hardware').sublist(10), [
       [26, 1],
       [80, 1],
       [26, 0],
@@ -1257,7 +1239,7 @@ void main() {
     expect(port.args('releaseInput'), hasLength(1));
     await t.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
-    expect(port.args('hardware'), hasLength(11));
+    expect(port.args('hardware'), hasLength(13));
   });
 
   testWidgets('Escape and Alt+F4 reach the guest without stuck modifiers',
@@ -2059,6 +2041,9 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
     await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await t.pumpAndSettle();
+    expect(port.args('capture'), [true]);
+    await t.tap(find.byTooltip('释放外接键盘'));
+    await t.pumpAndSettle();
     expect(port.args('capture'), [true, false]);
     expect(port.args('hardware'), isEmpty);
     expect(find.byTooltip('捕获外接键盘'), findsOneWidget);
@@ -2133,7 +2118,7 @@ void main() {
     ]);
     await t.tap(find.byTooltip('全屏'));
     await t.pumpAndSettle();
-    await t.tap(find.byTooltip('释放键鼠 (Ctrl + Alt + G)'));
+    await t.tap(find.byTooltip('释放键鼠'));
     await t.pumpAndSettle();
     expect(port.args('capture'), [true, false]);
     await mouse.removePointer();
@@ -2194,42 +2179,6 @@ void main() {
     await finger.up();
     await t.pump(const Duration(milliseconds: 550));
     expect(port.args('pointer'), hasLength(n));
-  });
-
-  testWidgets('iOS cumulative snapshots, IME composition, repeat and backspace',
-      (t) async {
-    final port = await show(t, desktop: true);
-    await t.tap(find.byTooltip('键盘'));
-    await t.pumpAndSettle();
-    Future<void> input(String text, {bool composing = false}) async {
-      t.testTextInput.updateEditingValue(TextEditingValue(
-        text: '\u200b$text',
-        selection: TextSelection.collapsed(offset: text.length + 1),
-        composing: composing
-            ? TextRange(start: 1, end: text.length + 1)
-            : TextRange.empty,
-      ));
-      await t.pump();
-    }
-
-    await input('jian', composing: true);
-    expect(port.args('text'), isEmpty);
-    await input('简体中文');
-    await input('简体中文9');
-    await input('简体中文98');
-    await input('简体中文98');
-    expect(port.args('text'), ['简体中文', '9', '8']);
-    await input('简体中文9');
-    await input('简体中文99\n');
-    await t.tap(find.text('Ctrl'));
-    await t.pump();
-    await input('简体中文99\ns');
-    expect(port.args('text').join(), '简体中文989');
-    expect(port.args('key'), [
-      [8, 0],
-      [13, 0],
-      [83, 2]
-    ]);
   });
 
   testWidgets('letterboxing, tap, right click, drag, pinch and DOS mode switch',

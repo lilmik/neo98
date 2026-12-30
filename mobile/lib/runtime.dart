@@ -203,13 +203,43 @@ class RuntimeModel extends ChangeNotifier {
   bool get supportsCpuModeSwitch =>
       cpuMode == CpuMode.auto || cpuMode == CpuMode.reuse;
   bool get canSetCpuMode => canSetResolution && !busy && supportsCpuModeSwitch;
-  Size get desktopSize =>
-      resolution.size(panel, portrait: portrait && !benchmark);
+  bool _fullscreen = false;
+  Size _window = Size.zero;
+  Size get desktopSize {
+    final normal = resolution.size(panel, portrait: portrait && !benchmark);
+    if (!_fullscreen || !portrait || benchmark || _window.isEmpty) {
+      return normal;
+    }
+    // Fixed modes retain their width. Percentage modes follow the short
+    // edge of the panel. Fit the actual app window, including split view.
+    final width = switch (resolution) {
+      Resolution.classic || Resolution.standard => normal.width,
+      _ => resolution.size(panel).shortestSide,
+    };
+    final ratio = _window.aspectRatio;
+    final w = math
+        .min(width, (4096 * ratio).floorToDouble())
+        .clamp(640.0, 4096.0)
+        .toDouble();
+    return Size(w, (w / ratio).roundToDouble().clamp(480.0, 4096.0).toDouble());
+  }
 
-  void orient(bool value) {
-    if (_disposed || value == portrait) return;
+  void setFullscreen(bool value) {
+    if (_disposed || _fullscreen == value) return;
+    final before = desktopSize;
+    _fullscreen = value;
+    _resizeFrom(before);
+  }
+
+  void orient(bool value, [Size window = Size.zero]) {
+    if (_disposed || (value == portrait && window == _window)) return;
     final before = desktopSize;
     portrait = value;
+    _window = window;
+    _resizeFrom(before);
+  }
+
+  void _resizeFrom(Size before) {
     final after = desktopSize;
     if (!canSetResolution && after != before) {
       _send('resize', [after.width.toInt(), after.height.toInt()]);
@@ -438,6 +468,7 @@ class RuntimeModel extends ChangeNotifier {
         }
       });
   void library() {
+    setFullscreen(false);
     desktop = false;
     if (stopped.isEmpty) {
       pause(true);
@@ -516,7 +547,9 @@ class RuntimeModel extends ChangeNotifier {
   }
 
   void key(int vk, [int flags = 0]) {
-    if (flags == 0x200 || (!paused && stopped.isEmpty)) _send('key', [vk, flags]);
+    if (flags == 0x200 || (!paused && stopped.isEmpty)) {
+      _send('key', [vk, flags]);
+    }
   }
 
   void type(String text) {
