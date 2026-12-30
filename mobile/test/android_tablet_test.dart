@@ -57,6 +57,33 @@ class TabletPort implements RuntimePort {
       ];
 }
 
+// The tablet fixture runs at 50% on a DPR 2 display by default.
+Future<void> expectLandscapeFrame(WidgetTester t, TabletPort port,
+    {int pixelsPerPoint = 1, bool fullscreen = false}) async {
+  final size = t.view.physicalSize / t.view.devicePixelRatio;
+  final padding =
+      EdgeInsets.fromViewPadding(t.view.padding, t.view.devicePixelRatio);
+  const toolbarHeight = kMinInteractiveDimension + 6;
+  final desktop = fullscreen
+      ? Offset.zero & size
+      : Rect.fromLTRB(
+          padding.left,
+          padding.top + toolbarHeight,
+          size.width - padding.right,
+          size.height - padding.bottom - SystemShortcuts.barHeight);
+  if (!fullscreen) {
+    expect(t.getTopLeft(find.byType(SystemShortcuts)).dy, desktop.bottom);
+  }
+  final width = (desktop.width * pixelsPerPoint).round();
+  final height = (desktop.height * pixelsPerPoint).round();
+  expect(port.args('resize').last, [width, height]);
+  await port.callback!('frame', {'width': width, 'height': height});
+  await t.pumpAndSettle();
+  expect(t.getRect(find.byKey(const ValueKey('desktop.viewport'))),
+      rectMoreOrLessEquals(desktop));
+  expect(t.getRect(find.byType(Texture)), rectMoreOrLessEquals(desktop));
+}
+
 void main() {
   testWidgets(
     'Android back is allowed in the library before and after shutdown',
@@ -168,7 +195,16 @@ void main() {
       expect(port.args('start'), hasLength(1));
       final start = port.args('start').single as Map;
       expect([start['width'], start['height']], [1280, 800]);
-      expect(t.getSize(find.byType(Texture)).aspectRatio, closeTo(1.6, .001));
+      await expectLandscapeFrame(t, port);
+      final shortcuts = find.byTooltip('系统快捷键');
+      await t.tap(shortcuts);
+      await t.pumpAndSettle();
+      final screen = t.getRect(find.byKey(const ValueKey('desktop.viewport')));
+      expect(screen.height, greaterThan(684));
+      expect(port.args('resize').last, [1280, screen.height.round()]);
+      await t.tap(shortcuts);
+      await t.pumpAndSettle();
+      await expectLandscapeFrame(t, port);
       final pad = find.byKey(const ValueKey('trackpad'));
       expect(pad, findsNothing); // Landscape uses a mouse-style touch surface.
       expect(find.text('Enter'), findsNothing);
@@ -217,10 +253,7 @@ void main() {
       // default is the mouse-style touch surface.
       t.view.physicalSize = const Size(2560, 1600);
       await t.pumpAndSettle();
-      expect(port.args('resize').last, [1280, 800]);
-      await port.callback!('frame', {'width': 1280, 'height': 800});
-      await t.pumpAndSettle();
-      expect(t.getSize(find.byType(Texture)).aspectRatio, closeTo(1.6, .001));
+      await expectLandscapeFrame(t, port);
       expect(pad, findsNothing);
       expect(find.text('Enter'), findsNothing);
       expect(find.byType(TextField), findsNothing);
@@ -261,6 +294,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('启动 Windows'));
     await t.pumpAndSettle();
+    await expectLandscapeFrame(t, port, pixelsPerPoint: 2);
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
     final keys = t.getRect(find.byType(PortraitControls));
@@ -270,7 +304,7 @@ void main() {
     expect(port.args('resize').last, [2560, ((keys.top - 78) * 2).round()]);
     await t.tap(find.byTooltip('键盘'));
     await t.pumpAndSettle();
-    expect(port.args('resize').last, [2560, 1600]);
+    await expectLandscapeFrame(t, port, pixelsPerPoint: 2);
   },
       variant: const TargetPlatformVariant(
           <TargetPlatform>{TargetPlatform.android}));
@@ -302,7 +336,7 @@ void main() {
         }
 
         final texture = find.byType(Texture);
-        final initial = t.getRect(texture);
+        await expectLandscapeFrame(t, port, fullscreen: fullscreen);
         final keyboard = find.byTooltip('键盘');
         await t.tap(keyboard);
         await expectResize(1280, 480);
@@ -327,9 +361,9 @@ void main() {
         }
 
         await t.tap(keyboard);
-        await expectResize(1280, 800);
+        await t.pumpAndSettle();
+        await expectLandscapeFrame(t, port, fullscreen: fullscreen);
         expect(find.text('Esc'), findsNothing);
-        expect(t.getRect(texture), initial);
         expect(port.args('start'), hasLength(1));
         expect(t.takeException(), isNull);
       },
@@ -402,7 +436,7 @@ void main() {
 
       t.view.physicalSize = const Size(1280, 800);
       await t.pumpAndSettle();
-      expect(port.args('resize').last, [1280, 800]);
+      await expectLandscapeFrame(t, port, fullscreen: true);
       final landscapeRect = t.getRect(tools);
       expect(landscapeRect.left, greaterThanOrEqualTo(0));
       expect(landscapeRect.top, greaterThanOrEqualTo(0));
@@ -412,6 +446,7 @@ void main() {
 
       await t.tap(find.byTooltip('退出全屏'));
       await t.pumpAndSettle();
+      await expectLandscapeFrame(t, port);
       expect(tools, findsNothing);
       expect(find.byTooltip('全屏'), findsOneWidget);
       await t.tap(find.byTooltip('全屏'));

@@ -1,8 +1,16 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 01:21（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 01:31（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 第 28 版 · 横屏可用区域、浮栏与关闭程序
+
+本机独立系统副本复现第 27 版所用核心的问题。右键菜单或开始菜单仍持有鼠标捕获时，Ctrl+Alt+Del 会暂停普通线程，但输入仍路由到原线程，“关闭程序”已经显示却不响应 Esc。现改为先请求旧菜单退出，并保证系统对话框优先处理输入。普通菜单接收 WM_CANCELMODE，Explorer 开始菜单仅向正在捕获的 BaseBar 投递取消键。最多等待 250 毫秒，防止原任务无响应时无法打开系统对话框。
+
+本机独立副本通过 `tools/test_close_program_folder.py` 的 12 次窗口快照检查。两种菜单均消失，Esc 能取消对话框，之后可以关闭单个文件夹，保留其他窗口，重新打开关闭程序和开始菜单。OPPO 已同签名原位更新至 0.1.3（28）并启动，保留用户系统。留给用户复核真机交互，未在 iPad 更新。
+
+横屏始终按 Flutter 布局完成后实测的可用区域切换 Win98 分辨率。模拟 2560 × 1600 面板，50% 档下普通横屏带快捷栏为 1280 × 684，展开键盘为 1280 × 480，全屏不带键盘为 1280 × 800。全屏浮栏背景不透明度约 35%，取消投影。85 项 Flutter 测试和静态分析通过。
 
 ## 第 27 版 · 横屏键盘
 

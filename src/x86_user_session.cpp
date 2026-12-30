@@ -267,6 +267,8 @@ constexpr unsigned CloseWindowItem = 0x80000000u, HungWindowItem = 0x40000000u;
 unsigned close_program_window = 0;
 unsigned close_program_previous = 0;
 unsigned close_program_system_thread = 0;
+unsigned close_program_cancel_target = 0;
+unsigned long long close_program_cancel_deadline = 0;
 }
 
 // VMM 00090001's system UI state: the CAD thread owns the screen while the
@@ -286,13 +288,46 @@ void Application::RequestCtrlAltDelete()
         if (close_program_window) RequestForeground(close_program_window);
         return;
     }
-    if (!close_program_pending) close_program_previous = User::GetForegroundWindow();
+    if (close_program_pending) return;
+    close_program_previous = User::GetForegroundWindow();
+    // Let the owning queue unwind TrackPopupMenu or a shell capture loop
+    // before the system dialog suspends ordinary threads. Never call guest
+    // window procedures directly from the host input callback.
+    unsigned target = User::ThreadCapture(User::ForegroundQueue()), popup = 0;
+    if (!target) User::MenuIdleTarget(target, popup);
+    if (target)
+    {
+        // Explorer tracks its menu band in a BaseBar message loop, outside
+        // USER's TrackPopupMenu. Its cancel key belongs to that loop only:
+        // never inject Escape into the hardware stream or the next dialog.
+        char name[64] = {};
+        User::GetClassName(target, name, sizeof name);
+        const bool band = !strcmp(name, "BaseBar") && User::IsVisible(target) &&
+            User::WindowProcess(target) == User::WindowProcess(User::RegisteredShellWindow());
+        const bool posted = band ? User::PostMessage(target, 0x100, 0x1b, 0x00010001)
+                                 : User::PostMessage(target, 0x1f, 0, 0); // WM_CANCELMODE
+        if (posted)
+        {
+            close_program_cancel_target = target;
+            close_program_cancel_deadline = HostNow() + 250000;
+        }
+    }
     close_program_pending = true;
 }
 
 void Application::StartCloseProgramRequest()
 {
     if (!close_program_pending || close_program_active) return;
+    if (close_program_cancel_target)
+    {
+        // A hung application must not be able to prevent Ctrl+Alt+Del.
+        const unsigned target = close_program_cancel_target;
+        unsigned owner = 0, popup = 0;
+        if (HostNow() < close_program_cancel_deadline && User::IsWindow(target) &&
+            (User::ThreadCapture(User::WindowThread(target)) == target ||
+             (User::MenuIdleTarget(owner, popup) && owner == target))) return;
+        close_program_cancel_target = 0;
+    }
     close_program_pending = false;
     if (!threads[current_thread].context || !Check(cpu->Restore(threads[current_thread].context))) return;
     const unsigned args[] = {0, 0, CloseProgramThread, 0, 0, 0};

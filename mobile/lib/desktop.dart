@@ -365,7 +365,8 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
             triggerMode: TooltipTriggerMode.manual,
             child: IconButton(
               onPressed: action,
-              color: selected ? _accent : Colors.white,
+              color:
+                  selected ? _accent : (_full ? Colors.white70 : Colors.white),
               disabledColor: Colors.white38,
               icon: Icon(icon),
             ),
@@ -560,7 +561,9 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final blocked = model.paused || !model.ready || model.stopped.isNotEmpty;
-    final portrait = !_full && _vertical;
+    final vertical = _vertical;
+    final window = MediaQuery.sizeOf(context);
+    final portrait = !_full && vertical;
     // The selected desktop defines the monitor. Games may switch scanout
     // modes, but that must never resize the toolbar, keys or trackpad.
     final output = model.desktopSize;
@@ -579,17 +582,17 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
               right: !_full,
               child: LayoutBuilder(builder: (context, box) {
                 final controls = _keyboard && box.maxHeight > 180;
-                final portraitFullscreen = _full && _vertical;
+                final useFullSlot = _full || !vertical;
                 final surface = IgnorePointer(
                   ignoring: blocked,
                   child: GuestSurface(
                       key: _surface, model: model, alignTop: controls),
                 );
                 const viewportKey = ValueKey('desktop.viewport');
-                final screen = Stack(fit: StackFit.expand, children: [
+                final content = Stack(fit: StackFit.expand, children: [
                   const ColoredBox(color: Colors.black),
                   if (model.texture >= 0 && !model.frame.isEmpty)
-                    if (portraitFullscreen)
+                    if (useFullSlot)
                       SizedBox.expand(key: viewportKey, child: surface)
                     else
                       Center(
@@ -622,7 +625,6 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                     ? math.min(
                         box.maxWidth / output.aspectRatio, available * .69)
                     : available - math.min(380.0, available * .44);
-                Size? viewport;
                 if (controls &&
                     !_vertical &&
                     !model.benchmark &&
@@ -632,15 +634,20 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                   final width = model.resolution.size(model.panel).width;
                   final minimum = box.maxWidth * 480 / width;
                   height = math.max(height, math.min(minimum, available - 230));
-                  viewport = Size(box.maxWidth, height);
                 }
-                if (viewport != model.keyboardViewport) {
+                // Measure the final flex slot, including changes to the
+                // shortcut row and safe area. Never feed guest frame size
+                // back into the resolution calculation.
+                final screen = LayoutBuilder(builder: (context, bounds) {
+                  final area = bounds.biggest;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (mounted && model.desktop) {
-                      model.setKeyboardViewport(viewport);
+                      model.orient(vertical, window,
+                          landscapeViewport: vertical ? null : area);
                     }
                   });
-                }
+                  return content;
+                });
                 final desktop = Column(children: [
                   if (!_full && !portrait) _toolbar(box.maxWidth),
                   if (controls)
@@ -690,11 +697,11 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
               key: const ValueKey('desktop.floatingTools'),
               behavior: HitTestBehavior.opaque,
               child: Material(
-                color: const Color(0xe61b353e),
-                elevation: 5,
+                color: const Color(0x591b353e),
+                elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(20),
-                  side: const BorderSide(color: Colors.white24),
+                  side: const BorderSide(color: Colors.white12),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [

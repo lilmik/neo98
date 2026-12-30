@@ -5892,6 +5892,12 @@ void Application::GuestPortOutput(Cpu &, unsigned port, unsigned size, unsigned 
 }
 unsigned Application::InputThread()
 {
+    // A suspended queue may still own capture if its WM_CANCELMODE timed
+    // out. Only the system UI can drain input until Close Program returns.
+    if (const unsigned system = User::SystemInputThread())
+        for (unsigned i = 0; i < ThreadCapacity; ++i)
+            if (threads[i].id == system && !threads[i].done) return i;
+
     // A captured mouse belongs to its window's thread even when a different
     // thread of this process owns the foreground window. COMCTL32's taskbar
     // tabs retrieve WM_LBUTTONUP in a nested PeekMessage loop while Progman
