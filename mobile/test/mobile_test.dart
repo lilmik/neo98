@@ -49,6 +49,9 @@ class FakePort implements RuntimePort {
     switch (method) {
       case 'resolution':
         state['resolution'] = arguments!;
+      case 'screenPlane':
+        state['screenPlane'] = arguments!;
+        return arguments as bool;
       case 'start':
         final params = arguments as Map;
         state.addAll({
@@ -285,6 +288,7 @@ void main() {
   testWidgets('library selects an actual guest mode, keeps a paused machine',
       (t) async {
     final port = await show(t);
+    expect(find.byTooltip('选择显示方式'), findsNothing);
     expect(find.textContaining('816 MB'), findsOneWidget);
     await t.tap(find.text('800 × 600'));
     await t.pumpAndSettle();
@@ -314,6 +318,54 @@ void main() {
     await t.tap(find.byTooltip('退出全屏'));
     await t.pumpAndSettle();
     expect(find.byTooltip('键盘'), findsOneWidget);
+  });
+
+  testWidgets('display choice can change both ways with a paused guest',
+      (t) async {
+    final port = FakePort();
+    port.state['supportsDisplayChoice'] = true;
+    port.state['screenPlane'] = false;
+    await show(t, fake: port, size: const Size(360, 760), desktop: true);
+    await t.tap(find.byTooltip('系统库'));
+    await t.pumpAndSettle();
+    final picker = find.byTooltip('选择显示方式');
+    expect(find.text('像素清晰'), findsOneWidget);
+    expect(find.text('已暂停'), findsOneWidget);
+    await t.tap(picker);
+    await t.pumpAndSettle();
+    await t.tap(find.text('视频直显'));
+    await t.pumpAndSettle();
+    expect(find.text('视频直显'), findsOneWidget);
+    expect(find.text('已暂停'), findsOneWidget);
+    await t.tap(picker);
+    await t.pumpAndSettle();
+    await t.tap(find.text('像素清晰'));
+    await t.pumpAndSettle();
+    expect(find.text('像素清晰'), findsOneWidget);
+    expect(find.text('800 × 600'), findsOneWidget);
+    expect(port.args('screenPlane'), [true, false]);
+    expect(port.args('start'), hasLength(1));
+    expect(port.args('resolution'), isEmpty);
+    expect(port.args('resize'), isEmpty);
+    expect(port.args('pause'), [true]);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('display choice is disabled during a library operation',
+      (t) async {
+    final port = FakePort();
+    port.state['supportsDisplayChoice'] = true;
+    port.state['screenPlane'] = true;
+    await show(t, fake: port);
+    expect(find.text('视频直显'), findsOneWidget);
+    final picker = find.byType(PopupMenuButton<bool>);
+    expect(t.widget<PopupMenuButton<bool>>(picker).enabled, isTrue);
+    await t.tap(find.text('导入系统包'));
+    await t.pump();
+    expect(t.widget<PopupMenuButton<bool>>(picker).enabled, isFalse);
+    port.importing!.complete(null);
+    await t.pumpAndSettle();
+    expect(t.widget<PopupMenuButton<bool>>(picker).enabled, isTrue);
   });
 
   testWidgets('import progress and cancellation keep library intact',
@@ -368,6 +420,23 @@ void main() {
     expect(port.args('program'), ['ekd']);
   });
 
+  testWidgets('Elemental Arts settings opens its own desktop shortcut',
+      (t) async {
+    final port = FakePort();
+    port.state['programs'] = ['elemarts', 'elemartsSetup'];
+    await show(t, fake: port, desktop: true);
+    await t.tap(find.byTooltip('打开程序'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('游戏'));
+    await t.pumpAndSettle();
+    expect(find.text('魔法少年'), findsOneWidget);
+    await t.tap(find.text('魔法少年设置'));
+    await t.pumpAndSettle();
+    expect(port.args('program'), ['elemartsSetup']);
+    expect(Program.all.firstWhere((p) => p.id == 'elemartsSetup').file,
+        'WINDOWS/Desktop/游戏/魔法少年设置.lnk');
+  });
+
   testWidgets('the original SWD starts via its sound driver batch file',
       (t) async {
     final port = FakePort();
@@ -383,7 +452,8 @@ void main() {
     await t.tap(find.text('轩辕剑'));
     await t.pumpAndSettle();
     expect(port.args('program'), ['swd']);
-    expect(Program.all.firstWhere((p) => p.id == 'swd').file, 'D:/SWD/Play.bat');
+    expect(
+        Program.all.firstWhere((p) => p.id == 'swd').file, 'D:/SWD/Play.bat');
   });
 
   testWidgets('status-bar tap cannot close a new iPad sheet', (t) async {
@@ -611,8 +681,8 @@ void main() {
 
   testWidgets('screen plane fallback keeps the host texture ID', (t) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform_views,
-            (call) async => null);
+        .setMockMethodCallHandler(
+            SystemChannels.platform_views, (call) async => null);
     final port = await show(t, desktop: true);
     final model = t.widget<Neo98App>(find.byType(Neo98App)).model;
     final textureId = t.widget<Texture>(find.byType(Texture)).textureId;

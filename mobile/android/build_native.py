@@ -63,7 +63,7 @@ def build(ndk, variant, jobs, archive_only, trial=False):
     def compile_one(source, group, options, implicit=()):
         if variant == 'fex' and source.name == 'GuestBridge.cpp':
             options = [*options, '-DNEO98_ANDROID_FEX=1']
-        if trial and source.name in ('Mobile.cpp', 'GuestBridge.cpp', 'host_fex_cpu.cpp',
+        if trial and source.name in ('Mobile.cpp', 'Host.cpp', 'GuestBridge.cpp', 'host_fex_cpu.cpp',
                                      'AndroidMedia.cpp', 'x86_ddraw_driver.cpp', 'x86_ddhal.cpp', 'host_vulkan.cpp'):
             options = [*options, '-DNEO98_ANDROID_TRIAL=1']
         output = f'{group}/{group}-{source.name}.o'
@@ -97,15 +97,15 @@ def build(ndk, variant, jobs, archive_only, trial=False):
     extra = []
     if not archive_only:
         from build_vulkan_shaders import generate
-        from mobile.android import build_shaderc
+        from mobile.android import build_glslang
         glslc = ndk / 'shader-tools' / tools.parent.name / 'glslc'
         if not glslc.is_file():
             raise FileNotFoundError(f'Vulkan shader compiler is missing: {glslc}')
         header = generate(compiler=str(glslc), android=True, glslc=True)
         shader_cpp = cpp + [f'-DNEO98_VULKAN_SHADERS_HEADER="{header}"']
-        extra.append(escape(build_shaderc.library(ndk, jobs)))
+        extra.extend(escape(path) for path in build_glslang.libraries(ndk, jobs))
         compile_one(ROOT / 'tools/host_vulkan.cpp', 'android', shader_cpp, implicit=[header])
-        compile_one(ROOT / 'tools/vulkan_program.cpp', 'android', shader_cpp + build_shaderc.compile_flags(),
+        compile_one(ROOT / 'tools/vulkan_program.cpp', 'android', shader_cpp + build_glslang.compile_flags(ndk),
                     implicit=[header])
         compile_one(ROOT / 'src/d3d_shader_msl.cpp', 'android', cpp)
         for name in ['AndroidMedia.cpp', 'GuestBridge.cpp', 'PackageBridge.cpp']:

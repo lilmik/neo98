@@ -133,6 +133,8 @@ class Program {
     Program('swd2', '轩辕剑贰', 'D:/SWD2/SWD2.EXE', 'games'),
     Program('swda', '轩辕剑外传·枫之舞', 'D:/SWDA/SWDA.EXE', 'games'),
     Program('elemarts', '魔法少年', 'Elemarts/FT.exe', 'games'),
+    Program(
+        'elemartsSetup', '魔法少年设置', 'WINDOWS/Desktop/游戏/魔法少年设置.lnk', 'games'),
     Program('ekd', '三国志英杰传（DOS）', 'D:/EKD/REKO3.COM', 'games'),
     Program('pal98', '仙剑奇侠传98', 'PAL98/PAL.EXE', 'games'),
     Program('shin', '蜡笔小新（粤语）', 'D:/CHANGOO/SHIN.exe', 'games'),
@@ -168,6 +170,7 @@ class RuntimeModel extends ChangeNotifier {
   CpuMode? cpuMode;
   int texture = -1;
   bool screenPlane = false;
+  bool supportsDisplayChoice = false;
   String startupProgram = '';
   String active = '', window = '', stopped = '', error = '';
   bool halfWidth = false;
@@ -306,6 +309,7 @@ class RuntimeModel extends ChangeNotifier {
     startupProgram = data['startupProgram'] as String? ?? '';
     texture = data['texture'] as int;
     screenPlane = data['screenPlane'] == true;
+    supportsDisplayChoice = data['supportsDisplayChoice'] == true;
     programs = Program.all
         .where((p) => (data['programs'] as List).contains(p.id))
         .toList();
@@ -378,6 +382,13 @@ class RuntimeModel extends ChangeNotifier {
     resolution = value;
     _send('resolution', value.key);
     _refresh();
+  }
+
+  Future<void> setScreenPlane(bool direct) async {
+    if (!supportsDisplayChoice || direct == screenPlane || busy) return;
+    await _operation(() async {
+      screenPlane = await port.call('screenPlane', direct) == true;
+    });
   }
 
   Future<void> setCpuMode(CpuMode value) async {

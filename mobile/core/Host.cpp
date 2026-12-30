@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "Host.h"
 #include "DrivePaths.h"
+#include "ElementalShortcut.h"
 #include "Runtime.h"
 #include <algorithm>
 #include <filesystem>
@@ -13,6 +14,7 @@ struct N98Host {
     N98HostState state{};
     std::string mounted, drive, data, startup, description;
     char gameDrive = 0;
+    bool hasSetupLink = false;
     bool hasDescription = false;
     std::vector<std::pair<std::string, std::string>> programs;
 
@@ -75,6 +77,10 @@ N98BootAction n98_host_start(N98Host *h, const char *id, const char *drive,
     h->startup = startup;
     h->data = std::move(data);
     h->gameDrive = game;
+#ifndef NEO98_ANDROID_TRIAL
+    // Before Explorer indexes the desktop. Trial builds must never modify the seed.
+    h->hasSetupLink = game && N98Drives::EnsureElementalShortcut(drive);
+#endif
     h->programs.clear();
     h->description.clear();
     h->hasDescription = false;
@@ -98,6 +104,8 @@ bool n98_host_add_program(N98Host *h, const char *id, const char *relative) {
     if (std::string_view(id) == "elemarts") {
         if (!h->gameDrive || path != "Elemarts/FT.exe") return false;
         data = h->gameDrive == 'D'; // Older imports can still contain the game on C.
+    } else if (std::string_view(id) == "elemartsSetup") {
+        if (!h->hasSetupLink || data || path != "WINDOWS/Desktop/游戏/魔法少年设置.lnk") return false;
     }
     if (path.empty() || (data && h->data.empty())) return false;
     if (path.front() == '/' || path.find_first_of("\\:") != path.npos) return false;

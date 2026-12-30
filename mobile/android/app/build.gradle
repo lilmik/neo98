@@ -30,6 +30,7 @@ android {
         ndk { abiFilters 'arm64-v8a' }
     }
     sourceSets.main.jniLibs.srcDirs = ['../../../build/android/jniLibs']
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/neo98-assets')
     buildTypes {
         debug {
             if (physicalTrial) applicationIdSuffix '.trial'
@@ -56,7 +57,16 @@ def buildNative = tasks.register('neo98Native', Exec) {
         args '--trial'
     }
 }
-tasks.named('preBuild').configure { dependsOn buildNative }
+def notices = tasks.register('neo98Notices', Exec) {
+    dependsOn buildNative
+    workingDir rootProject.projectDir
+    def local = new Properties()
+    rootProject.file('local.properties').withInputStream { local.load(it) }
+    def target = layout.buildDirectory.dir('generated/neo98-assets/Acknowledgements').get().asFile
+    commandLine 'python3', 'notices.py', '--ndk', new File(android.sdkDirectory, "ndk/$android.ndkVersion"),
+        '--flutter', local.getProperty('flutter.sdk'), '--output', target
+}
+tasks.named('preBuild').configure { dependsOn notices }
 tasks.matching { it.name in ['preReleaseBuild', 'preProfileBuild'] }.configureEach {
     if (providers.gradleProperty('neo98Trial').getOrElse('false').toBoolean()) {
         doFirst { throw new GradleException('Neo98 tablet trials require a dedicated debug build') }

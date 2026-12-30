@@ -3,6 +3,7 @@
 // different process still owns the DirectDraw primary. No guest files needed.
 #include "gdi.h"
 #include "gdi_font_catalog.h"
+#include "dib_dbcs.h"
 #include "user.h"
 #include "win98_text_profile.h"
 #include "user_settings.h"
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <vector>
 
 using namespace User;
 
@@ -74,6 +76,64 @@ static void expectNoInput()
     Message m{};
     assert(!PeekMessage(&m, 0, 0x100, 0x109, true, false));
     assert(!PeekMessage(&m, 0, 0x200, 0x20e, true, false));
+}
+
+static void checkEditTextProfile()
+{
+    // The same byte pair has distinct glyphs in the two code pages.
+    unsigned char gbk[1100]{}, big5[1100]{};
+    constexpr unsigned gbkGlyph = 0x3044, big5Glyph = 0x4e2d;
+    auto table = [](unsigned char *bytes, unsigned glyph) {
+        auto word = [&](unsigned offset, unsigned value) {
+            bytes[offset] = value & 255;
+            bytes[offset + 1] = value >> 8;
+        };
+        word(16, 16);
+        constexpr unsigned base = 32;
+        word(base + 0xa4 * 2, 256);
+        word(base + (256 + 0xa4) * 2, glyph);
+    };
+    table(gbk, gbkGlyph);
+    table(big5, big5Glyph);
+    const auto previousGbk = Win98Ansi::dbcs, previousBig5 = Win98Ansi::big5;
+    const auto previousPage = Win98Ansi::chinesePage;
+    const auto previousRasterizer = DibDbcs::rasterize;
+    Win98Ansi::dbcs = {gbk, sizeof gbk};
+    Win98Ansi::big5 = {big5, sizeof big5};
+    Win98Ansi::chinesePage = 936;
+
+    static std::vector<unsigned> glyphs;
+    DibDbcs::rasterize = [](unsigned glyph, unsigned, DibDbcs::Glyph &out) {
+        glyphs.push_back(glyph);
+        out = {};
+        out.Set(0, 0);
+        return true;
+    };
+    const auto edit = CreateWindow("EDIT", "\xa4\xa4", 0x90000000u,
+                                   20, 20, 100, 30, 0, 0, 0, 22);
+    assert(edit && IsEdit(edit) && WindowProcess(edit) == 2);
+    CompleteCreation(edit);
+    auto expectGlyph = [&](unsigned process, unsigned thread, Win98Text::Profile profile) {
+        BindTask(process, thread);
+        assert(Win98Text::active == profile);
+        glyphs.clear();
+        assert(InvalidateRect(edit, nullptr, true));
+        assert(Render());
+        assert(!glyphs.empty());
+        for (unsigned glyph : glyphs) assert(glyph == big5Glyph);
+        assert(CurrentProcess() == process && CurrentThread() == thread);
+        assert(Win98Text::active == profile);
+        assert(Win98Ansi::chinesePage == 936);
+        assert(Win98Ansi::Page(936) == &Win98Ansi::dbcs);
+    };
+    expectGlyph(2, 22, Win98Text::Profile::Big5WithSjis);
+    expectGlyph(1, 11, Win98Text::Profile::System);
+    BindTask(2, 22);
+    DestroyWindow(edit);
+    DibDbcs::rasterize = previousRasterizer;
+    Win98Ansi::dbcs = previousGbk;
+    Win98Ansi::big5 = previousBig5;
+    Win98Ansi::chinesePage = previousPage;
 }
 
 struct DesktopState {
@@ -167,6 +227,7 @@ int main()
 
     const auto play = create(2, "Play", 640, 400);
     assert(Win98Text::active == Win98Text::Profile::Big5WithSjis);
+    checkEditTextProfile();
     SetFocus(play);
     SetExclusiveMode(true);
     assert(SetScreenMode(640, 400, 8));

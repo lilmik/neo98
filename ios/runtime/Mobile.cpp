@@ -563,7 +563,10 @@ void neo98_text(const char *text) {
         tapKey(v & 255, c, v >> 8);
     }
 }
-void neo98_open(const char *path) { if (guestSession && path) App::RequestOpen(path); }
+void neo98_open(const char *path) {
+    // Program names from Flutter are UTF-8. START.EXE reads the mounted ANSI page.
+    if (guestSession && path) App::RequestOpen(HostVolume::ToGuest(path).c_str());
+}
 void neo98_release_input() {
     if (!guestSession) return;
     hardware.release(sendHardwareKey);

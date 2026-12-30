@@ -71,6 +71,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
     private weak var window: GuestWindow?
     private var textureID: Int64 = -1
     private let planeFactory = GuestPlaneFactory()
+    private var supportsDisplayChoice = false
     private var usePlane = false
     private let host = n98_host_create()!
     private var worker: WindowsWorker?
@@ -232,9 +233,20 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         super.init()
         if let registrar = engine.registrar(forPlugin: "Neo98Screen") {
             registrar.register(planeFactory, withId: "org.neo98/screen")
-            usePlane = true
+            // The video compositor may smooth an enlarged frame even with
+            // nearest CALayer filters. Keep pixel art on the unfiltered
+            // Flutter texture by default. Both paths share the same buffer.
+            supportsDisplayChoice = true
+            usePlane = UserDefaults.standard.bool(forKey: "directVideoPlane")
             #if NEO98_DEVICE_TESTING || (DEBUG && targetEnvironment(simulator))
-            if ProcessInfo.processInfo.environment["NEO98_FLUTTER_TEXTURE"] == "1" { usePlane = false }
+            let process = ProcessInfo.processInfo
+            if process.arguments.contains("--test-inspect") || process.environment["NEO98_TEST_RUN"] != nil {
+                // Keep the previous paired QA runs reproducible independently
+                // of the device's saved display preference.
+                usePlane = process.environment["NEO98_FLUTTER_TEXTURE"] != "1"
+            } else if process.environment["NEO98_FLUTTER_TEXTURE"] == "1" {
+                usePlane = false
+            }
             #endif
             planeFactory.fallback = { [weak self] in
                 guard let self, self.usePlane else { return }
@@ -311,7 +323,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             "resolution": UserDefaults.standard.string(forKey: "display") ?? "",
             "active": activeID, "programs": programs, "startupProgram": startupProgram,
             "texture": textureID, "width": Int(frameSize.width), "height": Int(frameSize.height),
-            "screenPlane": usePlane,
+            "screenPlane": usePlane, "supportsDisplayChoice": supportsDisplayChoice,
             "ready": ready, "paused": paused, "stopped": stopped ?? "", "window": frameDescription ?? "",
             "halfWidth": n98_host_state(host).half_width, "supportsPointerLock": GuestWindow.supportsPointerLock,
             "volume": volume
@@ -334,6 +346,23 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
         let args = call.arguments as? [String: Any] ?? [:]
         switch call.method {
         case "state": result(state())
+        case "screenPlane":
+            guard supportsDisplayChoice, let next = call.arguments as? Bool else {
+                result(usePlane)
+                return
+            }
+            // Selection is made in the library. Keep the Windows session
+            // and registered texture alive when returning to the desktop.
+            usePlane = next
+            UserDefaults.standard.set(next, forKey: "directVideoPlane")
+            if next {
+                planeFactory.texture = worker?.texture
+            } else {
+                planeFactory.texture = nil
+                planeFactory.plane = nil
+                if textureID >= 0 { engine.textureRegistry.textureFrameAvailable(textureID) }
+            }
+            result(usePlane)
         case "resolution":
             if let name = call.arguments as? String, worker == nil {
                 UserDefaults.standard.set(name, forKey: "display")
@@ -425,7 +454,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
                 worker = machine
                 window?.worker = machine
                 textureID = engine.textureRegistry.register(machine.texture)
-                planeFactory.texture = machine.texture
+                planeFactory.texture = usePlane ? machine.texture : nil
                 var path = String(cString: n98_host_boot_path(host))
                 #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
                 if ProcessInfo.processInfo.arguments.contains("--test-mark") {

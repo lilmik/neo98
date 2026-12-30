@@ -1,6 +1,10 @@
-# Neo98 的 iPadOS 和 iOS 实验版
+# Neo98 · iPadOS 平板版
 
-[**进度与待验证清单**](../PROGRESS.md) · [真机安装与无线调试](DEVICE.md) · [测试记录](TEST-RESULTS.md) · [性能排查](PERFORMANCE.md) · [Flutter 平台接口](../mobile/README.md) · [系统包工具](../tools/win98_import.py)
+[平板版发布说明](../mobile/RELEASE.md) · [第三方组件](../mobile/THIRD_PARTY.md) · [**进度与待验证清单**](../PROGRESS.md) · [真机安装与无线调试](DEVICE.md) · [历史测试记录](TEST-RESULTS.md) · [性能排查](PERFORMANCE.md) · [Flutter 平台接口](../mobile/README.md) · [系统包工具](../tools/win98_import.py)
+
+## 安装公开版
+
+0.1.1 公开版适用于 ARM64、iPadOS 15.0 及以上的 iPad。可从 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.1) 下载未签名的 IPA。下载后须使用自己的签名证书和设备适用的描述文件签名安装，也可以从源码使用 Xcode 和自己的开发团队构建安装。若设备已安装开发测试版，请尽量沿用原开发团队及 Bundle ID。签名不兼容时请先备份使用中的系统和存档，保留原应用。卸载会删除应用数据。公开包不附带 Windows 系统镜像或游戏。
 
 ## 从已有的 Windows 98 启动
 
@@ -30,11 +34,11 @@
 
 《轩辕剑黄金纪念版》可直接复制数据轨中的三个游戏目录，取消文件的只读属性，保留目录结构。测试时没有挂载光盘或导入 CD 音轨。需要全屏时，在游戏目录分别准备 PLAY.PIF、SWD2.PIF、SWDA.PIF，程序和工作目录都填写 D 盘绝对路径。整理脚本优先复用目标和工作目录匹配的 PIF，避免首次双击只转换快捷方式。已有桌面设置优先保留。
 
-《魔法少年》首次确认设置后会跳过该对话框。退出游戏后，打开桌面「游戏 → 魔法少年设置」即可重新配置。已有游戏包若没有这条快捷方式，可从「开始 → 运行」执行 `D:\Elemarts\FT.exe setup`。旧版装在 C 盘时把盘符换成 C。离线整理脚本只补建缺失的快捷方式，不会覆盖同名自定义入口。
+《魔法少年》首次确认设置后会跳过该对话框。0.1.1 启动 Windows 时，若已有完整的游戏和桌面「游戏」目录中目标匹配的标准「魔法少年」快捷方式，会自动补建「魔法少年设置」，保留原快捷方式及同名的自定义入口。退出游戏后，打开桌面「游戏 → 魔法少年设置」，也可在工具栏「打开程序 → 游戏 → 魔法少年设置」重新配置。若没有设置入口，可从「开始 → 运行」执行 `D:\Elemarts\FT.exe setup`。旧版装在 C 盘时把盘符换成 C。离线整理脚本也能补建缺少的设置快捷方式。
 
-《魔法少年》按进程处理 Big5、Shift-JIS 和简中设备名称，使用这套系统已有的 950、932 和 936 码表。未经验证的混合编码仍可能有个别字形错误。系统码表、区域设置和游戏资源保持原样。
+《魔法少年》按进程处理 Big5、Shift-JIS 和简中设备名称，使用这套系统已有的 950、932 和 936 码表。0.1.1 重绘编辑框时沿用窗口所属进程的显示编码，解决从其他标签切回「情報」后设备栏变成乱码的问题。系统码表、区域设置和游戏资源保持原样。尚未逐字检查全部剧情。
 
-**备份时单独保留 D 目录。** 当前第 1 版系统 ZIP 只包含 C 盘和相关元数据。移除一套系统会同时删除它的本地 D 盘及存档。
+**备份时单独保留 D 目录。** 桌面端默认导出的第 1 版系统 ZIP 只包含 C 盘和相关元数据。移除一套系统会同时删除它的本地 D 盘及存档。
 
 ### 操作方式
 
@@ -87,6 +91,8 @@ open "$RELAY"
 
 首次使用 iPad 默认选择 50%。以 2360 × 1640 面板为例，横屏是 1180 × 820，竖屏是 820 × 615。竖屏宽度取面板短边的一半，按整数 4∶3 取整，画面从状态栏下方铺满可用宽度。Windows 收到分辨率变化通知并重绘。独占全屏的游戏保留自己的模式，退出后再应用最新方向的桌面尺寸。
 
+在系统库标题右侧选择显示方式。默认的「像素清晰」用最近邻缩放，适合桌面和点阵文字。「视频直显」将同一份画面交给系统视频层，边缘可能更柔和。返回系统库暂停后也可以切换，再点「返回桌面」继续原来的会话。选择会保存到本机。两种方式都保留 Metal，切换不会更改 Windows 分辨率。
+
 桌面分辨率决定 Neo98 显示区的比例。DOS 或游戏在动画、菜单和实际游玩之间切分辨率时，画面会在同一显示区内等比缩放，比例不符处留黑边，工具栏、键盘和触控板保持原位。竖屏带键盘时画面靠上。触摸和未锁定的鼠标按实际画面换算坐标。
 
 已经选择的固定分辨率会保留。800 × 600、1024 × 768、80%（1888 × 1312）和原生分辨率只随旋转调整布局。双指缩放只改变观看大小。
@@ -111,7 +117,7 @@ open "$RELAY"
 
 源码保存在 [lilmik/neo98 的 ipad 分支](https://github.com/lilmik/neo98/tree/ipad)。独立检出可运行 `git clone --branch ipad --single-branch https://github.com/lilmik/neo98.git neo98-ipad`。仓库包含 Flutter 界面、Xcode 项目、运行层、测试脚本和项目图标。开发签名由本机 Xcode 提供。请另行备份系统包和使用后的应用数据。
 
-已在 Apple Silicon Mac 上使用 Xcode 27.3、Flutter 3.35.7、Dart 3.9.2、Python 3 和 Ninja 构建。默认应用目标为 arm64 的 iOS 和 iPadOS 16.0 及以上版本。可以单独生成[最低系统为 15.0 的兼容构建](#ipad-air-兼容构建)。XCUITest 目标最低为 17.0。首次构建需预取 Flutter 引擎、Dart 包以及 [dependencies.py](dependencies.py) 与 [unicorn/dependencies.json](../unicorn/dependencies.json) 指定的源码。首次完成后 Xcode 会复用缓存。
+已在 Apple Silicon Mac 上使用 Xcode 27.3、Flutter 3.35.7、Dart 3.9.2、Python 3 和 Ninja 构建。Xcode 项目默认应用目标为 arm64 的 iOS 和 iPadOS 16.0 及以上版本，公开版选用[最低系统为 15.0 的兼容构建](#ipad-air-兼容构建)。XCUITest 目标最低为 17.0。首次构建需预取 Flutter 引擎、Dart 包以及 [dependencies.py](dependencies.py) 与 [unicorn/dependencies.json](../unicorn/dependencies.json) 指定的源码。首次完成后 Xcode 会复用缓存。版本名和构建号取自 [Config.xcconfig](Config.xcconfig)。
 
 在仓库根目录运行下列命令。Xcode 找不到 Flutter 时，请在构建设置中将 `FLUTTER_ROOT` 指向 Flutter SDK 根目录。
 
@@ -172,12 +178,15 @@ Xcode 设置 `NEO98_IOS15=YES` 会把应用与运行核心的部署目标一起�
 | `COMPACT` | 实验版，在 TUNED 上减少解释器翻译块的对齐填充 |
 | `REUSE` | 当前默认，链接 `tci-lab/libNeo98-reuse.a`，沿用 COMPACT 的紧凑布局，统一处理翻译块的预算慢路径 |
 
-在仓库根目录运行以下命令可以构建无签名的 Air 测试包。用于设备安装时，按[真机说明](DEVICE.md)选择设备和签名团队，并移除 `CODE_SIGNING_ALLOWED=NO`。安装前先核对系统版本。
+在仓库根目录运行以下命令可以构建与公开版部署目标相同的无签名设备包，并打包为未签名的 IPA。若要直接从 Xcode 构建签名后的应用并安装，按[真机说明](DEVICE.md)选择设备和签名团队，并移除 `CODE_SIGNING_ALLOWED=NO`。安装前先核对系统版本。
 
 ```sh
 xcodebuild -project ios/Neo98.xcodeproj -scheme Neo98 -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath build/ios/Air15Build \
   NEO98_IOS15=YES CODE_SIGNING_ALLOWED=NO build
+python3 mobile/tools/package_unsigned_ipa.py \
+  build/ios/Air15Build/Build/Products/Release-iphoneos/Neo98.app \
+  --out build/ios/Neo98-0.1.1-unsigned.ipa
 ```
 
 [初代 Air 的型号](https://support.apple.com/zh-cn/108043)为 A1474、A1475 和 A1476。[Apple 的系统发布记录](https://support.apple.com/zh-cn/100100)中，初代 Air 属于 iOS 12 系列，Air 2 属于 iPadOS 15 系列。初代无法使用此构建。现有 Flutter 引擎最低要求 iOS 13，Xcode 27.3 提供的 iPhoneOS SDK 最低部署目标是 15.0。iOS 12 还需要处理单窗口生命周期、旧输入接口、异步任务、文件系统以及 Metal 的差异。

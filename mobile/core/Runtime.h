@@ -34,6 +34,7 @@ int neo98_master_muted(void);
 void neo98_key(unsigned key, unsigned modifiers);
 void neo98_game_key(unsigned key);
 void neo98_text(const char *utf8);
+// UTF-8 guest path, converted to the system code page on the Windows thread.
 void neo98_open(const char *guest_path);
 void neo98_pause(int paused);
 void neo98_flush(void);

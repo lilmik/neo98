@@ -28,7 +28,7 @@ if [ "$1" = embed_and_thin ]; then
     target="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Acknowledgements"
     deps="$root/build/ios/${NEO98_CORE_DIR:-$PLATFORM_NAME}"
     mkdir -p "$target"
-    cp "$root/COPYING" "$root/THIRD_PARTY.md" "$root"/LICENSES/DOSBox-Pure-*.txt \
+    cp "$root/COPYING" "$root/mobile/THIRD_PARTY.md" "$root"/LICENSES/DOSBox-Pure-*.txt \
        "$root"/LICENSES/Unicorn-*.txt "$root/LICENSES/stb-LICENSE.txt" "$target/"
     cp "$FLUTTER_ROOT/LICENSE" "$target/Flutter.txt"
     cp "$deps/freetype-VER-2-14-1/docs/FTL.TXT" "$target/FreeType.txt"

@@ -17,7 +17,8 @@ class Library extends StatelessWidget {
         context: context,
         builder: (ctx) => AlertDialog(
               title: const Text('移除这套系统？'),
-              content: Text('将删除“${item.title}”的全部本地文件，包括 C 盘、附加的 D 盘和游戏存档。原来的 ZIP 文件会保留。'),
+              content: Text(
+                  '将删除“${item.title}”的全部本地文件，包括 C 盘、附加的 D 盘和游戏存档。原来的 ZIP 文件会保留。'),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(ctx, false),
@@ -112,7 +113,7 @@ class Library extends StatelessWidget {
                           ]),
                     )
                   else ...[
-                    if (model.cpuMode == null)
+                    if (model.cpuMode == null && !model.supportsDisplayChoice)
                       title
                     else
                       Row(children: [
@@ -121,7 +122,9 @@ class Library extends StatelessWidget {
                         Expanded(
                             child: Align(
                                 alignment: Alignment.centerRight,
-                                child: _EnginePicker(model: model))),
+                                child: model.supportsDisplayChoice
+                                    ? _DisplayPicker(model: model)
+                                    : _EnginePicker(model: model))),
                       ]),
                     const SizedBox(height: 18),
                     DecoratedBox(
@@ -292,6 +295,53 @@ class _EnginePicker extends StatelessWidget {
               ),
             )
           : Tooltip(message: tooltip, child: text),
+    );
+  }
+}
+
+class _DisplayPicker extends StatelessWidget {
+  const _DisplayPicker({required this.model});
+  final RuntimeModel model;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      identifier: 'library.screenPlane',
+      child: PopupMenuButton<bool>(
+        enabled: !model.busy,
+        initialValue: model.screenPlane,
+        tooltip: '选择显示方式',
+        onSelected: model.setScreenPlane,
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+              value: false,
+              child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('像素清晰'),
+                  subtitle: Text('保留清晰的像素边缘，适合文字。'))),
+          PopupMenuItem(
+              value: true,
+              child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('视频直显'),
+                  subtitle: Text('直接呈现视频画面，适合动态内容。'))),
+        ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+                child: Text(model.screenPlane ? '视频直显' : '像素清晰',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: model.busy ? _muted : _teal,
+                        fontWeight: FontWeight.w600))),
+            const SizedBox(width: 4),
+            Icon(model.busy ? Icons.lock_outline : Icons.unfold_more_rounded,
+                color: _muted, size: 18),
+          ]),
+        ),
+      ),
     );
   }
 }

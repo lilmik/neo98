@@ -21,9 +21,10 @@ NATIVE = ROOT / 'build/android/arm64-v8a/android'
 OUT = ROOT / 'build/android/gpu-checks'
 NDK_VERSION = '28.2.13676358'
 GENERATED = ROOT / 'build/android/generated/vulkan_shaders.h'
-SHADERC = ROOT / 'build/android/shaderc/obj/local/arm64-v8a/libshaderc_combined.a'
 sys.dont_write_bytecode = True
 from check_apk import elf_load_segments
+sys.path.insert(0, str(HERE.parent))
+from build_glslang import archives as glslang_archives
 
 
 def default_ndk() -> Path:
@@ -52,7 +53,7 @@ def link_inputs() -> list[Path]:
         'd3d_shader_msl.cpp': ('src/d3d_shader_msl.cpp',),
     }
     objects = [NATIVE / f'android-{name}.o' for name in inputs]
-    missing = [str(p) for p in [*objects, GENERATED, SHADERC] if not p.is_file()]
+    missing = [str(p) for p in [*objects, GENERATED, *glslang_archives()] if not p.is_file()]
     if missing:
         raise SystemExit('Missing native Vulkan build inputs:\n' + '\n'.join(missing))
     for obj, (name, files) in zip(objects, inputs.items()):
@@ -61,7 +62,7 @@ def link_inputs() -> list[Path]:
             dependencies.append(GENERATED)
         if any(p.stat().st_mtime_ns > obj.stat().st_mtime_ns for p in dependencies):
             raise SystemExit(f'Stale native object: {obj}. Run mobile/android/build_native.py first.')
-    return [*objects, SHADERC]
+    return [*objects, *glslang_archives()]
 
 
 def verify_shaders(tools: Path) -> None:

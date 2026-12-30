@@ -1940,6 +1940,17 @@ void PaintNativeClient(HWND h, Window &w, Gdi::POINT p, Gdi::RECT client, Gdi::R
         const unsigned edit_text_color = w.edit_color_known ? w.edit_text : 0;
         if(!SystemClipRect(screen,cp.x+format.left,cp.y+vertical_clip,cp.x+format.right,cp.y+(w.edit_format_set?format.bottom:client.bottom-vertical_clip)))
         {Gdi::RestoreDC(screen,client_save);return;}
+        // A later desktop composition can repaint an EDIT while a different
+        // task is bound. Use the window owner's text profile just for the
+        // glyphs, without switching the input queue or the system ANSI page.
+        struct EditTextScope {
+            Win98Text::Profile previous = Win98Text::active;
+            ~EditTextScope() { Win98Text::active = previous; }
+        } editTextScope;
+        if (w.process != active_process) {
+            const auto *owner = Process(w.process);
+            Win98Text::active = owner ? owner->text : Win98Text::Profile::System;
+        }
         Gdi::SelectObject(screen, w.font ? w.font : w.edit ? Gdi::GetCurrentObject(w.text_dc,6) : system_font);
         const unsigned a = w.edit->SelectionStart(), b = w.edit->SelectionEnd();
         for (unsigned row = w.edit->FirstLine(); row < w.edit->LineCount() && row <= (unsigned)(w.edit->FirstLine() + w.edit->VisibleLines()); ++row) {

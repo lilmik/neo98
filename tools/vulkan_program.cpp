@@ -3,8 +3,14 @@
 #include "../src/d3d_shader_msl.h"
 #include <cstdlib>
 #include <cstring>
-#ifdef __ANDROID__
-#include <shaderc/shaderc.h>
+#if defined(__ANDROID__) || defined(NEO98_TEST_GLSLANG)
+#define NEO98_GLSLANG 1
+#include <glslang/Public/ShaderLang.h>
+#if __has_include(<SPIRV/GlslangToSpv.h>)
+#include <SPIRV/GlslangToSpv.h>
+#else
+#include <glslang/SPIRV/GlslangToSpv.h>
+#endif
 #else
 #include <dlfcn.h>
 #ifdef __linux__
@@ -22,27 +28,67 @@ namespace HostVulkan::Program
 {
 namespace
 {
-#ifdef __ANDROID__
-// Android statically links the runtime shader compiler using the NDK's C API.
+#ifdef NEO98_GLSLANG
+// The Android release uses only glslang's GLSL parser and SPIR-V writer.
+// Keep exactly the same generated GLSL, pipeline caches and Vulkan 1.0 target.
 struct Compiler
 {
-    shaderc_compiler_t compiler = nullptr;
-    ~Compiler() { if (compiler) shaderc_compiler_release(compiler); }
-    bool Open()
+    bool ready = false;
+    bool Open() { return ready = glslang::InitializeProcess(); }
+    ~Compiler() { if (ready) glslang::FinalizeProcess(); }
+
+    // Limits for parsing our generated vertex and fragment stages. The
+    // renderer checks physical-device capabilities before selecting a path.
+    static TBuiltInResource Resources()
     {
-        compiler = shaderc_compiler_initialize();
-        return compiler != nullptr;
+        TBuiltInResource r{};
+        r.maxVertexAttribs = 32;
+        r.maxTextureUnits = r.maxTextureCoords = 32;
+        r.maxTextureImageUnits = r.maxVertexTextureImageUnits = 32;
+        r.maxCombinedTextureImageUnits = 64;
+        r.maxVertexUniformComponents = r.maxFragmentUniformComponents = 4096;
+        r.maxVertexUniformVectors = r.maxFragmentUniformVectors = 1024;
+        r.maxVaryingFloats = r.maxVaryingComponents = 128;
+        r.maxVertexOutputComponents = r.maxFragmentInputComponents = 128;
+        r.maxVaryingVectors = r.maxVertexOutputVectors = r.maxFragmentInputVectors = 32;
+        r.maxLights = r.maxDrawBuffers = r.maxSamples = 8;
+        r.maxClipPlanes = r.maxClipDistances = 8;
+        r.maxCullDistances = r.maxCombinedClipAndCullDistances = 8;
+        r.maxViewports = 1;
+        r.minProgramTexelOffset = -8;
+        r.maxProgramTexelOffset = 7;
+        r.limits = {true, true, true, true, true, true, true, true, true};
+        return r;
     }
-    shaderc_compilation_result_t Compile(const std::string &source, bool pixel)
+    bool Compile(const std::string &source, bool pixel, std::vector<unsigned> &words, std::string &error)
     {
-        return shaderc_compile_into_spv(compiler, source.data(), source.size(),
-                pixel ? shaderc_fragment_shader : shaderc_vertex_shader, "neo98-d3d", "main", nullptr);
+        const EShLanguage stage = pixel ? EShLangFragment : EShLangVertex;
+        const char *text = source.c_str();
+        glslang::TShader shader(stage);
+        shader.setStrings(&text, 1);
+        shader.setEnvInput(glslang::EShSourceGlsl, stage, glslang::EShClientVulkan, 100);
+        shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+        shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+        const auto messages = EShMessages(EShMsgSpvRules | EShMsgVulkanRules);
+        static const auto resources = Resources();
+        if (!shader.parse(&resources, 450, false, messages)) {
+            error = shader.getInfoLog();
+            return false;
+        }
+        glslang::TProgram program;
+        program.addShader(&shader);
+        if (!program.link(messages) || !program.getIntermediate(stage)) {
+            error = program.getInfoLog();
+            return false;
+        }
+        glslang::GlslangToSpv(*program.getIntermediate(stage), words);
+        if (words.size() < 5 || words[0] != 0x07230203 || words[1] != 0x00010000) {
+            words.clear();
+            error = "glslang did not produce a Vulkan 1.0 shader";
+            return false;
+        }
+        return true;
     }
-    static constexpr auto status = shaderc_result_get_compilation_status;
-    static constexpr auto errors = shaderc_result_get_error_message;
-    static constexpr auto length = shaderc_result_get_length;
-    static constexpr auto bytes = shaderc_result_get_bytes;
-    static constexpr auto result_release = shaderc_result_release;
 };
 #else
 // The shaderc C ABI keeps the runtime compiler out of the CLI and CPU builds.
@@ -246,13 +292,16 @@ bool Compile(const std::string &source, bool pixel, std::vector<unsigned> &words
     auto *c = GetCompiler();
     if (!c)
     {
-#ifdef __ANDROID__
-        error = "shaderc compiler initialization failed";
+#ifdef NEO98_GLSLANG
+        error = "glslang initialization failed";
 #else
         error = "libshaderc.so.1 unavailable";
 #endif
         return false;
     }
+#ifdef NEO98_GLSLANG
+    return c->Compile(source, pixel, words, error);
+#else
     auto r = c->Compile(source, pixel);
     if (!r)
     {
@@ -276,6 +325,7 @@ bool Compile(const std::string &source, bool pixel, std::vector<unsigned> &words
         error = c->errors(r);
     c->result_release(r);
     return okay;
+#endif
 }
 bool Translate(const unsigned *tokens, unsigned count, bool pixel, bool wbuffer, std::string &source,
                std::string &error, bool flat, bool fragment_clip)

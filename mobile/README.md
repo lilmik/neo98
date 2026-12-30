@@ -1,6 +1,8 @@
 # Neo98 移动界面
 
-这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 当前在模拟器中验证。鸿蒙待接入。
+[下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.1) · [安装、校验与发布](RELEASE.md) · [近期验证](../PROGRESS.md)
+
+这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、输入法提交、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 已在两种系统页大小的模拟器和一台 ARM64 平板上验证。鸿蒙待接入。
 
 ## 本地验证
 
@@ -25,13 +27,13 @@ cmake --build build/mobile-core --parallel
 ctest --test-dir build/mobile-core --output-on-failure
 ```
 
-七组测试都可以在没有 Flutter、Windows 文件、GPU 或扬声器的环境中运行。图形测试用内存中的目标验证异步和同步交付、复用、回退与重试。音频测试将 [Win98 混音器](../src/sound_mixer.cpp) 的实际输出与平台回调逐样本对照。测试中的替代设备不会访问麦克风或播放声音。
+八组测试都可以在没有 Flutter、Windows 文件、GPU 或扬声器的环境中运行。图形测试用内存中的目标验证异步和同步交付、复用、回退与重试。音频测试将 [Win98 混音器](../src/sound_mixer.cpp) 的实际输出与平台回调逐样本对照。快捷方式测试检查安装识别和原文件保护。测试中的替代设备不会访问麦克风或播放声音。
 
 `neo98_mobile_video` 编译 Windows 显示适配代码并依赖 `neo98_mobile_core`。运行完整系统还要链接配套的 Windows 引擎、[Runtime.h](core/Runtime.h) 其余入口和目标平台的输出后端。
 
 ## 平台接口与调用顺序
 
-以下头文件使用 C ABI。iOS 直接链接同一份源码，Swift 通过 [Bridge.h](../ios/Neo98/Bridge.h) 调用。当前 Flutter 通道和画面传递方式保持不变。
+以下头文件使用 C ABI。iOS 直接链接同一份源码，Swift 通过 [Bridge.h](../ios/Neo98/Bridge.h) 调用。iPad 通过 Flutter 通道的 `supportsDisplayChoice` 声明支持显示方式切换。`screenPlane` 为真时使用视频直显，为假时使用最近邻纹理。切换复用原有纹理 ID 和来宾会话。
 
 | 模块 | 共用逻辑 | 平台负责 |
 | --- | --- | --- |

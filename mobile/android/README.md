@@ -1,18 +1,20 @@
 # Neo98 · Android 平板
 
-适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），当前基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。测试记录见[图形加速](VULKAN.md)和[执行引擎](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
+适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），此前测试基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。公开版为 0.1.1，可在 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.1) 下载 ARM64 APK。参见[平板版发布说明](../RELEASE.md)及[第三方组件](../THIRD_PARTY.md)。历史测试记录见[图形加速](VULKAN.md)和[执行引擎](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
 
 ## 使用
 
-1. 安装本地测试 APK。系统、游戏和序列号均由用户自行准备。与已有安装同签名时可覆盖更新。卸载会同时删除应用私有目录中的系统和存档。
+1. 安装正式签名的 APK。系统镜像、游戏和序列号均由用户自行准备。已有安装须满足签名和版本兼容条件方可覆盖更新。旧开发签名版可能无法直接覆盖。遇到安装冲突时请保留旧应用，先备份系统和存档。卸载会同时删除应用私有目录中的系统和存档。
 2. 进入系统库，点「导入系统包」，在系统文件选择器中选择 Neo98 已导出的 ZIP。预留压缩包的临时副本和解压内容所需空间。原 ZIP 保持不变。导入后可以从系统库启动 Windows。
 3. 双引擎包在能使用 FEXCore 的平板上显示「FEX · 自动」。若某个程序运行异常，请在 Windows 内关机，回系统库选择「REUSE · 兼容」再启动。设置保存在本机，切换不会重装 Windows。运行或暂停期间不能修改。
 4. 横屏默认按平板物理尺寸选择分辨率。2560 × 1600 平板的 50% 模式为 1280 × 800，竖屏为 800 × 600。竖屏画面下方是虚拟键盘、触控板和左右键。
-5. 第 3 版会自动检查 Vulkan 能力。无需修改 Win98、另装驱动或重新导入系统。选用 REUSE 时仍可使用 Vulkan。若设备无法创建渲染器，保留原来的软件绘制和显示路径。要求 3D HAL 的程序在这种情况下可能无法运行。
+5. Neo98 会自动检查 Vulkan 能力。无需修改 Win98、另装驱动或重新导入系统。选用 REUSE 时仍可使用 Vulkan。若设备无法创建渲染器，保留原来的软件绘制和显示路径。要求 3D HAL 的程序在这种情况下可能无法运行。
 
 ### 重新打开《魔法少年》设置
 
-首次确认后游戏会记住配置。先退出游戏，再双击 Win98 桌面「游戏」目录中的「魔法少年设置」。如果旧系统包只有普通游戏入口，在「开始 → 运行」输入 `D:\Elemarts\FT.exe setup`。可在原快捷方式的副本上把目标改为这条命令，起始位置保留 `D:\Elemarts`。无需重新导入系统或删除存档。
+首次确认后游戏会记住配置。0.1.1 启动 Windows 时，若已有完整的《魔法少年》和桌面「游戏」目录中目标匹配的标准「魔法少年」快捷方式，会自动补建「魔法少年设置」，保留原快捷方式及同名的自定义入口。先退出游戏，再双击桌面「游戏 → 魔法少年设置」，也可在工具栏「打开程序 → 游戏 → 魔法少年设置」进入。若没有设置入口，可在「开始 → 运行」输入 `D:\Elemarts\FT.exe setup`。旧版安装在 C 盘时把盘符换成 C。无需重新导入系统或删除存档。
+
+「情報」页用的是多行文本框。0.1.1 按窗口所属进程重绘文字，防止切换标签后按桌面的简体编码显示繁体标签。系统的简体驱动名称和游戏文件保持原样。
 
 ## 已接入的部分
 
@@ -42,13 +44,15 @@ cd mobile
 flutter pub get
 ORG_GRADLE_PROJECT_neo98Tci=fex \
 ORG_GRADLE_PROJECT_neo98LocalTest=true \
-flutter build apk --release --build-number 3 --target-platform android-arm64
+flutter build apk --release --target-platform android-arm64
 python3 android/tests/check_apk.py build/app/outputs/flutter-apk/app-release.apk --engine fex --vulkan
 ```
 
 `neo98Tci` 的值还可用 `reuse`、`tuned`、`default`。后三者用于解释器对照，分别代表移动版 REUSE、TUNED 和原始 TCI。两种 Android 路径都保留移动版的注册表回放、Win32 读取和空闲调度改动。FEX 不使用 TCI 的字节码优化。
 
-图形构建使用 NDK 中的 glslc 和 [Shaderc 源码](build_shaderc.py)，不依赖桌面 Vulkan SDK。首次构建会编译静态着色器编译库，后续构建复用本机缓存。这个 APK 用于本地验证。分发前需复核 Shaderc、glslang、SPIRV-Tools 与 Unicorn 等[第三方组件](../../THIRD_PARTY.md)的许可及随包材料。
+版本名和构建号默认取自 [pubspec.yaml](../pubspec.yaml)。公开包的双引擎编译同样使用 `neo98Tci=fex`，发布时采用正式签名并提供[第三方组件](../THIRD_PARTY.md)的随包材料，详见[发布说明](../RELEASE.md)。
+
+图形构建使用 NDK 中的 glslc 编译静态着色器，运行时编译库由 [build_glslang.py](build_glslang.py) 构建 glslang 前端和 SPIR-V 生成器。无需桌面 Vulkan SDK，后续构建复用本机缓存。第 3 版旧测试记录中的 Shaderc 构建路径是历史实现，当前用于着色器编译的运行库为 glslang 所需的静态库。
 
 ## 复测
 
@@ -82,7 +86,7 @@ python3 mobile/android/tests/run_cpu_checks.py --serial "$ANDROID_SERIAL"
 
 ### 成对比较 Win98 与 RetroZilla
 
-性能测试会停止并覆盖安装**专用模拟器**上的 Neo98。使用 2560 × 1600、320 dpi 的 Pixel Tablet AVD。保持横屏，使用默认 50% 分辨率，系统库只导入一套含 RetroZilla 的简体中文 Win98，保留 C 盘根目录文件名 `N98CPU.HTM` 给脚本。计时包只能读取脚本在私有缓存中标记的测试副本。使用与日常包相同的本地签名和版本号。
+性能测试会停止并覆盖安装**专用模拟器**上的 Neo98。使用 2560 × 1600、320 dpi 的 Pixel Tablet AVD。保持横屏，使用默认 50% 分辨率，系统库只导入一套含 RetroZilla 的简体中文 Win98，保留 C 盘根目录文件名 `N98CPU.HTM` 给脚本。计时包只能读取脚本在私有缓存中标记的测试副本。使用与本地测试包相同的调试签名和版本号，避免覆盖正式签名的公开包。
 
 ```sh
 # 在仓库根目录执行
@@ -91,7 +95,7 @@ cd mobile
 for engine in reuse fex
 do
   ORG_GRADLE_PROJECT_neo98Tci="$engine" ORG_GRADLE_PROJECT_neo98Trial=true \
-    flutter build apk --debug --build-number 3 --target-platform android-arm64
+    flutter build apk --debug --target-platform android-arm64
   cp build/app/outputs/flutter-apk/app-debug.apk "../build/android/qa-$engine.apk"
 done
 cd ..
