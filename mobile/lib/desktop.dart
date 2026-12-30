@@ -618,10 +618,29 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 final available = box.maxHeight - (_full ? 0.0 : toolbarHeight);
                 final shortcuts =
                     _shortcuts && !_full && !blocked && available > 190;
-                final height = portrait
+                var height = portrait
                     ? math.min(
                         box.maxWidth / output.aspectRatio, available * .69)
                     : available - math.min(380.0, available * .44);
+                Size? viewport;
+                if (controls &&
+                    !_vertical &&
+                    !model.benchmark &&
+                    box.maxWidth > 0) {
+                  // Preserve desktop width. Where possible leave at least
+                  // 480 guest lines and 230 logical pixels for the PC keys.
+                  final width = model.resolution.size(model.panel).width;
+                  final minimum = box.maxWidth * 480 / width;
+                  height = math.max(height, math.min(minimum, available - 230));
+                  viewport = Size(box.maxWidth, height);
+                }
+                if (viewport != model.keyboardViewport) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && model.desktop) {
+                      model.setKeyboardViewport(viewport);
+                    }
+                  });
+                }
                 final desktop = Column(children: [
                   if (!_full && !portrait) _toolbar(box.maxWidth),
                   if (controls)

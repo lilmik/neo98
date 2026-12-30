@@ -1,8 +1,14 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 01:17（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 01:21（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 第 27 版 · 横屏键盘
+
+第 26 版横屏打开键盘时只缩小画面。第 27 版按安全区、工具栏和键盘以外的空间请求 Win98 切换分辨率，收起即恢复。优先保留宽度，最少 480 行。独占游戏保持自身显示模式。
+
+Flutter 全套 84 项及静态分析通过，增加原生档安全区断言后 Android 平板文件 9 项通过。50% 档模拟 2560 × 1600 面板，普通和全屏均验证 1280 × 800 → 1280 × 480 → 1280 × 800，普通模式开键盘旋转往返通过。OPPO 同签名原位升级至 0.1.3（27），启动成功，交用户体验。待复核真机操作，iPad 尚未安装。
 
 ## 第 26 版 · 竖屏分辨率与触屏控制
 

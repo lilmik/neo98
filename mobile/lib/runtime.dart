@@ -205,8 +205,30 @@ class RuntimeModel extends ChangeNotifier {
   bool get canSetCpuMode => canSetResolution && !busy && supportsCpuModeSwitch;
   bool _fullscreen = false;
   Size _window = Size.zero;
+  Size? _keyboardViewport;
+  Size? get keyboardViewport => _keyboardViewport;
+
+  void setKeyboardViewport(Size? value) {
+    if (_disposed || value == _keyboardViewport) return;
+    final before = desktopSize;
+    _keyboardViewport = value;
+    _resizeFrom(before);
+  }
+
   Size get desktopSize {
     final normal = resolution.size(panel, portrait: portrait && !benchmark);
+    final viewport = _keyboardViewport;
+    if (!portrait && !benchmark && viewport != null && !viewport.isEmpty) {
+      // Keep the selected pixel density unless a short window would put
+      // Windows below its 480-line minimum. Never stretch a game frame.
+      final ratio = viewport.aspectRatio;
+      final width = math
+          .max(normal.width, (480 * ratio).roundToDouble())
+          .clamp(640.0, 4096.0)
+          .toDouble();
+      return Size(width,
+          (width / ratio).roundToDouble().clamp(480.0, 4096.0).toDouble());
+    }
     if (!_fullscreen || !portrait || benchmark || _window.isEmpty) {
       return normal;
     }
@@ -235,6 +257,7 @@ class RuntimeModel extends ChangeNotifier {
     if (_disposed || (value == portrait && window == _window)) return;
     final before = desktopSize;
     portrait = value;
+    if (portrait) _keyboardViewport = null;
     _window = window;
     _resizeFrom(before);
   }
@@ -468,6 +491,7 @@ class RuntimeModel extends ChangeNotifier {
         }
       });
   void library() {
+    setKeyboardViewport(null);
     setFullscreen(false);
     desktop = false;
     if (stopped.isEmpty) {

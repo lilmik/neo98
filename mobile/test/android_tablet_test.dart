@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:neo98_mobile/main.dart';
+import 'package:neo98_mobile/portrait_controls.dart';
 import 'package:neo98_mobile/runtime.dart';
 
 class TabletPort implements RuntimePort {
@@ -246,6 +247,96 @@ void main() {
     variant:
         const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
   );
+
+  testWidgets('native landscape keyboard excludes the safe area and toolbar',
+      (t) async {
+    t.view.devicePixelRatio = 2;
+    t.view.physicalSize = const Size(2560, 1600);
+    t.view.padding = const FakeViewPadding(top: 48);
+    addTearDown(t.view.resetPadding);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final port = TabletPort()..state['resolution'] = Resolution.native.key;
+    await t.pumpWidget(Neo98App(model: RuntimeModel(port)));
+    await t.pumpAndSettle();
+    await t.tap(find.text('启动 Windows'));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    final keys = t.getRect(find.byType(PortraitControls));
+    final toolbar = t.getRect(find.byTooltip('键盘'));
+    expect(keys.top, greaterThan(toolbar.bottom));
+    // 24 logical pixels of system padding, then a 54 pixel toolbar.
+    expect(port.args('resize').last, [2560, ((keys.top - 78) * 2).round()]);
+    await t.tap(find.byTooltip('键盘'));
+    await t.pumpAndSettle();
+    expect(port.args('resize').last, [2560, 1600]);
+  },
+      variant: const TargetPlatformVariant(
+          <TargetPlatform>{TargetPlatform.android}));
+
+  for (final fullscreen in [false, true]) {
+    testWidgets(
+      'Android landscape keyboard resizes and restores the desktop '
+      '(fullscreen: $fullscreen)',
+      (t) async {
+        t.view.devicePixelRatio = 2;
+        t.view.physicalSize = const Size(2560, 1600);
+        addTearDown(t.view.resetPhysicalSize);
+        addTearDown(t.view.resetDevicePixelRatio);
+        final port = TabletPort();
+        await t.pumpWidget(Neo98App(model: RuntimeModel(port)));
+        await t.pumpAndSettle();
+        await t.tap(find.text('启动 Windows'));
+        await t.pumpAndSettle();
+        if (fullscreen) {
+          await t.tap(find.byTooltip('全屏'));
+          await t.pumpAndSettle();
+        }
+
+        Future<void> expectResize(int width, int height) async {
+          await t.pumpAndSettle();
+          expect(port.args('resize').last, [width, height]);
+          await port.callback!('frame', {'width': width, 'height': height});
+          await t.pumpAndSettle();
+        }
+
+        final texture = find.byType(Texture);
+        final initial = t.getRect(texture);
+        final keyboard = find.byTooltip('键盘');
+        await t.tap(keyboard);
+        await expectResize(1280, 480);
+        expect(find.text('Esc'), findsOneWidget);
+        // Leave 480 logical pixels for the guest by shortening the keyboard.
+        final top = fullscreen ? 0.0 : kMinInteractiveDimension + 6;
+        final desktop = Rect.fromLTWH(0, top, 1280, 480);
+        expect(
+            t.getRect(find.byKey(const ValueKey('desktop.viewport'))), desktop);
+        expect(t.getRect(texture), desktop);
+        expect(t.getRect(find.byType(PortraitControls)),
+            Rect.fromLTRB(0, desktop.bottom, 1280, 800));
+
+        if (!fullscreen) {
+          // Rotating with the keyboard open restores portrait's own monitor.
+          t.view.physicalSize = const Size(1600, 2560);
+          await expectResize(800, 600);
+          expect(t.getSize(texture), const Size(800, 600));
+          t.view.physicalSize = const Size(2560, 1600);
+          await expectResize(1280, 480);
+          expect(t.getRect(texture), desktop);
+        }
+
+        await t.tap(keyboard);
+        await expectResize(1280, 800);
+        expect(find.text('Esc'), findsNothing);
+        expect(t.getRect(texture), initial);
+        expect(port.args('start'), hasLength(1));
+        expect(t.takeException(), isNull);
+      },
+      variant:
+          const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
+    );
+  }
 
   testWidgets(
     'Android fullscreen tools stay fixed through rotation and keyboard mode',
