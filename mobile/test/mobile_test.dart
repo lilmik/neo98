@@ -491,8 +491,7 @@ void main() {
       variant:
           const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.iOS}));
 
-  testWidgets('only a game drive can launch Elemental Arts from the library',
-      (t) async {
+  FakePort withGameDrive() {
     final port = FakePort();
     port.state['machines'] = [
       ...(port.state['machines'] as List),
@@ -504,10 +503,27 @@ void main() {
         'elementalArts': true,
       }
     ];
+    return port;
+  }
+
+  testWidgets('all library cards start Windows without a game shortcut',
+      (t) async {
+    final port = withGameDrive();
     await show(t, fake: port);
-    expect(find.text('启动魔法少年'), findsOneWidget);
-    await t.tap(find.text('启动魔法少年'));
+    expect(find.text('启动魔法少年'), findsNothing);
+    expect(find.text('启动 Windows'), findsNWidgets(2));
+    await t.tap(find.text('启动 Windows').last);
     await t.pumpAndSettle();
+    final args = port.args('start').single as Map;
+    expect(args['id'], 'game');
+    expect(args.containsKey('program'), isFalse);
+    expect(find.byTooltip('打开程序'), findsOneWidget);
+  });
+
+  testWidgets('test launch retains game controls and resume', (t) async {
+    final port = withGameDrive();
+    port.state['test'] = ['--test-start', '--test-elemarts'];
+    await show(t, fake: port);
     final args = port.args('start').single as Map;
     expect(args['id'], 'game');
     expect(args['program'], 'elemarts');

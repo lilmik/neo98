@@ -471,17 +471,6 @@ class _MachineCard extends StatelessWidget {
         Text('${machine.edition}    ·    ${machine.storage}',
             style: const TextStyle(color: _muted)),
         const SizedBox(height: 24),
-        if (machine.elementalArts && model.canSetResolution) ...[
-          SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                  onPressed: available
-                      ? () => model.launch(machine, program: 'elemarts')
-                      : null,
-                  icon: const Icon(Icons.sports_esports_outlined),
-                  label: const Text('启动魔法少年'))),
-          const SizedBox(height: 10),
-        ],
         SizedBox(
             width: double.infinity,
             child: Semantics(
