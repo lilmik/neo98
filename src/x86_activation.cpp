@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native USER decisions with new native queue, callback and layout providers.
 #include "win98_focus.h"
+#include "win98_task_switch.h"
 #include "win98_cbt_hooks.h"
 #include "x86_app.h"
 #include "user_settings.h"
@@ -198,24 +199,20 @@ struct Application::ActivationEnvironment final : Win98Focus::Environment
 void Application::RequestTaskSwitch(bool backward)
 {
     const unsigned current = User::GetForegroundWindow();
-    if (!current || User::SystemInputThread()) return;
+    if (User::SystemInputThread()) return;
     ActivationEnvironment env(*this);
-    const unsigned start = Win98Activation::Root(env, current);
-    unsigned h = start;
-    for (unsigned n = 0; n < User::WindowCapacity; ++n)
-    {
-        h = Win98Activation::Candidate(env, h, backward, 0);
-        if (!h || h == start) return;
-        if (h == User::RegisteredShellWindow() || (User::ExtendedStyle(h) & 0x80)) continue;
+    const unsigned h = Win98TaskSwitch::Next(env, current, backward, [](unsigned window) {
+        if (window == User::RegisteredShellWindow() || window == User::ActivationGlobals().excluded)
+            return true;
         char name[64]{};
-        User::GetClassName(h, name, sizeof name);
-        if (!strcmp(name, "Shell_TrayWnd") || !strcmp(name, "Progman") || !strcmp(name, "WorkerA")) continue;
-        RequestForeground(h);
-        // ServeHostRequests runs at the next call into USER. The destination
-        // can already be asleep inside GetMessage with no timers running.
-        User::PostMessage(h, 0, 0, 0); // WM_NULL
-        return;
-    }
+        User::GetClassName(window, name, sizeof name);
+        return !strcmp(name, "Shell_TrayWnd") || !strcmp(name, "Progman") || !strcmp(name, "WorkerA");
+    });
+    if (!h) return;
+    RequestForeground(h);
+    // ServeHostRequests runs at the next call into USER. The destination
+    // can already be asleep inside GetMessage with no timers running.
+    User::PostMessage(h, 0, 0, 0); // WM_NULL
 }
 // A message of an activation for a window of another queue. Win98 does not
 // run the change of another queue from the caller: Windows 98 leaves it in that

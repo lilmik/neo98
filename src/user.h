@@ -788,6 +788,7 @@ void RequestPointerMove();
 // Whether a window of the top level of the process is visible.
 bool ProcessShowsWindow(unsigned process);
 unsigned long long QueueReadTime(unsigned thread);
+void ResumeQueueClocks(unsigned long long paused, unsigned except);
 // GetMouseMovePoints, USER over the ring of mouse_event.
 struct MouseMovePoint { int x, y; unsigned time, extra; };
 int MouseMovePoints(const MouseMovePoint &find, MouseMovePoint *out, int capacity);

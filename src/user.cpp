@@ -359,7 +359,7 @@ unsigned requested_foreground=0,foreground_requests=0;
 // had the foreground when its active window last changed. They belong to the
 // session, not to a process.
 Win98Activation::Globals activation_globals;
-struct ThreadQueueSlot{unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;unsigned system=0;bool input=false;unsigned deactivate_by=0,deactivate_for=0;} thread_queues[256];
+struct ThreadQueueSlot{unsigned long long last_read=0;unsigned thread=0;Win98Activation::Queue queue;bool pass=false;unsigned activation=0;unsigned mouse_activation=0;bool mouse_focus=false;bool leave=false;unsigned kept_focus=0;unsigned system=0;bool input=false;unsigned deactivate_by=0,deactivate_for=0;} thread_queues[256];
 unsigned active_process=0,active_thread=0;
 // Beside the window table: whether each slot is in use and which thread
 // and process own it, which a window keeps from its creation to its end.
@@ -6792,24 +6792,21 @@ InputPacket CaptureWheel(int delta, unsigned milliseconds)
 static unsigned input_block_thread = 0;
 unsigned InputBlocked() { return input_block_thread; }
 void SetInputBlocked(unsigned thread) { input_block_thread = thread; }
-// When each thread last read its queue: IsHungThread compares
-// it with the clock. Keyed by thread id.
-static struct { unsigned thread; unsigned long long time; } queue_reads[128];
+// Keep the timestamp on the queue itself. ForgetThreadQueue and the
+// session reset then release it with the queue, including reused thread IDs.
 void NoteQueueRead(unsigned thread, unsigned long long now)
 {
-    unsigned free_slot = 128;
-    for (unsigned i = 0; i < 128; ++i)
-    {
-        if (queue_reads[i].thread == thread) { queue_reads[i].time = now; return; }
-        if (!queue_reads[i].thread && free_slot == 128) free_slot = i;
-    }
-    if (free_slot < 128) queue_reads[free_slot] = {thread, now};
+    if (auto *slot = QueueSlot(thread, true)) slot->last_read = now;
 }
 unsigned long long QueueReadTime(unsigned thread)
 {
-    for (const auto &r : queue_reads)
-        if (r.thread == thread) return r.time;
-    return 0;
+    const auto *slot = QueueSlot(thread, false);
+    return slot ? slot->last_read : 0;
+}
+void ResumeQueueClocks(unsigned long long paused, unsigned except)
+{
+    for (auto &slot : thread_queues)
+        if (slot.last_read && slot.thread != except) slot.last_read += paused;
 }
 // Mouse movement uses a ring of 64 entries of 16 bytes and a write index.
 // Windows 98 writes one entry for every move it processes:

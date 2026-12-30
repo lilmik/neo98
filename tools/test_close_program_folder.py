@@ -64,6 +64,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
     parser.add_argument('machine', type=Path, help='idle Windows 98 machine with C/WINDOWS')
+    parser.add_argument('--timeout-fixture', type=Path, help='run the compiled task_timeout_fixture.c instead')
     args = parser.parse_args()
     steps = [
         'wait=Shell_TrayWnd|', 'idle=1250', 'rclick=480,300', 'wait=#32768|', 'idle=300', 'tops=1',
@@ -95,12 +96,35 @@ def main():
                 raise ValueError('Expected a self-contained system, not a linked drive')
             if name == 'C' or source.exists():
                 subprocess.run(['cp', '-cR', source, root / 'system'], check=True)
+        if args.timeout_fixture:
+            with (root / 'system/C/N98WAIT.EXE').open('xb') as fixture:
+                fixture.write(args.timeout_fixture.read_bytes())
+            steps = [
+                'wait=Shell_TrayWnd|', 'idle=2400', r'guestopen=C:\N98WAIT.EXE', 'idle=1250', 'tops=1',
+                'menu=ctrl-alt-delete', 'idle=750', 'tops=1', 'key=d', 'idle=1500', 'tops=1',
+                'idle=9550', 'tops=1', 'key=1b', 'idle=650', 'tops=1', 'menu=quit',
+            ]
         env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy',
                    NEO98_SETTINGS_DIR=str(root / 'settings'), NEO98_LOG_DIR=str(root / 'logs'),
                    NEO98_HOST_INPUT=';'.join('0:' + step for step in steps), NEO98_HOST_DEADLINE='55')
         result = subprocess.run([args.binary.resolve(), '--machine', root / 'system', '--offline'],
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=75, check=True)
-        verify(result.stdout.decode('latin1'))
+        log = result.stdout.decode('latin1')
+        if args.timeout_fixture:
+            frames = log.split('NEO98 HOST tops foreground=')[1:]
+            if len(frames) != 5 or 'menu-script quit ok' not in frames[-1]:
+                raise RuntimeError('Timeout test did not finish')
+            for i, frame in enumerate(frames):
+                if not re.search(r'HOST top id=\w+ visible=1 .* class=Static title=Queue timeout probe', frame):
+                    raise RuntimeError(f'Probe unexpectedly closed at step {i}')
+                dialogs = re.findall(r'HOST top id=(\w+) visible=1 .* class=#32770 title=([^\n]*)', frame)
+                if len(dialogs) != int(i in (1, 3)):
+                    raise RuntimeError(f'Wrong number of dialogs at step {i}')
+                if i == 3 and (dialogs[0][0] != frame.split()[0] or dialogs[0][1].strip() != 'Queue timeout probe'):
+                    raise RuntimeError('Expected a foreground confirmation named for the stalled window')
+            print('PASS: asynchronous close, timeout confirmation, cancellation kept target alive')
+            return
+        verify(log)
         print('PASS: Close Program interrupted desktop and Start menus, Escape cancelled, folder closed, '
               'other folder and shell survived, Close Program and Start reopened, End Task cancelled')
 

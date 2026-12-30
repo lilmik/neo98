@@ -324,15 +324,19 @@ unsigned Application::PlaySoundEvent(unsigned id)
 // time since the thread last read its queue.
 bool Application::ThreadHung(unsigned thread_id, unsigned milliseconds)
 {
-    unsigned windows[256] = {}, count = 0;
+    const unsigned long long last = User::QueueReadTime(thread_id), now = Now();
+    if (!last || now <= last || now - last <= (unsigned long long)milliseconds * 1000) return false;
+    // A queue blocked inside GetMessage or a message-aware wait is
+    // accepting input. An idle desktop can stay there for hours.
+    for (const auto &thread : threads)
+        if (thread.id == thread_id && (thread.block == 1 || (thread.block == 7 && thread.multiwait.message)))
+            return false;
+    unsigned windows[User::WindowCapacity], count = 0;
     bool owns = false;
-    if (User::WindowSnapshot(User::GetDesktopWindow(), windows, 256, count))
+    if (User::WindowSnapshot(0, windows, User::WindowCapacity, count))
         for (unsigned i = 0; i < count && !owns; ++i)
             owns = User::WindowThread(windows[i]) == thread_id;
-    if (!owns)
-        return false;
-    const unsigned long long last = User::QueueReadTime(thread_id);
-    return last && Now() - last > (unsigned long long)milliseconds * 1000;
+    return owns;
 }
 
 // USER with WM_LBUTTONUP as the release: capture, then the mouse and

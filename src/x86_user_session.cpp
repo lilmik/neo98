@@ -70,6 +70,7 @@ constexpr unsigned TaskWaitLimit = 20000, TaskFirstWait = 100, TaskWait = 200;
 constexpr unsigned TaskFailed = 2, TaskEnded = 3, TaskAlreadyEnding = 5;
 // The confirmation dialog Windows 98 loads: RT_DIALOG 11 of the original
 // USER.EXE, "Program Cannot Respond".
+char task_prompt_title[260] = {};
 constexpr unsigned TaskDialogResource = 11, ResourceDialog = 5;
 } // namespace
 
@@ -247,7 +248,26 @@ unsigned Application::FinishEndTask(unsigned result, unsigned task)
 // carry the answers, so the only work is to hand the pressed id back.
 unsigned Application::EndTaskDialogMessage(unsigned hwnd, unsigned message, unsigned wp, unsigned lp)
 {
-    if (message == 0x110) return 1;                 // WM_INITDIALOG
+    if (message == 0x110)
+    {
+        if (task_prompt_title[0])
+        {
+            User::SetWindowText(hwnd, task_prompt_title);
+            const unsigned wait[] = {hwnd, 4};
+            if (const unsigned button = Api("GetDlgItem", wait))
+            {
+                User::EnableWindow(button, false);
+                User::ShowWindow(button, 0);
+            }
+            const unsigned end[] = {hwnd, 3};
+            if (const unsigned button = Api("GetDlgItem", end))
+            {
+                SetFocus(button);
+                return 0;
+            }
+        }
+        return 1;
+    }
     if (message == 0x111 && (wp == 2 || wp == 3 || wp == 4))
     {
         const unsigned arguments[] = {hwnd, wp};
@@ -264,6 +284,24 @@ bool close_program_pending = false, close_program_active = false;
 // rows as bare PIDs (also used by existing saved dialogs).
 constexpr unsigned CloseWindowItem = 0x80000000u, HungWindowItem = 0x40000000u;
 unsigned close_program_window = 0;
+bool close_program_reboot = false;
+unsigned long long close_program_since = 0;
+struct CloseWatch
+{
+    unsigned window = 0, process = 0, thread = 0;
+    unsigned long long read = 0, deadline = 0;
+};
+// Each independent UI thread may have a close in flight. Keep the
+// earliest deadline first so Pump does no scanning on normal frames.
+constexpr unsigned CloseGraceUs = 10000000;
+CloseWatch closing[User::WindowCapacity], overdue;
+unsigned closing_count = 0;
+void RemoveCloseWatch(unsigned index)
+{
+    for (unsigned i = index + 1; i < closing_count; ++i) closing[i - 1] = closing[i];
+    --closing_count;
+}
+
 unsigned close_program_previous = 0;
 unsigned close_program_system_thread = 0;
 unsigned close_program_cancel_target = 0;
@@ -281,9 +319,19 @@ bool CloseProgramThreadRunnable(unsigned id)
 void Application::RequestCtrlAltDelete()
 {
     // KERNEL32 starts a system thread, rather than sending Delete
-    // to the foreground application's queue. Repeated requests share its box.
+    // to the foreground application's queue.
     if (close_program_active)
     {
+        // A second, distinct press on the visible task list is the reset
+        // described in its warning. Never reset during creation, in a
+        // nested confirmation, or from repeats of a held hardware key.
+        if (close_program_window && User::GetForegroundWindow() == close_program_window &&
+            User::IsVisible(close_program_window) && User::IsEnabled(close_program_window) &&
+            !close_program_reboot && session_end_hook)
+        {
+            close_program_reboot = User::PostMessage(close_program_window, 0x111, 2, 0);
+            return;
+        }
         // Keep a nested End Task confirmation above its disabled owner.
         if (close_program_window && User::WindowThread(User::GetForegroundWindow()) != close_program_system_thread)
             RequestForeground(close_program_window);
@@ -318,7 +366,22 @@ void Application::RequestCtrlAltDelete()
 
 void Application::StartCloseProgramRequest()
 {
-    if (!close_program_pending || close_program_active) return;
+    if (close_program_active) return;
+    while (!close_program_pending && closing_count && Now() >= closing[0].deadline)
+    {
+        // The user may have cancelled a save prompt or the HWND may have
+        // been recycled. Follow up only on the same unserviced queue.
+        const auto w = closing[0];
+        RemoveCloseWatch(0);
+        if (User::IsWindow(w.window) && User::WindowProcess(w.window) == w.process &&
+            User::WindowThread(w.window) == w.thread && User::QueueReadTime(w.thread) == w.read &&
+            TaskAlive(w.process))
+        {
+            overdue = w;
+            RequestCtrlAltDelete();
+        }
+    }
+    if (!close_program_pending) return;
     if (close_program_cancel_target)
     {
         // A hung application must not be able to prevent Ctrl+Alt+Del.
@@ -330,16 +393,17 @@ void Application::StartCloseProgramRequest()
         close_program_cancel_target = 0;
     }
     close_program_pending = false;
-    if (!threads[current_thread].context || !Check(cpu->Restore(threads[current_thread].context))) return;
+    if (!threads[current_thread].context || !Check(cpu->Restore(threads[current_thread].context))) { overdue = {}; return; }
     const unsigned args[] = {0, 0, CloseProgramThread, 0, 0, 0};
     close_program_active = true;
+    close_program_since = Now();
     const unsigned handle = CreateThread(args);
     if (handle)
     {
         close_program_system_thread = threads[FindKernelHandle(handle)->object].id;
         ThreadApi("CloseHandle", &handle);
     }
-    else close_program_active = false;
+    else { close_program_active = false; close_program_since = 0; overdue = {}; }
 }
 
 void Application::CloseProgramDialog()
@@ -350,6 +414,20 @@ void Application::CloseProgramDialog()
     User::SetSystemInputThread(close_program_thread_id);
 #endif
     const unsigned previous = close_program_previous;
+    if (overdue.window)
+    {
+        const auto w = overdue;
+        overdue = {};
+        if (User::WindowThread(w.window) == w.thread && User::WindowProcess(w.window) == w.process &&
+            User::QueueReadTime(w.thread) == w.read && TaskAlive(w.process))
+        {
+            User::GetWindowText(w.window, task_prompt_title, sizeof task_prompt_title);
+            ConfirmEndTask(0, w.process, false);
+            task_prompt_title[0] = 0;
+        }
+        FinishCloseProgramDialog(0, previous);
+        return;
+    }
     const bool kept = current_thread && ThreadId() == close_program_system_thread &&
                       Register(Reg::Eip) == CloseProgramThread && PushHostFrame(HostCloseProgram, 0, previous);
     const unsigned frame_at = threads[current_thread].host_frame_count ? threads[current_thread].host_frame_count - 1 : 0;
@@ -360,7 +438,7 @@ void Application::CloseProgramDialog()
     unsigned size = 0;
     const unsigned char *bytes = data ? data->pe->Resource(5, 2, &size) : nullptr;
     User::GrantQueuePass(ThreadId());
-    const unsigned hwnd = bytes ? CreateDialogTemplate(bytes, size, 0, CloseProgramDialogProcedure, 0, true) : 0;
+    const unsigned hwnd = bytes ? CreateDialogTemplate(bytes, size, 0, CloseProgramDialogProcedure, module, true) : 0;
     if (module) FreeDatafileModule(module);
     close_program_window = hwnd;
     if (hwnd)
@@ -387,9 +465,35 @@ unsigned Application::FinishCloseProgramDialog(unsigned answer, unsigned previou
 #if defined(NEO98_MOBILE) || defined(__APPLE__)
     User::SetSystemInputThread(0);
 #endif
+    // A frozen queue cannot demonstrate responsiveness. Exclude this
+    // interval both from IsHungThread and from outstanding close requests.
+    const auto now = Now();
+    if (close_program_since && now > close_program_since)
+    {
+        const auto elapsed = now - close_program_since;
+        User::ResumeQueueClocks(elapsed, close_program_system_thread);
+        for (unsigned i = 0; i < closing_count; ++i)
+        {
+            if (closing[i].read) closing[i].read += elapsed;
+            closing[i].deadline += elapsed;
+        }
+    }
+    close_program_since = 0;
     close_program_window = 0;
     close_program_active = false;
     close_program_system_thread = 0;
+    if (close_program_reboot && session_end_hook)
+    {
+        close_program_reboot = false;
+        close_program_thread_id = 0;
+        // The original resets the machine without WM_QUERYENDSESSION.
+        // Let the host unwind the guest and reuse its reboot path.
+        session_ending = session_committed = true;
+        session_committed_flags = ExitReboot;
+        session_committed_code = RebootCode;
+        session_end_hook(session_end_context, *this, ExitReboot, RebootCode);
+        return 0;
+    }
     if (answer != 1 && state != Failed && state != Exited)
     {
         const unsigned target = User::IsWindow(previous) ? previous : User::RegisteredShellWindow();
@@ -434,54 +538,91 @@ unsigned Application::CloseProgramDialogMessage(unsigned hwnd, unsigned message,
     const unsigned list = Api("GetDlgItem", item_args);
     if (message == 0x110)
     {
-        // /: top-level windows first, preferring visible
-        // unowned windows with titles; deduplicates by process.
+        // KERNEL32 (Win98 SE, RVA 3AE04) walks the desktop five times.
+        // Titled visible windows name their owning thread; remaining windows
+        // and processes name their process. A thread can have only one row.
         unsigned windows[User::WindowCapacity], count = 0;
-        unsigned seen[Win98SessionArena::HolderCapacity] = {}, used = 0;
+        unsigned seen_pid[User::WindowCapacity + Win98SessionArena::HolderCapacity] = {};
+        unsigned seen_thread[User::WindowCapacity + Win98SessionArena::HolderCapacity] = {}, used = 0;
         User::WindowSnapshot(0, windows, User::WindowCapacity, count);
         const unsigned text = Allocate(260);
-        auto add = [&](unsigned pid, const char *title, unsigned window = 0) {
+        char suffix[80] = {};
+        if (text && lp)
+        {
+            const unsigned args[] = {lp, 125, text, sizeof suffix};
+            if (Api("LoadStringA", args)) Read(text, suffix, sizeof suffix - 1);
+        }
+        auto add = [&](Application *process, const char *title, unsigned window = 0) {
+            if (!process || process->state == Failed || process->state == Exited || !text) return;
+            const unsigned pid = process->process_id;
+            const unsigned thread = window ? User::WindowThread(window) : 0;
             // The system dialog runs inside the root process. Never offer
             // its hidden helper windows as a process termination target.
-            if (!window && pid == process_id) return;
-            if (!pid || !title[0] || !text || used == Win98SessionArena::HolderCapacity) return;
-            for (unsigned i = 0; i < used; ++i) if (seen[i] == pid) return;
-            seen[used++] = pid;
-            Store(text, title, strlen(title) + 1);
-            const unsigned index = Send(list, 0x180, 0, text); // LB_ADDSTRING
-            if (index == ~0u || index == ~1u) return;
+            if (!pid || (!window && pid == process_id)) return;
+            for (unsigned i = 0; i < used; ++i)
+                if (thread ? seen_thread[i] == thread : seen_pid[i] == pid) return;
             // Sample before the user spends time in the modal dialog. While
             // it is up, even a healthy application's queue stops advancing.
-            const bool hung = window && pid != process_id && ThreadHung(User::WindowThread(window), TaskWaitLimit);
+            bool hung = window && pid != process_id && process->ThreadHung(thread, TaskWaitLimit);
+            if (!window && (process->process_flags & 0x100u))
+                for (const auto &candidate : process->threads)
+                    if (candidate.fiber && !candidate.done && process->ThreadHung(candidate.id, TaskWaitLimit))
+                    { hung = true; break; }
+            // RegisterServiceProcess tasks appear only if unresponsive.
+            if ((process->process_flags & 0x100u) && !hung) return;
+            char name[sizeof process->program_name] = {};
+            if (!title[0])
+            {
+                // KERNEL32's executable-name helper (RVA 1B9BB) strips the
+                // extension, capitalizes the first character and lowercases the rest.
+                const char *slash = Win98Ansi::LastSlash(process->program_name);
+                snprintf(name, sizeof name, "%s", slash ? slash + 1 : process->program_name);
+                for (unsigned i = 0; name[i]; ++i)
+                {
+                    if (Win98Ansi::Pair(name + i)) { ++i; continue; }
+                    if (name[i] == '.') { name[i] = 0; break; }
+                    if (!i && name[i] >= 'a' && name[i] <= 'z') name[i] -= 'a' - 'A';
+                    if (i && name[i] >= 'A' && name[i] <= 'Z') name[i] += 'a' - 'A';
+                }
+                title = name;
+            }
+            if (!title[0] || used == sizeof seen_pid / sizeof seen_pid[0]) return;
+            char label[260];
+            snprintf(label, sizeof label, "%s%s", title, hung ? suffix : "");
+            Store(text, label, strlen(label) + 1);
+            const unsigned index = Send(list, 0x180, 0, text); // LB_ADDSTRING
+            if (index == ~0u || index == ~1u) return;
+            seen_pid[used] = pid;
+            seen_thread[used++] = thread;
             const unsigned item = window ? CloseWindowItem | (hung ? HungWindowItem : 0) | window : pid;
             Send(list, 0x19a, index, item);
         };
-        for (unsigned pass = 0; pass < 2; ++pass)
+        for (unsigned pass = 0; pass < 5; ++pass)
             for (unsigned i = 0; i < count; ++i)
             {
                 const unsigned window = windows[i];
                 char title[260] = {}, klass[64] = {};
                 User::GetClassName(window, klass, sizeof klass);
-                if (!strcmp(klass, "Progman") || !strcmp(klass, "Shell_TrayWnd") || window == hwnd) continue;
-                if (pass == 0 && (!User::IsVisible(window) || User::Owner(window))) continue;
+                if (!strcmp(klass, "Shell_TrayWnd") || window == hwnd) continue;
                 User::GetWindowText(window, title, sizeof title);
-                if (!User::IsVisible(window))
-                {
-                    title[0] = 0;
-                    for (auto *process : session_processes)
-                        if (process && process->process_id == User::WindowProcess(window))
-                        { snprintf(title, sizeof title, "%s", process->program_name); break; }
-                }
-                add(User::WindowProcess(window), title, User::IsVisible(window) ? window : 0);
+                const bool desktop = !strcmp(klass, "Progman");
+                const bool visible = User::IsVisible(window), titled = title[0] != 0 || desktop;
+                const unsigned group = visible ? (titled ? (User::Owner(window) ? 1u : 0u) : 2u)
+                                               : (titled ? 3u : 4u);
+                if (group != pass) continue;
+                const unsigned pid = User::WindowProcess(window);
+                for (auto *process : session_processes)
+                    if (process && process->process_id == pid)
+                    {
+                        // The desktop's Program Manager row uses its executable
+                        // name but still represents the desktop thread and HWND.
+                        add(process, visible && titled && !desktop ? title : "",
+                            visible && titled ? window : 0);
+                        break;
+                    }
             }
-        // The original adds tasks without suitable windows by executable name.
-        for (auto *process : session_processes)
-        {
-            if (!process || process->state == Failed || process->state == Exited) continue;
-            const char *name = process->program_name;
-            for (const char *p = name; *p; ++p) if (*p == '\\' || *p == '/') name = p + 1;
-            add(process->process_id, name);
-        }
+        // Tasks without suitable windows are added by executable name.
+        for (auto *process : session_processes) add(process, "");
         if (text) Free(text);
         Send(list, 0x186, 0, 0); // LB_SETCURSEL,
         return 1;
@@ -509,7 +650,29 @@ unsigned Application::CloseProgramDialogMessage(unsigned hwnd, unsigned message,
         if (!pid || (!window && pid == process_id)) return 1;
         // Windows 98 chooses EndTask flags 0Eh for a responsive window:
         // request WM_CLOSE, do not wait, and do not show the secondary box.
+        if (window && window == User::RegisteredShellWindow())
+        {
+            // Explorer's desktop row requests its shutdown UI. Do not
+            // terminate the process that owns USER and the desktop.
+            const unsigned tray = User::FindWindow("Shell_TrayWnd", nullptr);
+            if (!tray || User::WindowProcess(tray) != pid || !User::PostMessage(tray, 0x10, 0, 0)) return 1;
+            const unsigned end[] = {hwnd, 0};
+            Api("EndDialog", end);
+            return 1;
+        }
+        for (unsigned i = closing_count; i-- > 0;)
+            if (closing[i].process == pid && (!window || closing[i].window == window)) RemoveCloseWatch(i);
         const bool responsive = window && !(item & HungWindowItem);
+        if (!responsive)
+        {
+            const unsigned text = Allocate(260);
+            if (text)
+            {
+                if (Send(list, 0x189, index, text) != ~0u)
+                    Read(text, task_prompt_title, sizeof task_prompt_title - 1);
+                Free(text);
+            }
+        }
         // With no close-first flag, EndTask uses the HWND only as the
         // confirmation owner. Other queues are frozen, so keep that box
         // above Close Program. The explicit PID still names the target.
@@ -518,6 +681,7 @@ unsigned Application::CloseProgramDialogMessage(unsigned hwnd, unsigned message,
         const bool kept = TakeTail() == TailRecord && PushHostFrame(HostCloseProgramMessage, hwnd);
         if (kept) GiveTail(TailFresh);
         const unsigned answer = UserSessionApi("EndTask", args);
+        task_prompt_title[0] = 0;
         if (kept) PopHostFrame();
         if (answer == TaskEnded && state != Failed && state != Exited)
         {
@@ -574,6 +738,12 @@ void Application::ResetHostSession()
     }
     Gdi::EndSession();
     ResetSessionArena();
+    closing_count = 0;
+    overdue = {};
+    close_program_window = close_program_previous = close_program_system_thread = close_program_cancel_target = 0;
+    close_program_pending = close_program_active = close_program_reboot = false;
+    close_program_since = close_program_cancel_deadline = 0;
+    task_prompt_title[0] = 0;
     session_ending = session_committed = false;
     session_committed_flags = session_committed_code = 0;
     dos_mode_boot = false;
@@ -1067,7 +1237,7 @@ void Application::ServeHostRequests()
         // popup of the window comes to the foreground.
         unsigned a[1] = {hwnd};
         const unsigned popup = ActivationApi(ApiName("GetLastActivePopup"), a);
-        if (popup && User::IsWindow(popup)) a[0] = popup;
+        if (popup && User::IsWindow(popup) && User::IsVisible(popup) && User::IsEnabled(popup)) a[0] = popup;
         // Under Win98 the user's click on the button went to the taskbar, so
         // the taskbar may set the foreground (: the process that took
         // the last press is not locked). Here the choice was made on the Mac
@@ -1402,7 +1572,18 @@ unsigned Application::UserSessionApi(ApiName name, const unsigned *a)
                 // Do not fall through to TerminateSelf on the dialog stack.
                 if (close_program_system_thread && ThreadId() == close_program_system_thread &&
                     (flags & TaskNoWait) && (flags & TaskNoUserInterface))
+                {
+                    if (posted && task != process_id)
+                    {
+                        const unsigned thread = User::WindowThread(target);
+                        for (unsigned i = closing_count; i-- > 0;)
+                            if (closing[i].thread == thread) RemoveCloseWatch(i);
+                        if (closing_count < User::WindowCapacity)
+                            closing[closing_count++] = {target, task, thread, User::QueueReadTime(thread),
+                                                        close_program_since + CloseGraceUs};
+                    }
                     return posted ? TaskEnded : TaskFailed;
+                }
                 if (!(flags & TaskNoWait))
                 {
                     // 100 ms once, then 200 ms steps, up to 20 s.

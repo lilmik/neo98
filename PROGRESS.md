@@ -1,10 +1,20 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 02:06（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 07:07（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
 
-## 快捷键混用回归
+## 第 36 版 · 任务管理兼容性复核
+
+基线 `35b38b3`。用 QEMU 的临时写入层启动本地简中 Win98，另用只读安卓模拟器和 Mac 独立副本复核。原盘、实体设备和公开发行包未变更。保留第 35 版输入隔离、相同进程下只关闭目标窗口、根进程保护和原有加速路径。
+
+- 原版在资源管理器和“运行”同时打开时，任务列表先列浏览窗口、Explorer、运行，再列后台程序。新版按窗口可见性、标题、所有者分组，命名窗口按线程去重，后台按进程去重。结束桌面 Explorer 通过任务栏调出关机框。Alt+Tab 可在浏览窗口和“运行”间来回切换。
+- 用同一个 `tools/task_timeout_fixture.c` 暂停消息读取 45 秒。原版对刚停顿的窗口先请求关闭，约 10.3 秒后弹出确认。新版跟踪各线程的关闭请求，10 秒后复查窗口、进程、线程和队列，恢复响应则不强退。列表沿用 20 秒判断，取 KERNEL32 字符串 125 标记无响应。正常消息等待、系统对话框暂停时间不计入卡死。
+- 安卓模拟器验证 Alt+F4 → Ctrl+Alt+Del → 结束 Ctfmon → 取消关机 → 再开列表。单独再按一次 Ctrl+Alt+Del 时，原版 QEMU 触发复位，Neo98 重新启动来宾。**任务列表前台再次按下会丢失未保存进度**。保留按住去重和嵌套确认保护。
+- 验收通过，覆盖切换候选单测、18 个窗口快照和超时流程 5 个快照。可复测命令为 `c++ -std=c++17 tools/test_task_switch.cpp -o /tmp/n98-switch && /tmp/n98-switch` 和 `python3 tools/test_close_program_folder.py <测试程序> <空闲系统目录>`。用 i686 MinGW 以 Win98 子系统 4.0、无 CRT、入口 _mainCRTStartup 编译上述 C 测试程序，第二条命令加 `--timeout-fixture <EXE>` 单测超时。测试副本不加载自动挂载助手，防止宿主安装光盘抢前台。
+- 未验证真机、多个程序同时卡死、不同语言系统和全屏独占游戏。未复测性能分数。
+
+## 第 35 版 · 快捷键混用回归
 
 第 34 版基线，安卓模拟器在桌面 Alt+F4 → Ctrl+Alt+Del → 结束 ctfmon.exe 后停在灰色任务框，宿主进程仍在。单独 Ctrl+Alt+Del 能看到二次确认。资源管理器也能复现点结束后窗口仍在。
 
