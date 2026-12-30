@@ -92,9 +92,19 @@ class _Neo98AppState extends State<Neo98App> {
               return const Scaffold(
                   body: Center(child: CircularProgressIndicator()));
             }
-            return model.desktop
-                ? Desktop(model: model)
-                : Library(model: model);
+            final page =
+                model.desktop ? Desktop(model: model) : Library(model: model);
+            // Finishing the root Activity tears down the guest, even if
+            // Android keeps the process alive. Leave routes above it (e.g.
+            // dialogs) alone and allow normal Back again after shutdown.
+            if (Theme.of(context).platform != TargetPlatform.android) {
+              return page;
+            }
+            return PopScope<void>(
+              canPop: !model.busy &&
+                  (model.active.isEmpty || model.stopped.isNotEmpty),
+              child: page,
+            );
           }),
     );
   }

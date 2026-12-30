@@ -1,8 +1,16 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:45（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:51（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## Android 侧滑返回保护
+
+OPPO 已同签名从第 20 版原位升级至 0.1.3（21），已验证启动并交还用户。未操作用户的 Win98 桌面。
+
+- 日志确认系统返回手势触发后约 8 毫秒主界面收到结束请求，进程仍在，界面销毁时释放了会话。另一次新界面比旧界面销毁早约 93 毫秒，符合单例桥接对象尚未释放的条件。
+- Android 根页面在运行、暂停和执行系统操作时拦截返回，保留弹窗返回和关机后的正常退出。首次查询状态遇到占用时每 50 毫秒重试，最多 40 次，不抢占仍在运行的会话。
+- 本机 Flutter 测试 81/81、静态分析通过，含拖动取消、运行与暂停时返回、关闭弹窗和正常关机。FEX、Vulkan、16 KB 对齐及签名检查通过。OPPO 实际侧滑和快速重开仍待用户验证。
 
 ## 关闭文件夹时整个会话退出
 

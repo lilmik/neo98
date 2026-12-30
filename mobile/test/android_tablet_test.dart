@@ -58,6 +58,100 @@ class TabletPort implements RuntimePort {
 
 void main() {
   testWidgets(
+    'Android back is allowed in the library before and after shutdown',
+    (t) async {
+      final port = TabletPort();
+      await t.pumpWidget(Neo98App(model: RuntimeModel(port)));
+      await t.pumpAndSettle();
+      ModalRoute<dynamic> currentRoute() =>
+          ModalRoute.of(t.element(find.byType(Scaffold).first))!;
+      expect(currentRoute().popDisposition, RoutePopDisposition.bubble);
+      await t.tap(find.text('启动 Windows'));
+      await t.pumpAndSettle();
+      await port.callback!('stopped', 'Windows 已关闭');
+      await t.pumpAndSettle();
+      expect(currentRoute().popDisposition, RoutePopDisposition.bubble);
+      await t.tap(find.byTooltip('系统库'));
+      await t.pumpAndSettle();
+      expect(find.text('已关机'), findsOneWidget);
+      expect(currentRoute().popDisposition, RoutePopDisposition.bubble);
+    },
+    variant:
+        const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android back stays in a running or paused session without changing it',
+    (t) async {
+      final port = TabletPort();
+      final model = RuntimeModel(port);
+      await t.pumpWidget(Neo98App(model: model));
+      await t.pumpAndSettle();
+      await t.tap(find.text('启动 Windows'));
+      await t.pumpAndSettle();
+
+      ModalRoute<dynamic> currentRoute() =>
+          ModalRoute.of(t.element(find.byType(Scaffold).first))!;
+
+      expect(currentRoute().popDisposition, RoutePopDisposition.doNotPop);
+      // Android cancels the pointer stream when it claims an edge swipe.
+      final drag = await t.startGesture(t.getCenter(find.byType(Texture)));
+      await drag.moveBy(const Offset(-65, 0));
+      await drag.cancel();
+      await t.pump();
+      expect((port.args('pointer').last as List).last, 0);
+      await WidgetsBinding.instance.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.byType(Texture), findsOneWidget);
+      expect(model.desktop, isTrue);
+      expect(model.paused, isFalse);
+      expect(port.args('start'), hasLength(1));
+      expect(port.args('pause'), isEmpty);
+
+      await t.tap(find.byTooltip('系统库'));
+      await t.pumpAndSettle();
+      expect(model.desktop, isFalse);
+      expect(model.paused, isTrue);
+      expect(find.text('已暂停'), findsOneWidget);
+      expect(currentRoute().popDisposition, RoutePopDisposition.doNotPop);
+      await WidgetsBinding.instance.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('已暂停'), findsOneWidget);
+      expect(model.desktop, isFalse);
+      expect(model.paused, isTrue);
+      expect(port.args('start'), hasLength(1));
+      expect(port.args('pause'), [true]);
+    },
+    variant:
+        const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android back still dismisses a dialog over the library',
+    (t) async {
+      await t.pumpWidget(Neo98App(model: RuntimeModel(TabletPort())));
+      await t.pumpAndSettle();
+      await t.tap(find.text('启动 Windows'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('系统库'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('兼容性设置'));
+      await t.pumpAndSettle();
+      expect(find.text('兼容性设置'), findsOneWidget);
+      expect(
+        ModalRoute.of(t.element(find.text('兼容性设置').last))!.popDisposition,
+        RoutePopDisposition.pop,
+      );
+      await WidgetsBinding.instance.handlePopRoute();
+      await t.pumpAndSettle();
+      expect(find.text('兼容性设置'), findsNothing);
+      expect(find.text('系统库'), findsOneWidget);
+    },
+    variant:
+        const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
+  );
+
+  testWidgets(
     'Android large tablet starts at half, rotates to portrait 4:3, and accepts input',
     (t) async {
       t.view.devicePixelRatio = 2;

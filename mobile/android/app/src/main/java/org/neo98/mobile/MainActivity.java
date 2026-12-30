@@ -126,6 +126,13 @@ public final class MainActivity extends FlutterActivity {
         super.configureFlutterEngine(engine);
         flutterEngine = engine;
         compatibility = getPreferences(MODE_PRIVATE).getInt("compatibility", 7) & 7;
+        acquireHost();
+        channel = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "org.neo98/mobile");
+        channel.setMethodCallHandler(this::handle);
+    }
+
+    private void acquireHost() {
+        if (host != 0) return;
         host = nativeCreate();
         if (host != 0) {
             nativeCompatibility(compatibility);
@@ -133,8 +140,6 @@ public final class MainActivity extends FlutterActivity {
             nativeForeground(host, resumed && focused);
             if (!active().isEmpty()) stopped = "Windows 已关闭";
         }
-        channel = new MethodChannel(engine.getDartExecutor().getBinaryMessenger(), "org.neo98/mobile");
-        channel.setMethodCallHandler(this::handle);
     }
 
     @Override public void cleanUpFlutterEngine(FlutterEngine engine) {
@@ -530,7 +535,25 @@ public final class MainActivity extends FlutterActivity {
     }
 
     private void handle(MethodCall call, MethodChannel.Result result) {
+        handle(call, result, 40);
+    }
+
+    private void handle(MethodCall call, MethodChannel.Result result, int remaining) {
         try {
+            // A rapid relaunch can create this Activity before the old one's
+            // onDestroy. Yield the main looper so teardown can release the
+            // single native bridge. Never queue input or steal a live guest.
+            if (host == 0 && "state".equals(call.method)) {
+                acquireHost();
+                if (host == 0 && remaining > 0) {
+                    MethodChannel owner = channel;
+                    main.postDelayed(() -> {
+                        if (channel == owner && owner != null && !isFinishing() && !isDestroyed())
+                            handle(call, result, remaining - 1);
+                    }, 50);
+                    return;
+                }
+            }
             if (host == 0) throw new IOException("请先关闭另一个 Neo98 会话。");
             switch (call.method) {
                 case "state": result.success(state()); break;
