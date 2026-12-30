@@ -241,10 +241,13 @@ void main() {
       expect(find.byType(TextField), findsOneWidget);
       expect(pad, findsNothing);
       expect(find.text('Esc'), findsOneWidget);
+      // A zero inset before the IME opens must not cancel text-entry mode.
+      expect(t.getRect(toolbar), toolbarRect);
+      expect(t.takeException(), isNull);
 
       // An actual IME can report changing inset values while animating. These
       // must not move or resize the guest viewport or the persistent toolbar.
-      for (final inset in <double>[0, 150, 360, 0]) {
+      for (final inset in <double>[0, 150, 360]) {
         t.view.viewInsets = FakeViewPadding(bottom: inset);
         await t.pumpAndSettle();
         expect(t.getRect(toolbar), toolbarRect);
@@ -263,7 +266,7 @@ void main() {
       await t.pump();
       expect(port.args('key').last, [27, 0]);
 
-      // A tall IME leaves the toolbar reachable and hides the auxiliary rows.
+      // A visible system IME closing returns directly to virtual controls.
       t.view.viewInsets = const FakeViewPadding(bottom: 620);
       await t.pumpAndSettle();
       expect(t.getRect(toolbar), toolbarRect);
@@ -272,18 +275,98 @@ void main() {
       expect(find.text('Ctrl+Alt+Del'), findsNothing);
       expect(escKey, findsNothing);
       expect(t.takeException(), isNull);
-      await t.tap(toolbar);
-      await t.pumpAndSettle();
-      expect(find.byType(TextField), findsNothing);
-      expect(pad, findsOneWidget);
-
       t.view.viewInsets = FakeViewPadding.zero;
       await t.pumpAndSettle();
       expect(t.getRect(toolbar), toolbarRect);
       expect(t.getRect(viewport), viewportRect);
       expect(t.getRect(texture), textureRect);
       expect(find.byType(Texture), findsOneWidget);
-      expect(find.byKey(const ValueKey('trackpad')), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(pad, findsOneWidget);
+      expect(t.takeException(), isNull);
+    },
+    variant:
+        const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'OPPO portrait IME fits the desktop and restores controls after dismissal',
+    (t) async {
+      const dpr = 2.625;
+      const physicalHeight = 2520.0;
+      // FlutterView reports physical pixels, widget bounds are logical.
+      const topInset = 105.0;
+      const bottomInset = 18.0;
+      const imeInset = 1082.0;
+      t.view.padding =
+          const FakeViewPadding(top: topInset, bottom: bottomInset);
+      addTearDown(t.view.resetPadding);
+      t.view.devicePixelRatio = dpr;
+      t.view.physicalSize = const Size(1680, physicalHeight);
+      t.view.viewPadding = const FakeViewPadding(
+        top: topInset,
+        bottom: bottomInset,
+      );
+      addTearDown(t.view.resetViewPadding);
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      addTearDown(t.view.resetViewInsets);
+
+      final port = TabletPort();
+      await t.pumpWidget(Neo98App(model: RuntimeModel(port)));
+      await t.pumpAndSettle();
+      await t.tap(find.text('启动 Windows'));
+      await t.pumpAndSettle();
+      await port.callback!('frame', {'width': 1280, 'height': 800});
+      await t.pumpAndSettle();
+
+      final toolbar = find.byTooltip('键盘');
+      final viewport = find.byKey(const ValueKey('desktop.viewport'));
+      final texture = find.byType(Texture);
+      final pad = find.byKey(const ValueKey('trackpad'));
+      final originalToolbarRect = t.getRect(toolbar);
+      final originalViewportRect = t.getRect(viewport);
+      final originalTextureRect = t.getRect(texture);
+      expect(pad, findsOneWidget);
+
+      await t.tap(toolbar);
+      await t.pumpAndSettle();
+      // Before the platform reports an IME inset, input mode remains active.
+      expect(find.byType(TextField), findsOneWidget);
+      expect(pad, findsNothing);
+      expect(find.text('Esc'), findsOneWidget);
+
+      t.view.viewInsets = const FakeViewPadding(bottom: imeInset);
+      await t.pumpAndSettle();
+      const keyboardTop = (physicalHeight - imeInset) / dpr;
+      final imeToolbarRect = t.getRect(toolbar);
+      final imeViewportRect = t.getRect(viewport);
+      final imeTextureRect = t.getRect(texture);
+      expect(imeToolbarRect.top, greaterThanOrEqualTo(topInset / dpr));
+      expect(imeToolbarRect.bottom, lessThanOrEqualTo(keyboardTop + 0.001));
+      expect(imeViewportRect.top, greaterThanOrEqualTo(topInset / dpr));
+      expect(imeViewportRect.bottom, lessThanOrEqualTo(keyboardTop + 0.001));
+      expect(imeTextureRect.top, greaterThanOrEqualTo(imeViewportRect.top));
+      expect(imeTextureRect.bottom, lessThanOrEqualTo(imeViewportRect.bottom));
+      expect(
+        imeViewportRect.bottom,
+        lessThanOrEqualTo(imeToolbarRect.top),
+        reason: 'Windows picture and toolbar must not overlap with the IME up',
+      );
+      expect(find.byType(TextField), findsOneWidget);
+      expect(imeViewportRect.height, greaterThan(400));
+      expect(
+          imeViewportRect.width / imeViewportRect.height, closeTo(4 / 3, .001));
+      expect(find.text('Esc'), findsNothing);
+      expect(t.takeException(), isNull);
+
+      t.view.viewInsets = FakeViewPadding.zero;
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(pad, findsOneWidget);
+      expect(t.getRect(toolbar), originalToolbarRect);
+      expect(t.getRect(viewport), originalViewportRect);
+      expect(t.getRect(texture), originalTextureRect);
       expect(t.takeException(), isNull);
     },
     variant:

@@ -55,6 +55,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   bool _hostTab = false;
   bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
   bool _shortcuts = true;
+  bool _imeWasVisible = false;
   bool? _forceHalfWidth;
   Alignment _exitPosition = Alignment.centerRight;
   bool get _halfWidth => _forceHalfWidth ?? model.halfWidth;
@@ -142,10 +143,35 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     _setChrome();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Android Back can dismiss the IME without taking focus from the
+    // TextField. Wait for a real open -> closed transition: an initial
+    // zero inset is also normal while opening or using a hardware keyboard.
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (!_keyboard || Theme.of(context).platform != TargetPlatform.android) {
+      return;
+    }
+    if (inset > 0) {
+      _imeWasVisible = true;
+    } else if (_imeWasVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _keyboard &&
+            _imeWasVisible &&
+            MediaQuery.viewInsetsOf(context).bottom == 0) {
+          _toggleKeyboard();
+        }
+      });
+    }
+  }
+
   void _toggleKeyboard() {
     _releaseHardware();
     setState(() {
       _keyboard = !_keyboard;
+      _imeWasVisible = false;
       _forceHalfWidth = null;
       _ctrl = false;
       _alt = false;
@@ -728,8 +754,8 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
     final blocked = model.paused || !model.ready || model.stopped.isNotEmpty;
     final portrait =
         !_full && MediaQuery.orientationOf(context) == Orientation.portrait;
-    // Keep the portrait monitor on the same grid during the entire IME
-    // animation. SafeArea reserves the navigation inset even with the IME up.
+    // SafeArea reserves the navigation inset even with the IME up.
+    // Only count the part of the keyboard above that inset.
     final imeInset = portrait && _keyboard
         ? math.max(
             0.0,
@@ -805,8 +831,14 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                 ]);
                 // In portrait the picture's top edge meets the safe area.
                 // Let a short split view shrink it just enough to fit the keys.
-                final height = math.min(box.maxWidth / output.aspectRatio,
-                    (box.maxHeight - 54) * .69);
+                const toolbarHeight = kMinInteractiveDimension + 6;
+                final contentHeight = box.maxHeight - toolbarHeight;
+                final normalHeight = math.min(
+                    box.maxWidth / output.aspectRatio, contentHeight * .69);
+                // Keep the normal size until the IME would overlap the
+                // toolbar. Only then fit the whole desktop into the gap.
+                final height = math.min(
+                    normalHeight, math.max(0.0, contentHeight - imeInset));
                 return Listener(
                     onPointerDown: (_) => _soloWin = null,
                     onPointerSignal: (_) => _soloWin = null,
