@@ -100,6 +100,20 @@ int main() {
     auto cb = [](void *ctx, int ok) { *static_cast<int *>(ctx) += ok ? 1 : 10; };
     auto submit = [&] { return d.Deliver(&f, &t, &completed, cb, copy); };
     assert(submit() == N98DisplayReady);
+    // Simulate USER temporarily losing the owner of a composited cursor.
+    // Both this frame and the next must use the same native producer.
+    int compositions = 0;
+    const auto compose = [&](int &w, int &h) {
+        ++compositions;
+        w = h = 2;
+        return reinterpret_cast<const uint8_t *>(pixels);
+    };
+    f.resident = true;
+    assert(f.Resolve(false, compose) && !f.resident && submit() == N98DisplayReady);
+    f.resident = true;
+    assert(f.Resolve(true, compose) && f.resident && submit() == N98DisplayReady);
+    assert(d.presents == 3 && compositions == 1 && !d.invalidations && !d.maps);
+    f.resident = false;
     d.result = Unchanged;
     assert(submit() == N98DisplayUnchanged);
     d.result = Submitted;

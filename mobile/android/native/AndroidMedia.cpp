@@ -47,17 +47,14 @@ public:
     N98Display::Result Present(const N98Display::Frame &frame, void *target,
                                void *, N98Display::Completion) override {
         if (!native || !frame.Valid()) return N98Display::Fallback;
-        const auto result = HostVulkan::PresentAndroid(frame, static_cast<ANativeWindow *>(target));
-        if (result == N98Display::Fallback) {
-            // ANativeWindow_lock connects the CPU producer until this Surface
-            // is destroyed. Never keep trying Vulkan on a CPU-owned queue.
-            __android_log_print(ANDROID_LOG_WARN, "Neo98GPU", "Using synchronized CPU presentation");
-        }
-        return result;
+        return HostVulkan::PresentAndroid(frame, static_cast<ANativeWindow *>(target));
     }
 
     void Invalidate() override {
         if (!native) return;
+        // ANativeWindow_lock connects the CPU producer until this Surface
+        // is destroyed. Record every transition, including pre-submit failures.
+        __android_log_print(ANDROID_LOG_WARN, "Neo98GPU", "Using synchronized CPU presentation");
         HostVulkan::InvalidateAndroid();
         native = false;
         restoreFormat = true;

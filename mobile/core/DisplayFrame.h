@@ -50,6 +50,20 @@ struct Frame {
                uint64_t(s.stride) * s.height <= UINT32_MAX &&
                p.width <= 128 && p.height <= 128 && (!p.width || !p.height || (p.mask && p.color));
     }
+
+    // A missing cursor owner or unsupported pointer can last one frame.
+    // Request USER's synchronized BGRA image without changing queue ownership.
+    // The composed image already contains the pointer and system palette.
+    template<class Compose>
+    bool Resolve(bool complete, Compose compose) {
+        if (complete && Valid()) return true;
+        *this = {};
+        int w = 0, h = 0;
+        const auto *pixels = compose(w, h);
+        if (!pixels || w < 1 || h < 1 || w > 4096 || h > 4096) return false;
+        surface = {pixels, w, h, w * 4, 32};
+        return true;
+    }
 };
 
 // Shader data with tightly packed 32-bit scalars, including array elements.

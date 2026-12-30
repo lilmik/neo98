@@ -60,9 +60,7 @@ bool readFrame(N98Display::Frame &frame) {
         }
     } else {
         // USER still owns composition for colour ramps and cursor trails.
-        User::PixelsSize(s.width, s.height);
-        s.bits = User::Pixels();
-        s.stride = s.width * 4;
+        return false;
     }
     return true;
 }
@@ -180,7 +178,11 @@ int neo98_present(void *target, void *context, Neo98FrameCompletion completion) 
     MobileProfile::Scope time(MobileProfile::display);
 #endif
     N98Display::Frame frame;
-    const int result = display->Deliver(direct && readFrame(frame) ? &frame : nullptr, target, context,
+    if (direct && !frame.Resolve(readFrame(frame), [](int &width, int &height) {
+            User::PixelsSize(width, height);
+            return User::Pixels();
+        })) return N98DisplayRetry;
+    const int result = display->Deliver(direct ? &frame : nullptr, target, context,
                                         completion, copyFrame);
     if (result == N98DisplayReady || result == N98DisplayCopied) awaitingFlip = false;
     return result;

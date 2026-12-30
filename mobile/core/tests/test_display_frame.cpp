@@ -106,5 +106,31 @@ int main() {
     assert(!reuse());
     frame.pointer = {};
     assert(!reuse());
+    // A failed cursor lookup can leave an otherwise valid resident frame.
+    // Resolve just that frame from USER and keep the next fast path intact.
+    Frame direct;
+    direct.surface = {pixels, 8, 8, 16, 16, colors};
+    direct.screen = direct.resident = true;
+    direct.systemDialog = {1, 1, 4, 4};
+    direct.pointer = {0, 0, 2, 3, mask, color};
+    int calls = 0;
+    const auto compose = [&](int &w, int &h) {
+        ++calls;
+        w = 8; h = 8;
+        return pixels + 128;
+    };
+    frame = direct;
+    assert(frame.Valid() && frame.Resolve(false, compose));
+    assert(calls == 1 && frame.Valid() && frame.surface.bits == pixels + 128);
+    assert(frame.surface.depth == 32 && frame.surface.stride == 32 && !frame.surface.colors);
+    assert(!frame.resident && !frame.screen && !frame.pointer.mask && !frame.systemDialog.right);
+    frame = direct;
+    frame.pointer.width = 129;
+    assert(frame.Resolve(true, compose) && calls == 2 && frame.Valid() && !frame.pointer.width);
+    frame = direct;
+    assert(frame.Resolve(true, compose) && calls == 2 && frame.resident && frame.pointer.mask == mask);
+    assert(!frame.Resolve(false, [&](int &w, int &h) { w = INT_MAX; h = 1; return pixels; }));
+    assert(!frame.Valid());
+    assert(!frame.Resolve(false, [](int &w, int &h) -> const uint8_t * { w = h = 1; return nullptr; }));
     std::puts("Display frame validation, indexed dialogs, cursor planes and texture reuse passed");
 }
