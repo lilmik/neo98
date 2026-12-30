@@ -1,12 +1,12 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:34（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:35（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
 
 ## 平板单指组合键
 
-Android 0.1.3（19）本机测试包已按原证书签名，FEX、Vulkan 和 16 KB 对齐检查通过。未操作平板。OPPO 保持第 17 版，等待用户允许后实测。
+Android 0.1.3（19）本机测试包已按原证书签名，FEX、Vulkan 和 16 KB 对齐检查通过。OPPO 已核对签名并由第 17 版原位更新到第 19 版，首次安装时间不变。Neo98 已在前台，交由用户自行测试。
 
 - 竖屏全键盘的 Caps 点击切换，亮起状态跟踪虚拟键盘操作，尚未与外接键盘的 Caps 指示同步。左右 Shift 短按切换数字和标点至下一键松开，长按 500 毫秒锁定，再点任一 Shift 解除。
 - Ctrl、Alt、Win 短按发送独立按键，长按 500 毫秒后松手保留至下一键，允许依次长按 Ctrl、Alt 后点 Del。多指按住组合和快捷栏仍可用。
@@ -18,7 +18,7 @@ Android 0.1.3（19）本机测试包已按原证书签名，FEX、Vulkan 和 16 
 
 - 第 17 版竖屏全键盘单击 Ctrl 时仅锁存下一键，未发送独立按键。现在普通键与修饰键共用实体键盘的布局转换和按键状态。Ctrl 单点发送左 Ctrl 按下、松开，组合时需按住。按键取消或失焦会释放，同一键外接与触屏同时按住时等待最后一方松开。
 - 保留方向键在轮询模式下的最短按压时间、音量、系统快捷栏和输入法辅助栏的单手组合。DOS 识别 Print Screen 和 Pause 时区分小键盘乘号和 Num Lock。没有按游戏名分支。
-- 本机验收通过。Flutter 72/72、静态分析无异常、移动核心 CTest 14/14、实体键盘独立测试通过。逐键对照 US、德语、简中布局，并单独比对 DOS 扫描码与虚拟键映射。下一步待用户允许操作 OPPO 后，在游戏菜单实测 Ctrl 返回、Enter、空格、翻页与方向键。
+- 本机验收通过。Flutter 72/72、静态分析无异常、移动核心 CTest 14/14、实体键盘独立测试通过。逐键对照 US、德语、简中布局，并单独比对 DOS 扫描码与虚拟键映射。后续由用户在游戏菜单实测 Ctrl 返回、Enter、空格、翻页与方向键。
 
 ## DOS 键盘与关闭快捷键
 
