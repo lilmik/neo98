@@ -18,7 +18,7 @@ CHECKS = {
                            'ANDROID BATCH PIXELS PASS: identical readback',
                            'ANDROID BINDINGS merged PASS', 'ANDROID BINDINGS unmerged PASS',
                            'ANDROID BINDINGS PIXELS PASS: identical readback'),
-    'test-android-vertex': ('ANDROID VERTEX converted PASS', 'ANDROID VERTEX direct PASS',
+    'test-android-vertex': ('ANDROID VERTEX converted PASS',
                             'ANDROID VERTEX PIXELS PASS', 'ANDROID CLIP PIXELS PASS', 'VULKAN clip=fragment'),
     'test-android-target': ('ANDROID TARGET disabled PASS', 'ANDROID TARGET enabled PASS',
                             'ANDROID TARGET PIXELS PASS: identical readback'),
@@ -36,10 +36,10 @@ def main():
     parser.add_argument('--d24', action='store_true',
                         help='Require D24S8 attachments and depth copies on a driver supporting them')
     parser.add_argument('--clip-lists', action='store_true',
-                        help='Exercise the llvmpipe clipping workaround in test-vulkan')
+                        help='Exercise the llvmpipe workaround in Vulkan, vertex or batch checks')
     args = parser.parse_args()
-    if args.clip_lists and args.test != ['test-vulkan']:
-        parser.error('Use --clip-lists with --test test-vulkan')
+    if args.clip_lists and (not args.test or set(args.test) - {'test-vulkan', 'test-android-vertex', 'test-android-batch'}):
+        parser.error('Use --clip-lists with the Vulkan, vertex or batch checks')
     if not re.fullmatch('emulator-[0-9]+', args.serial):
         parser.error('Use a project tablet emulator')
     adb = ['adb', '-s', args.serial]
@@ -74,9 +74,15 @@ def main():
                                     capture_output=True, text=True, timeout=120)
             output = result.stdout + result.stderr
             print(name, output.rstrip(), flush=True)
-            if (result.returncode or any(marker not in output for marker in CHECKS[name])
+            markers = CHECKS[name]
+            cpu_lists = 'cpu_clip_lists=1' in output
+            if name == 'test-android-vertex':
+                expected = 'CPU lists' if cpu_lists else 'direct'
+                markers += (f'ANDROID VERTEX {expected} PASS',)
+            if (result.returncode or any(marker not in output for marker in markers)
+                    or (cpu_lists and 'VULKAN clip=hardware' in output)
                     or (args.fragment_clip and 'VULKAN clip=fragment' not in output)
-                    or (args.clip_lists and 'cpu_clip_lists=1' not in output)
+                    or (args.clip_lists and not cpu_lists)
                     or (args.d24 and 'depth=D24S8' not in output)):
                 raise RuntimeError(f'GPU test {name} failed (exit {result.returncode})')
     finally:

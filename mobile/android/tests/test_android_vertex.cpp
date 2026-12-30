@@ -399,14 +399,19 @@ int main()
     Images reference{};
     for (unsigned mode = 0; mode < 4; ++mode)
     {
-        const bool direct = mode & 1;
+        const bool request_direct = mode & 1;
         const bool fragment_clip = mode & 2;
-        if (direct) unsetenv("NEO98_VULKAN_CONVERT_VERTICES");
+        if (request_direct) unsetenv("NEO98_VULKAN_CONVERT_VERTICES");
         else setenv("NEO98_VULKAN_CONVERT_VERTICES", "1", 1);
         if (fragment_clip) setenv("NEO98_VULKAN_FRAGMENT_CLIP", "1", 1);
         else unsetenv("NEO98_VULKAN_FRAGMENT_CLIP");
         auto *gpu = HostVulkan::Install();
         if (!gpu) return 77;
+        // Every draw here is a list. Lavapipe must convert even the large
+        // draws to clip on the CPU. Keep all pixel and counter assertions.
+        const bool cpu_lists = std::getenv("NEO98_VULKAN_CPU_CLIP_LISTS") ||
+                               std::strstr(HostVulkan::DeviceName(), "llvmpipe");
+        const bool direct = request_direct && !cpu_lists;
         Fixture fixture(*gpu, direct);
         fixture.Run();
         const auto stats = HostVulkan::Statistics();
@@ -435,11 +440,12 @@ int main()
                     }
                 }
                 std::printf("ANDROID VERTEX scene=%u maximum channel delta=%u fragment_clip=%u\n",
-                            scene, maximum, unsigned(fragment_clip));
+                            scene, maximum, unsigned(fragment_clip || cpu_lists));
             }
         }
         std::printf("ANDROID VERTEX %s PASS direct_tnl=%llu direct_screen=%llu\n",
-                    direct ? "direct" : "converted", stats.direct_tnl, stats.direct_screen);
+                    direct ? "direct" : request_direct ? "CPU lists" : "converted",
+                    stats.direct_tnl, stats.direct_screen);
         HostVulkan::EndSession();
     }
     unsetenv("NEO98_VULKAN_FRAGMENT_CLIP");

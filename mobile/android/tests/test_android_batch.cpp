@@ -98,6 +98,13 @@ struct Fixture
         Draw(v, 4, Gpu::TriangleStrip, 2);
     }
 
+    void List(float x, float y, float w, float h, unsigned color)
+    {
+        const Vertex v[] = {At(x, y, color), At(x+w, y, color), At(x+w, y+h, color),
+                            At(x, y, color), At(x+w, y+h, color), At(x, y+h, color)};
+        Draw(v, 6, Gpu::TriangleList, 2);
+    }
+
     void Check(int x, int y, unsigned expected)
     {
         const unsigned got = pixels[y * Size + x];
@@ -109,8 +116,9 @@ struct Fixture
 
     void Opaque()
     {
+        // Lists can merge even on drivers that retain native strip/fan topology.
         // Changing disabled blend factors must reuse the same pipeline.
-        Fan(2, 2, 12, 12, 0xffff0000);
+        List(2, 2, 12, 12, 0xffff0000);
         auto before = HostVulkan::Statistics();
         state.render[19] = 5;
         state.render[20] = 6;
@@ -119,7 +127,7 @@ struct Fixture
         state.render[207] = 2;
         state.render[208] = 1;
         state.render[209] = 3;
-        Fan(18, 2, 12, 12, 0xff00ff00);
+        List(18, 2, 12, 12, 0xff00ff00);
         auto after = HostVulkan::Statistics();
         assert(after.pipelines == before.pipelines && after.draws == before.draws + 1);
         assert(after.merged_draws == before.merged_draws + unsigned(merge));
@@ -158,9 +166,9 @@ struct Fixture
         state.render[174] = 1;
         const int left[] = {2, 36, 10, 52}, right[] = {14, 36, 22, 52};
         std::copy_n(left, 4, state.scissor);
-        Fan(2, 36, 20, 16, 0xffff0000);
+        List(2, 36, 20, 16, 0xffff0000);
         std::copy_n(right, 4, state.scissor);
-        Fan(2, 36, 20, 16, 0xff00ff00);
+        List(2, 36, 20, 16, 0xff00ff00);
         state.render[174] = 0;
 
         // Identical clip-space positions map to different viewport origins.
@@ -178,10 +186,10 @@ struct Fixture
 
     void ClearAndTexture()
     {
-        Fan(2, 56, 18, 12, 0xffffffff);
+        List(2, 56, 18, 12, 0xffffffff);
         const int rect[] = {6, 56, 16, 68};
         gpu.Clear(1, 0xff428894, 1, 0, rect, 1, state);
-        Fan(10, 58, 12, 8, 0xffc9c631);
+        List(10, 58, 12, 8, 0xffc9c631);
 
         unsigned texel1 = 0xff1050f0, texel2 = 0xffd06015;
         auto first = Bgra(&texel1, 1, 1, 1);
@@ -189,12 +197,12 @@ struct Fixture
         state.stage[0][2] = state.stage[0][5] = 2; // SELECTARG1 TEXTURE
         state.stage[0][16] = state.stage[0][17] = 1;
         gpu.SetTexture(0, &first);
-        Fan(28, 56, 12, 12, 0xffffffff);
-        Fan(42, 56, 12, 12, 0xffffffff);
+        List(28, 56, 12, 12, 0xffffffff);
+        List(42, 56, 12, 12, 0xffffffff);
         gpu.SetTexture(0, &second); // fresh upload must flush pending first draws
-        Fan(56, 56, 12, 12, 0xffffffff);
+        List(56, 56, 12, 12, 0xffffffff);
         gpu.SetTexture(0, &first); // cached view must still form a barrier
-        Fan(70, 56, 12, 12, 0xffffffff);
+        List(70, 56, 12, 12, 0xffffffff);
         gpu.SetTexture(0, nullptr);
         state.stage[0][2] = state.stage[0][5] = 0;
     }
@@ -232,11 +240,11 @@ struct Fixture
 
     void PassBindings()
     {
-        // Finish the earlier draws, then submit three individually emitted fans
+        // Finish the earlier draws, then submit three individually emitted lists
         // with identical bindings on either side of a real render-pass boundary.
         gpu.Flush();
         auto before = HostVulkan::Statistics();
-        Fan(70, 20, 10, 10, 0xff4e357a);
+        List(70, 20, 10, 10, 0xff4e357a);
         const int rect[] = {94, 0, 96, 2};
         // Clear emits the pending triangle batch without ending the pass.
         gpu.Clear(1, Background, 1, 0, rect, 1, state);
@@ -244,7 +252,7 @@ struct Fixture
         assert(first.binding_writes == before.binding_writes + 7);
         assert(first.binding_skips == before.binding_skips);
 
-        Fan(84, 20, 10, 10, 0xff2869b2);
+        List(84, 20, 10, 10, 0xff2869b2);
         gpu.Flush();
         auto second = HostVulkan::Statistics();
         const auto writes = second.binding_writes - first.binding_writes;
@@ -254,7 +262,7 @@ struct Fixture
 
         // All seven bindings must be established again in the new pass,
         // even if their values (including a recycled vertex buffer) match.
-        Fan(70, 34, 10, 10, 0xff94c52e);
+        List(70, 34, 10, 10, 0xff94c52e);
         gpu.Flush();
         auto third = HostVulkan::Statistics();
         assert(third.binding_writes == second.binding_writes + 7);

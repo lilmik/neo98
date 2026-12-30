@@ -1718,7 +1718,6 @@ class Vulkan final : public Gpu::Backend
                     features.largePoints = f.largePoints;
                     features.samplerAnisotropy = f.samplerAnisotropy;
 #ifdef __ANDROID__
-                    if (getenv("NEO98_VULKAN_FRAGMENT_CLIP")) features.shaderClipDistance = VK_FALSE;
                     features.textureCompressionBC = f.textureCompressionBC;
 #endif
                 }
@@ -1727,6 +1726,16 @@ class Vulkan final : public Gpu::Backend
         }
         if (!physical)
             return false;
+        vkGetPhysicalDeviceProperties(physical, &properties);
+        cpu_clip_lists = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU &&
+                         strstr(properties.deviceName, "llvmpipe");
+#ifdef __ANDROID__
+        if (getenv("NEO98_VULKAN_CPU_CLIP_LISTS")) cpu_clip_lists = true;
+        // Lavapipe also corrupts user-plane interpolants on fully on-screen
+        // triangles. Frustum clipping on the CPU cannot repair these planes.
+        if (cpu_clip_lists || getenv("NEO98_VULKAN_FRAGMENT_CLIP"))
+            features.shaderClipDistance = VK_FALSE;
+#endif
         float priority = 1;
         VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
         qi.queueFamilyIndex = family;
@@ -1754,12 +1763,8 @@ class Vulkan final : public Gpu::Backend
         if (!Good(vkCreateDevice(physical, &di, nullptr, &device), "device"))
             return false;
         vkGetDeviceQueue(device, family, 0, &queue);
-        vkGetPhysicalDeviceProperties(physical, &properties);
         snprintf(name, sizeof name, "Vulkan: %s", properties.deviceName);
-        cpu_clip_lists = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU &&
-                         strstr(properties.deviceName, "llvmpipe");
 #ifdef __ANDROID__
-        if (getenv("NEO98_VULKAN_CPU_CLIP_LISTS")) cpu_clip_lists = true;
         if (getenv("NEO98_GPU_STATS"))
             fprintf(stderr, "VULKAN clip=%s depth=%s cpu_clip_lists=%d\n",
                     features.shaderClipDistance ? "hardware" : "fragment",
