@@ -629,7 +629,7 @@ public final class MainActivity extends FlutterActivity {
                     nativeRelease(host);
                     result.success(null);
                     break;
-                case "resize": case "hardware": case "arrow": case "scroll": case "pointer": case "trackpad": case "key":
+                case "resize": case "hardware": case "arrow": case "scroll": case "touchScroll": case "pointer": case "trackpad": case "key":
                     if (call.arguments instanceof List<?> list && (list.size() == 2 || list.size() == 3)) {
                         long[] values = new long[list.size()];
                         boolean valid = true;

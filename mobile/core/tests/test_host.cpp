@@ -75,6 +75,9 @@ int main() {
     assert(!send("arrow", {36, 1}) && !send("arrow", {41, 0}) && !send("arrow", {39, 2}));
     assert(!send("hardware", {256, 0}) && !send("hardware", {4, 2}));
     assert(!send("scroll", {120, 0}, false, true));
+    assert(send("touchScroll", {-40, 0}, true, true));
+    assert(queue.kind == N98SessionScroll && queue.x == -40 && queue.y == 0);
+    assert(!send("touchScroll", {-40, 0, 1}));
     assert(send("scroll", {-120, 120}) && queue.x == -120 && queue.y == 120);
     assert(!send("pointer", {0, 0}) && !send("pointer", {0, 0, 8}));
     assert(send("pointer", {INTPTR_MAX, INTPTR_MIN, 7}));

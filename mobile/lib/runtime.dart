@@ -557,7 +557,7 @@ class RuntimeModel extends ChangeNotifier {
         stopped.isNotEmpty) {
       return;
     }
-    _send('scroll', [vertical, horizontal]);
+    _send(fromTouch ? 'touchScroll' : 'scroll', [vertical, horizontal]);
   }
 
   // Resolve relative movement on the Windows thread, where the cursor may

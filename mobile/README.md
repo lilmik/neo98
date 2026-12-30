@@ -1,6 +1,6 @@
 # Neo98 移动界面
 
-[下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装、校验与发布](RELEASE.md) · [近期验证](../PROGRESS.md)
+[下载平板版](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.4) · [安装、校验与发布](RELEASE.md) · [开发交接](HANDOFF.md) · [近期验证](../PROGRESS.md)
 
 这一目录包含 Flutter 界面与 [C++17 移动运行层](core)。界面、触控、虚拟键盘、键盘快捷键、分辨率和程序菜单在各平台共用。[iOS 和 iPadOS](../ios/README.md) 及 [Android ARM64 平板](android/README.md) 已接入原生运行层。Android 已在两种系统页大小的模拟器和一台 ARM64 平板上验证。鸿蒙待接入。
 
@@ -90,7 +90,7 @@ Android 和 Linux 共用 [Vulkan 渲染器](../tools/host_vulkan.cpp)，各自�
 | `key` | `[vk, flags]` | 虚拟键按下并释放，Shift、Ctrl、Alt、Win 的掩码依次为 1、2、4、8。单独的左右 Win 使用 0x5B、0x5C。无修饰键的 0xAD、0xAE、0xAF 分别切换 Win98 主静音、减小音量、增大音量。宿主将 Ctrl+Alt+Del 和 Alt+Tab 交给 Win98 系统处理 |
 | `arrow` | `[vk, down]` | 虚拟方向键 37 至 40 的按下与释放。与实体键独立计数，丢失焦点时释放 |
 | `hardware` | `[usage, down]` | USB 键盘页的按键编号，1 按下，0 释放。捕获时改由原生窗口接收 |
-| `scroll` | `[vertical, horizontal]` | 垂直和水平滚轮增量 |
+| `scroll`、`touchScroll` | `[vertical, horizontal]` | 实体滚轮、双指滚动。原生鼠标锁定时仅过滤前者 |
 | `capture`、`releaseInput` | 布尔值、无 | 前者请求或取消键鼠捕获，后者释放按下的键和鼠标按钮。指针锁定状态由宿主单独报告 |
 | `text` | String | 按顺序传递已提交的文字。换行由 Dart 拆为 `key(13)` |
 

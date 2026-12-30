@@ -159,8 +159,9 @@ bool n98_host_input(const N98Host *h, N98Session *session, const char *method,
         if (x < 37 || x > 40 || y < 0 || y > 1) return false;
         kind = N98SessionArrow;
         flags = uint32_t(y);
-    } else if (action == "scroll") {
-        if (locked) return false;
+    } else if (action == "scroll" || action == "touchScroll") {
+        // Native pointer lock forwards physical wheels only.
+        if (locked && action == "scroll") return false;
         kind = N98SessionScroll;
     } else if (action == "key") {
         if (x < 1 || x > 255) return false;

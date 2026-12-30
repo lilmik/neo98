@@ -492,7 +492,7 @@ final class MobileHost: NSObject, UIDocumentPickerDelegate {
             syncSimulatorWindow()
             #endif
             result(state())
-        case "resize", "hardware", "arrow", "scroll", "pointer", "trackpad", "key":
+        case "resize", "hardware", "arrow", "scroll", "touchScroll", "pointer", "trackpad", "key":
             if let worker, let values = call.arguments as? [Int] {
                 values.withUnsafeBufferPointer { buffer in
                     _ = n98_host_input(host, worker.session, call.method, buffer.baseAddress, buffer.count,
