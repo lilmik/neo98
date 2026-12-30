@@ -1,8 +1,14 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 01:31（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 01:37（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 第 29 版 · 顶部状态栏与横屏快捷键
+
+OPPO 已从第 28 版同签名更新至 0.1.3（29）并打开。Android、iPad 系统库和桌面横竖屏隐藏顶部状态栏，普通模式保留底部导航与必要安全区域。横屏快捷键栏高度从 62 减至 44 个逻辑像素，竖屏仍为 62，桌面按剩余空间调整分辨率。
+
+OPPO 竖屏前台窗口报告状态栏隐藏、底部导航可见。Flutter 85 项和静态分析通过，新增断言后 Android 平板文件 9 项复测通过，覆盖横竖屏高度和退出全屏只恢复底部导航。iPad 的 plist 与 Swift 语法检查通过。未代用户旋转 OPPO，iPad 尚未安装，待真机体验。
 
 ## 第 28 版 · 横屏可用区域、浮栏与关闭程序
 

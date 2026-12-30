@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
@@ -126,6 +127,11 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   }
 
   void _setChrome() {
+    if (!_full && defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+          overlays: const [SystemUiOverlay.bottom]));
+      return;
+    }
     unawaited(SystemChrome.setEnabledSystemUIMode(
         _full ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge));
   }

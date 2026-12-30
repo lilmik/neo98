@@ -5,6 +5,7 @@
         <item name="android:windowNoTitle">true</item>
     </style>
     <style name="Neo98Launch" parent="Neo98Normal">
+        <item name="android:windowFullscreen">true</item>
         <item name="android:windowBackground">#001D28</item>
     </style>
 </resources>

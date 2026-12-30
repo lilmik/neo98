@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +17,8 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -147,8 +150,23 @@ public final class MainActivity extends FlutterActivity {
         super.cleanUpFlutterEngine(engine);
     }
 
+    // Flutter restores its overlay flags on resume. Hide only the top bar
+    // here so the guest fullscreen toggle still owns bottom navigation.
+    private void hideStatusBar() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.statusBars());
+            }
+        } else {
+            getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
+    }
+
     @Override protected void onResume() {
         super.onResume();
+        hideStatusBar();
         resumed = true;
         focused = hasWindowFocus();
         updateForeground();
@@ -162,6 +180,7 @@ public final class MainActivity extends FlutterActivity {
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideStatusBar();
         focused = hasFocus;
         updateForeground();
     }

@@ -174,9 +174,9 @@ void main() {
     t.view.physicalSize = const Size(1180, 820);
     await t.pumpAndSettle();
     expect(port.args('resize'), [
-      [1180, 704]
+      [1180, 722]
     ]);
-    await port.callback!('frame', {'width': 1180, 'height': 704});
+    await port.callback!('frame', {'width': 1180, 'height': 722});
     await t.pumpAndSettle();
     t.view.physicalSize = const Size(820, 1180);
     await t.pumpAndSettle();

@@ -4,6 +4,10 @@ import GameController
 import UIKit
 
 final class GuestViewController: FlutterViewController {
+    override var prefersStatusBarHidden: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad || super.prefersStatusBarHidden
+    }
+
     #if targetEnvironment(simulator)
     // Device Hub owns the Mac pointer. Keep the simulator on UIKit's
     // absolute path even when Neo98 has captured the external keyboard.

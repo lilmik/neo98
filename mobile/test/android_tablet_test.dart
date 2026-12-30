@@ -70,7 +70,7 @@ Future<void> expectLandscapeFrame(WidgetTester t, TabletPort port,
           padding.left,
           padding.top + toolbarHeight,
           size.width - padding.right,
-          size.height - padding.bottom - SystemShortcuts.barHeight);
+          size.height - padding.bottom - SystemShortcuts.landscapeHeight);
   if (!fullscreen) {
     expect(t.getTopLeft(find.byType(SystemShortcuts)).dy, desktop.bottom);
   }
@@ -200,7 +200,7 @@ void main() {
       await t.tap(shortcuts);
       await t.pumpAndSettle();
       final screen = t.getRect(find.byKey(const ValueKey('desktop.viewport')));
-      expect(screen.height, greaterThan(684));
+      expect(screen.height, greaterThan(702));
       expect(port.args('resize').last, [1280, screen.height.round()]);
       await t.tap(shortcuts);
       await t.pumpAndSettle();
@@ -217,6 +217,7 @@ void main() {
       await port.callback!('frame', {'width': 800, 'height': 600});
       await t.pumpAndSettle();
       expect(t.getSize(find.byType(Texture)).aspectRatio, closeTo(4 / 3, .001));
+      expect(t.getSize(find.byType(SystemShortcuts)).height, 62);
       expect(pad, findsOneWidget);
       expect(find.text('Enter'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
@@ -375,6 +376,16 @@ void main() {
   testWidgets(
     'Android fullscreen tools stay fixed through rotation and keyboard mode',
     (t) async {
+      final overlays = <Object?>[];
+      final messenger = t.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemChrome.setEnabledSystemUIOverlays') {
+          overlays.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(() =>
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null));
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(800, 1280);
       addTearDown(t.view.resetPhysicalSize);
@@ -447,6 +458,8 @@ void main() {
       await t.tap(find.byTooltip('退出全屏'));
       await t.pumpAndSettle();
       await expectLandscapeFrame(t, port);
+      expect(overlays.last, ['SystemUiOverlay.bottom']);
+      expect(t.getSize(find.byType(SystemShortcuts)).height, 44);
       expect(tools, findsNothing);
       expect(find.byTooltip('全屏'), findsOneWidget);
       await t.tap(find.byTooltip('全屏'));

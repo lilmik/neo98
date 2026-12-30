@@ -18,6 +18,7 @@ class SystemShortcuts extends StatelessWidget {
   final void Function(int key, int modifiers) onSend;
 
   static const double barHeight = 62;
+  static const double landscapeHeight = 44;
   static const _items = [
     ('Ctrl+Alt+Del', '关闭程序', 46, 6),
     ('Alt+Tab', '切换窗口', 9, 4),
@@ -29,12 +30,13 @@ class SystemShortcuts extends StatelessWidget {
     ('Alt+F4', '关闭窗口', 115, 4),
   ];
 
-  Widget _button(String chord, String title, int key, int flags) {
+  Widget _button(String chord, String title, int key, int flags, bool compact) {
     void send() => onSend(key, flags);
     return Expanded(
       flex: key == 46 ? 13 : 10,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 2.5, vertical: 3),
+        padding:
+            EdgeInsets.symmetric(horizontal: 2.5, vertical: compact ? 0 : 3),
         child: Semantics(
           identifier: 'desktop.shortcut.$flags.$key',
           button: true,
@@ -72,7 +74,9 @@ class SystemShortcuts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-        height: barHeight,
+        height: MediaQuery.orientationOf(context) == Orientation.landscape
+            ? landscapeHeight
+            : barHeight,
         child: LayoutBuilder(builder: (context, box) {
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -84,7 +88,8 @@ class SystemShortcuts extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       for (final (chord, title, key, flags) in _items)
-                        _button(chord, title, key, flags),
+                        _button(chord, title, key, flags,
+                            box.maxHeight <= landscapeHeight),
                     ]),
               ),
             ),
