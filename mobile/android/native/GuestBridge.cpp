@@ -139,16 +139,23 @@ struct Worker {
     void run(JNIEnv *env) {
         if (stop.load()) return;
 #ifdef NEO98_ANDROID_TRIAL
-        const auto mountedDrive = TabletTrial::scratchDrive(drive);
+        bool bootOnly = false;
+        const auto mountedDrive = TabletTrial::scratchDrive(drive, bootOnly);
         if (mountedDrive.empty()) {
             publish(env, Stopped, 0, 0, false, "缺少独立的性能测试副本");
             return;
         }
-        TabletTrial trial(session);
+        TabletTrial trial(session, bootOnly);
+        auto &bootTrace = trial.bootTrace();
+        bootTrace.beginStart();
 #else
         const auto &mountedDrive = drive;
 #endif
-        if (n98_session_start(session, mountedDrive.c_str(), program.c_str(), width, height) != 1) {
+        const int startResult = n98_session_start(session, mountedDrive.c_str(), program.c_str(), width, height);
+#ifdef NEO98_ANDROID_TRIAL
+        bootTrace.endStart();
+#endif
+        if (startResult != 1) {
             publish(env, Stopped, 0, 0, false, n98_session_error(session));
             return;
         }
@@ -159,8 +166,20 @@ struct Worker {
         int requestedWidth = 0, requestedHeight = 0;
         int frameWidth = 0, frameHeight = 0;
         bool frameHalf = false;
+        const auto notify = [&](Event event, int a = 0, int b = 0, bool flag = false) {
+#ifdef NEO98_ANDROID_TRIAL
+            auto notifyTimer = bootTrace.measureNotify();
+#endif
+            publish(env, event, a, b, flag);
+        };
         while (!stop.load()) {
+#ifdef NEO98_ANDROID_TRIAL
+            auto stepTimer = bootTrace.measureStep();
+#endif
             const auto step = n98_session_step(session, nullptr);
+#ifdef NEO98_ANDROID_TRIAL
+            stepTimer.finish();
+#endif
             if (step.status != N98SessionRunning) {
                 if (step.status == N98SessionReboot) publish(env, Reboot);
                 else publish(env, Stopped, 0, 0, false, step.status == N98SessionStopped
@@ -170,23 +189,30 @@ struct Worker {
 #ifdef NEO98_ANDROID_TRIAL
             trial.step(step);
 #endif
-            if (step.shell) publish(env, Ready);
-            if (step.volume >= 0) publish(env, Volume, step.volume, 0, step.muted != 0);
+            if (step.shell) notify(Ready);
+            if (step.volume >= 0) notify(Volume, step.volume, 0, step.muted != 0);
             // A replacement producer also needs the last complete desktop
             // when Windows has not changed its frame serial in the meantime.
             if (step.present || targetVersion.load() != presentedVersion) {
+#ifdef NEO98_ANDROID_TRIAL
+                auto displayTimer = bootTrace.measureDisplay();
+#endif
                 int w, h;
                 int result = N98DisplayRetry;
+                double syncSeconds = 0;
                 if (!stop.load() && n98_frame_extent(&w, &h)) {
                     uint64_t version;
                     std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> target(
                         acquireWindow(w, h, version), ANativeWindow_release);
+                    Clock::time_point submitStart{};
                     if (target) {
                         if (configuredVersion != version &&
                             ANativeWindow_setBuffersGeometry(target.get(), w, h, WINDOW_FORMAT_RGBA_8888) == 0)
                             configuredVersion = version;
-                        if (configuredVersion == version && targetVersion.load() == version)
+                        if (configuredVersion == version && targetVersion.load() == version) {
+                            submitStart = Clock::now();
                             result = neo98_present(target.get(), nullptr, nullptr);
+                        }
                     }
                     const auto now = Clock::now();
                     if (!target || result == N98DisplayRetry) {
@@ -194,7 +220,7 @@ struct Worker {
                             requestedWidth = w;
                             requestedHeight = h;
                             nextSurfaceRequest = now + std::chrono::milliseconds(500);
-                            publish(env, SurfaceRequired, w, h);
+                            notify(SurfaceRequired, w, h);
                         }
                     }
                     // Ignore an in-flight frame if the renderer retired its
@@ -202,12 +228,13 @@ struct Worker {
                     if (targetVersion.load() != version) result = N98DisplayRetry;
                     if (result == N98DisplayReady || result == N98DisplayCopied) {
                         presentedVersion = version;
+                        syncSeconds = std::chrono::duration<double>(now - submitStart).count();
                         const bool half = step.present ? step.half_width != 0 : neo98_half_width() != 0;
                         if (w != frameWidth || h != frameHeight || half != frameHalf) {
                             frameWidth = w;
                             frameHeight = h;
                             frameHalf = half;
-                            publish(env, Frame, w, h, half);
+                            notify(Frame, w, h, half);
                         }
                     } else if (result == N98DisplayUnchanged) {
                         presentedVersion = version;
@@ -215,10 +242,22 @@ struct Worker {
                 }
                 // No callback is passed to neo98_present. Complete each
                 // session-requested turn once, including a surface handoff.
-                if (step.present) n98_session_frame_done(session, !stop.load() &&
-                    (result == N98DisplayRetry || result == N98DisplaySubmitted));
+                if (step.present) {
+                    n98_session_frame_done(session, !stop.load() &&
+                        (result == N98DisplayRetry || result == N98DisplaySubmitted));
+                    if (syncSeconds > 0) n98_session_sync_presented(session, syncSeconds);
+                }
+#ifdef NEO98_ANDROID_TRIAL
+                bootTrace.frameResult(result == N98DisplayReady || result == N98DisplayCopied,
+                                      result == N98DisplayRetry || result == N98DisplaySubmitted);
+#endif
             }
-            if (!stop.load()) n98_session_idle(session);
+            if (!stop.load()) {
+#ifdef NEO98_ANDROID_TRIAL
+                auto idleTimer = bootTrace.measureIdle();
+#endif
+                n98_session_idle(session);
+            }
         }
         n98_session_stop(session);
     }

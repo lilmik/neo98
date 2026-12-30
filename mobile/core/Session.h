@@ -50,6 +50,9 @@ void n98_session_frame_done(N98Session *session, int retry);
 int n98_session_start(N98Session *session, const char *drive, const char *program,
                       int width, int height);
 N98SessionStep n98_session_step(N98Session *session, void (*after_pump)(void));
+// Optional feedback from a successful synchronous present. Call on the worker
+// after n98_session_frame_done(session, 0) and before the next step.
+void n98_session_sync_presented(N98Session *session, double seconds);
 // For a host-initiated stop between turns. Return any unsubmitted frame first.
 void n98_session_stop(N98Session *session);
 const char *n98_session_error(const N98Session *session);

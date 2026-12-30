@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "TabletBootTrace.h"
 #include "../../../core/Session.h"
 #include "../../../core/Runtime.h"
 #include "../../../../ios/runtime/Mobile.h"
@@ -20,7 +21,7 @@ public:
     // Fail closed. Even a manually started QA build must never launch a
     // browser on the system selected in the library. Only benchmark.py
     // creates the marker after it has made an independent C + registry copy.
-    static std::string scratchDrive(const std::string &selected) {
+    static std::string scratchDrive(const std::string &selected, bool &bootOnly) {
         constexpr std::string_view systems = "/files/Systems/";
         const auto split = selected.rfind(systems);
         if (split == std::string::npos || !endsWith(selected, "/C")) return {};
@@ -28,14 +29,19 @@ public:
         const auto id = selected.substr(begin, selected.size() - begin - 2);
         if (id.size() != 36 || id.find_first_not_of("0123456789abcdefABCDEF-") != id.npos) return {};
         const auto dir = selected.substr(0, split) + "/cache/Neo98-Tablet-Trial/" + id;
-        std::string ready;
-        if (!std::getline(std::ifstream(dir + "/.ready"), ready) || ready != id) return {};
+        std::ifstream marker(dir + "/.ready");
+        std::string ready, mode;
+        if (!std::getline(marker, ready) || ready != id) return {};
+        if (std::getline(marker, mode) && mode != "boot-only") return {};
+        bootOnly = mode == "boot-only";
         return dir + "/C";
     }
 
-    explicit TabletTrial(N98Session *session)
-        : session_(session), start_(Clock::now()), engine_(engineName()), cpuStart_(processCpuMs()),
-          deadline_(start_ + std::chrono::seconds(60)) {}
+    TabletTrial(N98Session *session, bool bootOnly)
+        : session_(session), bootOnly_(bootOnly), start_(Clock::now()), engine_(engineName()), cpuStart_(processCpuMs()),
+          bootTrace_(start_), deadline_(start_ + std::chrono::seconds(60)) {}
+
+    TabletBootTrace &bootTrace() { return bootTrace_; }
 
     TabletTrial(const TabletTrial &) = delete;
     TabletTrial &operator=(const TabletTrial &) = delete;
@@ -54,6 +60,7 @@ public:
         if (step.shell && !shell_) {
             shell_ = true;
             shellMs_ = elapsed(start_, now);
+            bootTrace_.shell(now);
         }
         const bool expired = now >= deadline_;
         if (stage_ == Stage::Desktop || stage_ == Stage::Home || stage_ == Stage::Page) {
@@ -139,6 +146,11 @@ public:
             desktopHeight_ = height;
             bootMs_ = elapsed(start_, now);
             bootCpuMs_ = cpuElapsed(cpuStart_);
+            bootTrace_.close(now);
+            if (bootOnly_) {
+                finish("boot-only");
+                return;
+            }
             stage_ = Stage::Settle;
             deadline_ = now + std::chrono::seconds(2);
             return;
@@ -236,20 +248,31 @@ private:
 
     void finish(const char *status) {
         stage_ = Stage::Done;
-        __android_log_print(ANDROID_LOG_INFO, "Neo98Trial",
+        bootTrace_.close(Clock::now());
+        char trace[2048];
+        bootTrace_.format(trace);
+        // __android_log_print has a smaller formatting buffer than logd's
+        // record size. Build the JSON here before writing one complete line.
+        char record[3072];
+        const int length = std::snprintf(record, sizeof(record),
             "{\"status\":\"%s\",\"engine\":\"%s\",\"shell_ms\":%lld,\"boot_ms\":%lld,"
             "\"title_ms\":%lld,\"home_ms\":%lld,\"desktop\":[%d,%d],\"home\":[%d,%d],"
             "\"page_ms\":%lld,\"js_ms\":%d,\"layout_ms\":%d,\"scroll_ms\":%d,"
-            "\"checksum\":%d,\"scroll_y\":%d,\"boot_cpu_ms\":%lld,\"home_cpu_ms\":%lld,\"page_cpu_ms\":%lld}",
+            "\"checksum\":%d,\"scroll_y\":%d,\"boot_cpu_ms\":%lld,\"home_cpu_ms\":%lld,\"page_cpu_ms\":%lld,"
+            "\"boot_trace\":%s}",
             status, engine_, shellMs_, bootMs_, titleMs_, homeMs_,
             desktopWidth_, desktopHeight_, homeWidth_, homeHeight_,
-            pageMs_, jsMs_, layoutMs_, scrollMs_, checksum_, scrollY_, bootCpuMs_, homeCpuMs_, pageCpuMs_);
+            pageMs_, jsMs_, layoutMs_, scrollMs_, checksum_, scrollY_, bootCpuMs_, homeCpuMs_, pageCpuMs_, trace);
+        __android_log_write(ANDROID_LOG_INFO, "Neo98Trial",
+            length > 0 && size_t(length) < sizeof(record) ? record : "{\"status\":\"trace-overflow\"}");
     }
 
     N98Session *const session_;
+    const bool bootOnly_;
     const Clock::time_point start_;
     const char *const engine_;
     const long long cpuStart_;
+    TabletBootTrace bootTrace_;
     Clock::time_point deadline_, opened_{}, navigated_{}, nextPageProbe_{};
     Stage stage_ = Stage::Desktop;
     bool shell_ = false, titleSeen_ = false;

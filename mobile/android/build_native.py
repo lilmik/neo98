@@ -63,7 +63,7 @@ def build(ndk, variant, jobs, archive_only, trial=False):
     def compile_one(source, group, options):
         if variant == 'fex' and source.name == 'GuestBridge.cpp':
             options = [*options, '-DNEO98_ANDROID_FEX=1']
-        if trial and source.name in ('Mobile.cpp', 'GuestBridge.cpp'):
+        if trial and source.name in ('Mobile.cpp', 'GuestBridge.cpp', 'host_fex_cpu.cpp', 'AndroidMedia.cpp'):
             options = [*options, '-DNEO98_ANDROID_TRIAL=1']
         output = f'{group}/{group}-{source.name}.o'
         compiler = cxx if source.suffix in ('.cc', '.cpp') else cc

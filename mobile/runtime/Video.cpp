@@ -66,6 +66,23 @@ bool readFrame(N98Display::Frame &frame) {
     }
     return true;
 }
+
+int copyFrame(uint8_t *output, int outputPitch, int width, int height, N98Display::PixelOrder order) {
+    int w, h; unsigned serial;
+    const auto *overlay = User::Overlay(w, h, serial);
+    if (!overlay) User::PixelsSize(w, h);
+    if (!output || w != width || h != height || w < 1 || h < 1 || w > 4096 || h > 4096 ||
+        outputPitch < 4 * w || (outputPitch & 3)) return 0;
+    Scanout target{output, outputPitch, width, height, width * 4};
+#ifdef NEO98_DEVICE_TESTING
+    MobileProfile::Scope time(MobileProfile::copy);
+    ++MobileProfile::copies;
+#endif
+    scanout = &target;
+    const auto *source = overlay ? reinterpret_cast<const unsigned char *>(overlay) : User::PresentationPixels();
+    scanout = nullptr;
+    return N98Display::CopyOpaque(source, target.sourcePitch, output, outputPitch, width, height, order);
+}
 } // namespace
 
 namespace N98Media {
@@ -148,21 +165,8 @@ int neo98_present(void *target, void *context, Neo98FrameCompletion completion) 
 #endif
     N98Display::Frame frame;
     return display->Deliver(direct && readFrame(frame) ? &frame : nullptr, target, context,
-                            completion, neo98_copy_frame);
+                            completion, copyFrame);
 }
 int neo98_copy_frame(uint8_t *output, int outputPitch, int width, int height) {
-    int w, h; unsigned serial;
-    const auto *overlay = User::Overlay(w, h, serial);
-    if (!overlay) User::PixelsSize(w, h);
-    if (!output || w != width || h != height || w < 1 || h < 1 || w > 4096 || h > 4096 ||
-        outputPitch < 4 * w || (outputPitch & 3)) return 0;
-    Scanout target{output, outputPitch, width, height, width * 4};
-#ifdef NEO98_DEVICE_TESTING
-    MobileProfile::Scope time(MobileProfile::copy);
-    ++MobileProfile::copies;
-#endif
-    scanout = &target;
-    const auto *source = overlay ? reinterpret_cast<const unsigned char *>(overlay) : User::PresentationPixels();
-    scanout = nullptr;
-    return N98Display::CopyOpaque(source, target.sourcePitch, output, outputPitch, width, height);
+    return copyFrame(output, outputPitch, width, height, N98Display::PixelOrder::BGRA);
 }

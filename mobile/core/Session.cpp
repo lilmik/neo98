@@ -70,7 +70,7 @@ struct N98Session {
     std::condition_variable wake;
     Queue waiting;
     bool paused = false, flush = false, release = false;
-    bool sendingFrame = false, retryFrame = false;
+    bool sendingFrame = false, retryFrame = false, syncFeedbackReady = false;
 
     // Everything below belongs to the Windows worker thread.
     const N98SessionClock now;
@@ -79,6 +79,7 @@ struct N98Session {
     int volume = -1;
     double blockedSince = -1, nextFlush = 0, nextVolume = 0;
     double nextFrame = 0, lastFlip = 0, flipPeriod = framePeriod, activeUntil = 0;
+    double syncPresentUntil = 0;
     bool quiet = false;
     unsigned lastPaced = 0, lastFrame = 0;
     bool presented = false;
@@ -164,8 +165,18 @@ void n98_session_pause(N98Session *s, int paused) {
 
 void n98_session_frame_done(N98Session *s, int retry) {
     std::lock_guard<std::mutex> lock(s->mutex);
+    s->syncFeedbackReady = s->sendingFrame && !retry;
     s->retryFrame = retry != 0;
     s->sendingFrame = false;
+}
+
+void n98_session_sync_presented(N98Session *s, double seconds) {
+    {
+        std::lock_guard<std::mutex> lock(s->mutex);
+        if (!std::exchange(s->syncFeedbackReady, false)) return;
+    }
+    if (seconds > framePeriod)
+        s->syncPresentUntil = s->now() + std::min(framePeriod, seconds - framePeriod);
 }
 
 bool N98Session::prepareTurn() {
@@ -186,8 +197,12 @@ bool N98Session::prepareTurn() {
         if (machinePaused && !suspend) {
             neo98_pause(0);
             machinePaused = false;
+            syncPresentUntil = 0;
         }
-        if (releaseNow) neo98_release_input();
+        if (releaseNow) {
+            neo98_release_input();
+            syncPresentUntil = 0;
+        }
         bool interactive = false;
         std::bitset<256> changed;
         while (!events.empty()) {
@@ -221,6 +236,7 @@ bool N98Session::prepareTurn() {
 // A paced flip is a complete picture. Avoid recapturing the old front
 // just before the next flip, then fall back to timed GDI if flips stop.
 bool N98Session::capture(double time, bool interactive) {
+    if (interactive) syncPresentUntil = 0;
     const unsigned paced = neo98_paced_serial();
     const bool flipped = paced != lastPaced;
     const double grace = std::min(0.100, flipPeriod * 1.5);
@@ -228,10 +244,14 @@ bool N98Session::capture(double time, bool interactive) {
     const unsigned serial = neo98_frame_serial();
     {
         std::lock_guard<std::mutex> lock(mutex);
+        // Expensive synchronous presents leave a small window for guest work.
+        if (!flipped && !retryFrame && time < syncPresentUntil) return false;
         if (sendingFrame || (!flipped && presented && serial == lastFrame && !retryFrame)) return false;
         sendingFrame = true;
         retryFrame = false;
+        syncFeedbackReady = false;
     }
+    syncPresentUntil = 0;
     if (flipped) {
         const double elapsed = time - lastFlip;
         flipPeriod = elapsed > 0.2 ? framePeriod :

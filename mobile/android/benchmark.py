@@ -58,18 +58,20 @@ def offline_page() -> str:
 def check_build(path: Path, engine: str) -> None:
     with zipfile.ZipFile(path) as archive:
         lib = archive.read('lib/arm64-v8a/libneo98.so')
-        if b'Neo98Trial' not in lib or b'Neo98-Tablet-Trial' not in lib or b'N98done_' not in lib:
+        required = (b'Neo98Trial', b'Neo98-Tablet-Trial', b'N98done_', b'"boot_trace"', b'boot-only')
+        if any(marker not in lib for marker in required):
             raise ValueError(f'Expected a dedicated tablet trial build: {path.name}')
         if (b'NEO98_FEX_CRC_MIXED' in lib) != (engine == 'fex'):
             raise ValueError(f'Wrong provider in {path.name}')
 
 
 class Tablet:
-    def __init__(self, serial: str):
+    def __init__(self, serial: str, pages: int):
         if not re.fullmatch(r'emulator-[0-9]+', serial):
             raise ValueError('Use the project tablet AVD only')
         self.adb = ['adb', '-s', serial]
-        if self.run('emu', 'avd', 'name').splitlines()[0] != 'Neo98Tablet':
+        avds = {4096: 'Neo98Tablet', 16384: 'Neo98Tablet16K'}
+        if self.run('emu', 'avd', 'name').splitlines()[0] != avds[pages]:
             raise ValueError('Unexpected AVD name')
         if self.run('shell', 'getprop', 'ro.product.cpu.abi') != 'arm64-v8a':
             raise ValueError('Required ABI: arm64-v8a')
@@ -78,6 +80,8 @@ class Tablet:
         if self.run('shell', 'wm', 'user-rotation') != 'lock 0':
             raise ValueError('Lock the AVD in landscape (wm user-rotation lock 0)')
         self.pages = int(self.run('shell', 'getconf', 'PAGE_SIZE'))
+        if self.pages != pages:
+            raise ValueError(f'Expected host pages of {pages} bytes, found {self.pages}')
 
     def run(self, *args, script=None, timeout=90) -> str:
         return subprocess.run([*self.adb, *args], input=script, check=True, text=True,
@@ -90,13 +94,17 @@ class Tablet:
     def stop(self):
         self.run('shell', 'am', 'force-stop', PACKAGE)
 
-    def trial(self, path: Path, screenshot: Path) -> dict:
+    def trial(self, path: Path, screenshot: Path, boot_only=False) -> dict:
         self.stop()
         self.run('install', '-r', str(path))
         try:
-            page = shlex.quote(offline_page())
-            self.private(CLEAN + COPY + f'printf "%s" {page} > "$dst/C/N98CPU.HTM"\n'
-                         'echo "$sid" > "$dst/.ready"\n')
+            if boot_only:
+                prepare = 'printf "%s\\nboot-only\\n" "$sid" > "$dst/.ready"\n'
+            else:
+                page = shlex.quote(offline_page())
+                prepare = (f'printf "%s" {page} > "$dst/C/N98CPU.HTM"\n'
+                           'echo "$sid" > "$dst/.ready"\n')
+            self.private(CLEAN + COPY + prepare)
             self.run('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
             time.sleep(3)
             windows = self.run('shell', 'dumpsys', 'window')
@@ -128,32 +136,63 @@ class Tablet:
                 self.private(CLEAN)
 
 
+def verify_boot_trace(row):
+    trace = row['boot_trace']
+    pre, post = trace['pre_shell'], trace['post_shell']
+    # Durations are truncated to microseconds; the original trial uses ms.
+    shell = trace['setup_us'] + trace['start_us'] + pre['wall_us']
+    boot = shell + post['wall_us']
+    if any(abs(measured - 1000 * row[key]) > 1000
+           for measured, key in ((shell, 'shell_ms'), (boot, 'boot_ms'))):
+        raise RuntimeError('Boot phases disagree with original time boundaries')
+    for phase in (pre, post):
+        work = sum(phase[k] for k in ('step_us', 'display_us', 'notify_us', 'idle_us'))
+        surface = sum(phase[k] for k in ('lock_us', 'fill_us', 'post_us'))
+        if (min(phase.values()) < 0 or work > phase['wall_us']
+                or surface > phase['display_us']
+                or phase['frames'] + phase['retries'] > phase['displays']):
+            raise RuntimeError('Invalid or overlapping boot measurements')
+    compiled = pre['compiles'] + post['compiles']
+    if (compiled > 0) != (row['engine'] == 'fex'):
+        raise RuntimeError('Translation count does not match selected backend')
+
+
 def summarize(pairs):
-    for field in ('boot_ms', 'home_ms', 'page_ms', 'boot_cpu_ms', 'home_cpu_ms', 'page_cpu_ms',
-                  'js_ms', 'layout_ms', 'scroll_ms'):
-        reuse = [p['reuse'][field] for p in pairs]
-        fex = [p['fex'][field] for p in pairs]
+    def report(label, *fields):
+        reuse = [sum(p['reuse'][field] for field in fields) for p in pairs]
+        fex = [sum(p['fex'][field] for field in fields) for p in pairs]
         if min(reuse) > 0:
             gain = statistics.median(100 * (1 - b / a) for a, b in zip(reuse, fex))
-            print(f'{field}: {statistics.median(reuse):.1f} -> {statistics.median(fex):.1f} ms, '
-                  f'paired time saved {gain:+.2f}%')
+            wins = sum(b < a for a, b in zip(reuse, fex))
+            print(f'{label}: {statistics.median(reuse):.1f} -> {statistics.median(fex):.1f} ms, '
+                  f'paired time saved {gain:+.2f}%, FEX faster in {wins}/{len(pairs)}')
+
+    for field in ('boot_ms', 'home_ms', 'page_ms', 'boot_cpu_ms', 'home_cpu_ms', 'page_cpu_ms',
+                  'js_ms', 'layout_ms', 'scroll_ms'):
+        report(field, field)
+    if all(pair['reuse']['status'] == 'ok' for pair in pairs):
+        # Sum within a trial first. Gaps for stabilization and typing the
+        # address are deliberately not measured as application work.
+        report('timed_total_ms', 'boot_ms', 'home_ms', 'page_ms')
+        report('timed_total_cpu_ms', 'boot_cpu_ms', 'home_cpu_ms', 'page_cpu_ms')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
+    parser.add_argument('--page-size', type=int, choices=(4096, 16384), default=4096)
+    parser.add_argument('--boot-only', action='store_true', help='Stop at the first complete desktop frame')
     parser.add_argument('--output', type=Path, required=True, help='New directory for private results')
     parser.add_argument('--rounds', type=int, default=4, choices=range(1, 13))
     parser.add_argument('--first', choices=('reuse', 'fex'), default='reuse')
     parser.add_argument('--artifacts', type=Path, default=ROOT / 'build/android')
     args = parser.parse_args()
-    offline_page()
+    if not args.boot_only:
+        offline_page()
     apks = {v: args.artifacts / f'qa-{v}.apk' for v in ('reuse', 'fex')}
     for engine, path in apks.items():
         check_build(path, engine)
-    tablet = Tablet(args.serial)
-    if tablet.pages != 4096:
-        raise RuntimeError('Paired comparison requires a 4 KiB FEX host')
+    tablet = Tablet(args.serial, args.page_size)
     args.output.mkdir(parents=True, exist_ok=False)
     pairs = []
     with (args.output / 'results.jsonl').open('x') as stream:
@@ -164,16 +203,20 @@ def main():
                 order.reverse()
             for engine in order:
                 print(f'Pair {index + 1} / {engine}', flush=True)
-                row = tablet.trial(apks[engine], args.output / f'{index + 1}-{engine}.png')
-                data = json.dumps(dict(pair=index + 1, variant=engine, **row))
+                row = tablet.trial(apks[engine], args.output / f'{index + 1}-{engine}.png', args.boot_only)
+                data = json.dumps(dict(pair=index + 1, variant=engine, page_size=tablet.pages, **row))
                 print(data, flush=True)
                 print(data, file=stream, flush=True)
                 backend = 'unicorn' if engine == 'reuse' else 'fex'
-                if (row['status'] != 'ok' or row['engine'] != backend or row['checksum'] != 58887
-                        or row['scroll_y'] != 768 or row['desktop'] != [1280, 800]
-                        or row['home'] != row['desktop'] or min(row[k] for k in
-                            ('shell_ms', 'boot_ms', 'title_ms', 'home_ms', 'page_ms')) <= 0):
+                expected = 'boot-only' if args.boot_only else 'ok'
+                if (row['status'] != expected or row['engine'] != backend
+                        or row['desktop'] != [1280, 800] or not 0 < row['shell_ms'] <= row['boot_ms']):
                     raise RuntimeError('Invalid trial; inspect the local screenshot and record')
+                if not args.boot_only and (row['checksum'] != 58887 or row['scroll_y'] != 768
+                        or row['home'] != row['desktop'] or not 0 < row['title_ms'] <= row['home_ms']
+                        or row['page_ms'] <= 0):
+                    raise RuntimeError('Incorrect RetroZilla trial result')
+                verify_boot_trace(row)
                 pair[engine] = row
             pairs.append(pair)
     summarize(pairs)

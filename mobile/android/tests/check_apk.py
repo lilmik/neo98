@@ -17,6 +17,9 @@ FORBIDDEN_MARKERS = (
     b"Neo98Probe",
     b"Neo98Proc",
     b"Neo98Video",
+    b"Neo98-Tablet-Trial",
+    b'"boot_trace"',
+    b"NEO98_TEST_FEX_DENY",
 )
 DISK_IMAGE_SUFFIXES = (".iso", ".qcow", ".qcow2", ".img", ".vhd", ".vhdx", ".vmdk",
                        ".zip", ".7z", ".rar", ".exe", ".pif", ".lnk", ".registry")

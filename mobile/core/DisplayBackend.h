@@ -6,11 +6,14 @@
 namespace Gpu { class Backend; }
 
 namespace N98Display {
-// A writable, top-down BGRA8 mapping of the platform's output. Row pitch is
+enum class PixelOrder { BGRA, RGBA };
+
+// A writable, top-down 32-bit mapping of the platform's output. Row pitch is
 // in bytes. It is requested only if native presentation cannot be used.
 struct Mapping {
     uint8_t *bytes = nullptr;
     int pitch = 0, width = 0, height = 0;
+    PixelOrder order = PixelOrder::BGRA;
 };
 
 // The platform owns one provider through EndSession. Rendering stays on
@@ -39,12 +42,12 @@ public:
     virtual unsigned long long RenderPasses() const { return 0; }
     virtual void LogStatistics() const {}
 
-    using Copy = int (*)(uint8_t *, int pitch, int width, int height);
+    using Copy = int (*)(uint8_t *, int pitch, int width, int height, PixelOrder);
     // A null frame selects the CPU path, e.g. for unsupported composition.
     int Deliver(const Frame *, void *target, void *context, Completion, Copy);
 };
 
-// Windows XRGB to opaque BGRA, including padded rows or in-place scanout.
+// Windows XRGB to opaque BGRA or RGBA, including padded rows or in-place scanout.
 int CopyOpaque(const uint8_t *source, int sourcePitch, uint8_t *output, int outputPitch,
-               int width, int height);
+               int width, int height, PixelOrder order = PixelOrder::BGRA);
 } // namespace N98Display

@@ -11,6 +11,9 @@
 // the host page refuses (see the memory section).
 #include "../src/x86_cpu.h"
 #include "../src/x86_state.h"
+#ifdef NEO98_ANDROID_TRIAL
+#include "../mobile/android/native/tests/TrialFex.h"
+#endif
 
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Core/Context.h>
@@ -104,6 +107,9 @@ uint64_t CycleOffset()
 // Live processors, for the signal handler to find the window a fault lies in.
 constexpr unsigned MaxCpus = 64;
 std::atomic<FexCpu *> live[MaxCpus];
+#ifdef NEO98_ANDROID_TRIAL
+TrialFex retired;
+#endif
 thread_local FexCpu *running = nullptr;
 struct sigaction previous_segv, previous_bus;
 #ifdef __ANDROID__
@@ -141,16 +147,17 @@ bool Debug()
 
 #ifdef __ANDROID__
 // Decide before selecting any CPU for the guest. A failed capability check
-// leaves the normal mobile interpreter installed, including on 16 KiB hosts.
+// leaves the normal mobile interpreter installed.
 bool CheckAndroidFex()
 {
     const unsigned host_page_bytes = getpagesize();
-    // FEXCore's internal thread and guarded allocator use 4 KiB host-page
-    // protection boundaries on Linux. Until those are audited for Bionic's
-    // 16 KiB kernels, refuse the optional backend at creation.
-    if (host_page_bytes != 4096)
+    // The Android FEXCore patch isolates the interrupt page and aligns the
+    // guard of each code buffer. x86 permissions still apply every 4 KiB.
+    using State = FEXCore::Core::InternalThreadState;
+    static_assert(alignof(State) >= 16384 && sizeof(State::InterruptFaultPage) >= 16384);
+    if (host_page_bytes != 4096 && host_page_bytes != 16384)
     {
-        fprintf(stderr, "FEXCPU Android requires 4096-byte host pages (got %u)\n", host_page_bytes);
+        fprintf(stderr, "FEXCPU Android does not support %u-byte host pages\n", host_page_bytes);
         return false;
     }
     // The Android FEXCore library is built for ARMv8-A with CRC extension.
@@ -469,6 +476,11 @@ class FexCpu final : public Cpu
 
     ~FexCpu() override
     {
+#ifdef NEO98_ANDROID_TRIAL
+        retired.faults += memory_faults;
+        retired.emulations += emulations;
+        retired.drops += smc_drops;
+#endif
         if (Debug())
         {
             unsigned checked_pages = 0;
@@ -3199,6 +3211,23 @@ struct Registration
 #endif
 } registration;
 } // namespace
+#ifdef NEO98_ANDROID_TRIAL
+TrialFex ReadAndroidFexTrial()
+{
+    TrialFex total = retired;
+    total.compiles = NEO98FexStats.Compiles;
+    total.compileNs = NEO98FexStats.CompileNs;
+    total.clears = NEO98FexStats.Clears;
+    for (const auto &slot : live)
+        if (const FexCpu *cpu = slot.load())
+        {
+            total.faults += cpu->memory_faults;
+            total.emulations += cpu->emulations;
+            total.drops += cpu->smc_drops;
+        }
+    return total;
+}
+#endif
 #ifdef __ANDROID__
 // Called on Android's main thread only before boot or after the previous
 // worker has joined. The interpreter stays linked for the 16-bit paths.

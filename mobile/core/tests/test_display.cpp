@@ -14,6 +14,7 @@ namespace {
 struct Target {
     std::array<uint32_t, 6> pixels{};
     bool mapped = false, busy = false, failUnlock = false;
+    PixelOrder order = PixelOrder::BGRA;
 };
 struct Driver final : Backend {
     int presents = 0, maps = 0, unmaps = 0, invalidations = 0;
@@ -39,7 +40,7 @@ struct Driver final : Backend {
         assert(!t.mapped);
         ++maps;
         t.mapped = true;
-        out = {reinterpret_cast<uint8_t *>(t.pixels.data()), 12, 2, 2};
+        out = {reinterpret_cast<uint8_t *>(t.pixels.data()), 12, 2, 2, t.order};
         return true;
     }
     bool Unmap(void *p) override {
@@ -55,12 +56,42 @@ struct Driver final : Backend {
 };
 
 constexpr uint32_t pixels[] = {1, 0x80994411, 0x110077, 4};
-int copy(uint8_t *out, int pitch, int w, int h) {
-    return CopyOpaque(reinterpret_cast<const uint8_t *>(pixels), 8, out, pitch, w, h);
+int copy(uint8_t *out, int pitch, int w, int h, PixelOrder order) {
+    return CopyOpaque(reinterpret_cast<const uint8_t *>(pixels), 8, out, pitch, w, h, order);
+}
+
+void testPixelOrder() {
+    constexpr int width = 19, height = 2, sourcePitch = 84, outputPitch = 88;
+    alignas(16) std::array<uint8_t, sourcePitch * height + 2> source;
+    alignas(16) std::array<uint8_t, outputPitch * height + 4> output;
+    source.fill(0x5a);
+    output.fill(0xa5);
+    auto expected = output;
+    auto inPlace = source;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            auto *p = source.data() + 1 + y * sourcePitch + x * 4;
+            p[0] = 10 + x;
+            p[1] = 30 + y;
+            p[2] = 50 + x + y;
+            p[3] = x + y;
+            const std::array<uint8_t, 4> rgba{p[2], p[1], p[0], 255};
+            std::memcpy(expected.data() + 3 + y * outputPitch + x * 4, rgba.data(), rgba.size());
+            std::memcpy(inPlace.data() + 1 + y * sourcePitch + x * 4, rgba.data(), rgba.size());
+        }
+    }
+    const auto original = source;
+    assert(CopyOpaque(source.data() + 1, sourcePitch, output.data() + 3, outputPitch,
+                      width, height, PixelOrder::RGBA));
+    assert(output == expected && source == original);
+    assert(CopyOpaque(source.data() + 1, sourcePitch, source.data() + 1, sourcePitch,
+                      width, height, PixelOrder::RGBA));
+    assert(source == inPlace);
 }
 } // namespace
 
 int main() {
+    static_assert(Mapping{}.order == PixelOrder::BGRA);
     Target t;
     Driver d;
     Frame f;
@@ -96,15 +127,19 @@ int main() {
     t.failUnlock = true;
     assert(submit() == N98DisplayRetry && !t.mapped);
     t.failUnlock = false;
-    auto fail = [](uint8_t *, int, int, int) { return 0; };
+    auto fail = [](uint8_t *, int, int, int, PixelOrder) { return 0; };
     assert(d.Deliver(&f, &t, &completed, cb, fail) == N98DisplayRetry && !t.mapped);
     assert(d.Deliver(&f, nullptr, nullptr, nullptr, copy) == N98DisplayRetry);
     assert(completed == 12 && d.maps == 4 && d.unmaps == 4);
+    t.order = PixelOrder::RGBA;
+    assert(submit() == N98DisplayCopied);
+    assert((t.pixels == std::array<uint32_t, 6>{0xff010000, 0xff114499, 0, 0xff770011, 0xff040000, 0}));
     auto *bytes = reinterpret_cast<uint8_t *>(t.pixels.data());
     t.pixels[0] = 0x123456;
     assert(CopyOpaque(bytes, 12, bytes, 12, 2, 2) && t.pixels[0] == 0xff123456);
     assert(!CopyOpaque(bytes, 4, bytes, 12, 2, 2));
     assert(!CopyOpaque(bytes, 12, bytes, 7, 2, 2));
     assert(!CopyOpaque(bytes, 12, bytes, 12, 4097, 2));
-    std::puts("Display native, reuse, async completion, CPU fallback, pitch and retry passed");
+    testPixelOrder();
+    std::puts("Display native, reuse, async completion, CPU fallback, pixel order, pitch and retry passed");
 }

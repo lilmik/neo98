@@ -238,6 +238,82 @@ void framePacing() {
     assert(!b.step().present);
 }
 
+void synchronousPresentPacing() {
+    using namespace std::chrono_literals;
+    Boot b;
+    auto complete = [&](double elapsed) {
+        backend.time += elapsed;
+        n98_session_frame_done(b.session, 0);
+        n98_session_sync_presented(b.session, elapsed);
+    };
+
+    assert(b.step().present);
+    complete(0.045);
+    ++backend.serial;
+    assert(!b.step().present); // Slow synchronous present yields to the guest.
+    backend.time += 0.010;
+    ++backend.serial;
+    assert(!b.step().present);
+    backend.time += 0.008;
+    assert(b.step().present); // Latest pending GDI update is delivered.
+
+    complete(0.004);
+    ++backend.serial;
+    backend.time += 0.011;
+    assert(!b.step().present);
+    backend.time += 0.003;
+    assert(b.step().present); // Fast present keeps the original 60 Hz timing.
+
+    complete(0.020);
+    ++backend.serial;
+    assert(!b.step().present);
+    backend.time += 0.004;
+    assert(b.step().present); // Small overruns yield only the excess duration.
+
+    complete(0.060);
+    ++backend.serial;
+    b.send(N98SessionPointer, 5);
+    assert(b.step().present); // Input bypasses the slow-present window.
+
+    complete(0.050);
+    ++backend.paced;
+    assert(b.step().present); // A new flip also bypasses the window.
+
+    backend.time += 0.100;
+    ++backend.serial;
+    n98_session_sync_presented(b.session, 0.050); // No completed frame yet.
+    assert(!b.step().present);
+    n98_session_frame_done(b.session, 0);
+    assert(b.step().present); // That stale feedback did not delay the next frame.
+
+    backend.time += 0.020;
+    n98_session_frame_done(b.session, 1);
+    n98_session_sync_presented(b.session, 0.050); // Failed frame has no feedback.
+    assert(b.step().present); // Retry can deliver the pending update.
+    complete(0.004);
+    backend.time += 0.020;
+    ++backend.serial;
+    n98_session_sync_presented(b.session, 0.050); // Duplicate old feedback.
+    assert(b.step().present);
+
+    complete(0.050);
+    ++backend.serial;
+    b.send(N98SessionResize, 1180, 820);
+    assert(b.step().present); // Desktop changes can present immediately.
+
+    complete(0.050);
+    ++backend.serial;
+    auto flushed = backend.flushed.get_future();
+    n98_session_pause(b.session, 1);
+    std::thread resume([&] {
+        assert(flushed.wait_for(3s) == std::future_status::ready);
+        n98_session_pause(b.session, 0);
+    });
+    assert(b.step().present); // Suspension does not leave a stale window.
+    resume.join();
+    n98_session_frame_done(b.session, 0);
+}
+
 void shellAndVolume() {
     Boot b;
     auto step = b.step();
@@ -290,6 +366,7 @@ int main() {
     suspendAndWake();
     quietDesktop();
     framePacing();
+    synchronousPresentPacing();
     shellAndVolume();
     lifecycle();
     puts("Session queue, pause/wake, frame pacing, volume and boot lifecycle passed");

@@ -1,0 +1,151 @@
+--- a/FEXCore/Source/Utils/Allocator.cpp
++++ b/FEXCore/Source/Utils/Allocator.cpp
+@@ -60,6 +60,9 @@
+ void VirtualName(const char* Name, void* Ptr, size_t Size) {
+   static bool Supports {true};
+   if (Supports) {
++#ifdef __ANDROID__
++    Ptr = NEO98AlignVMARange(Ptr, Size);
++#endif
+     auto Result = prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, Ptr, Size, Name);
+     if (Result == -1) {
+       // Disable any additional attempts.
+--- a/FEXCore/include/FEXCore/Debug/InternalThreadState.h
++++ b/FEXCore/include/FEXCore/Debug/InternalThreadState.h
+@@ -87,7 +87,14 @@
+   uint8_t Size;
+ };
+ 
+-struct alignas(FEXCore::Utils::FEX_PAGE_SIZE) InternalThreadState : public FEXCore::Allocator::FEXAllocOperators {
++#ifdef __ANDROID__
++// The fault page must be isolated on both supported Android native page sizes.
++static constexpr size_t INTERRUPT_FAULT_PAGE_SIZE = 16 * 1024;
++#else
++static constexpr size_t INTERRUPT_FAULT_PAGE_SIZE = FEXCore::Utils::FEX_PAGE_SIZE;
++#endif
++
++struct alignas(INTERRUPT_FAULT_PAGE_SIZE) InternalThreadState : public FEXCore::Allocator::FEXAllocOperators {
+   FEXCore::Core::CpuStateFrame* const CurrentFrame = &BaseFrameState;
+ 
+   FEXCore::Context::Context* const CTX;
+@@ -122,9 +129,11 @@
+   FEXCore::Core::CpuStateFrame BaseFrameState {};
+ 
+   // Can be reprotected as RO to trigger an interrupt at generated code block entrypoints
+-  alignas(FEXCore::Utils::FEX_PAGE_SIZE) uint8_t InterruptFaultPage[FEXCore::Utils::FEX_PAGE_SIZE];
++  alignas(INTERRUPT_FAULT_PAGE_SIZE) uint8_t InterruptFaultPage[INTERRUPT_FAULT_PAGE_SIZE];
+ };
+ static_assert(std::is_standard_layout_v<FEXCore::Core::InternalThreadState>);
++static_assert(offsetof(InternalThreadState, InterruptFaultPage) % INTERRUPT_FAULT_PAGE_SIZE == 0);
++static_assert(sizeof(InternalThreadState) - offsetof(InternalThreadState, InterruptFaultPage) == INTERRUPT_FAULT_PAGE_SIZE);
+ // Maximum unsigned-offset store range for fault page.
+ static_assert(
+   (offsetof(FEXCore::Core::InternalThreadState, InterruptFaultPage) - offsetof(FEXCore::Core::InternalThreadState, BaseFrameState)) <= 65520,
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -2,6 +2,8 @@
+ #pragma once
+ #ifdef __APPLE__
+ #include <pthread.h>
++#endif
++#if defined(__APPLE__) || defined(__ANDROID__)
+ #include <unistd.h>
+ #endif
+ #include <FEXCore/Utils/CompilerDefs.h>
+@@ -179,19 +181,44 @@
+ }
+ 
+ // NEO98: Size bytes whose last FEX page (4 KiB) is inaccessible, a guard
+-// behind the usable part. Apple silicon has 16 KiB pages and refuses mprotect
+-// on MAP_JIT memory, so the guard there is a PROT_NONE host page mapped over
+-// the tail of a slightly larger reservation, placed so that it begins exactly
+-// FEX_PAGE_SIZE bytes before the end. Returns nullptr when the memory cannot
+-// be had; VirtualFreeWithTailGuard releases it.
+-#ifdef __APPLE__
++// behind the usable part. On hosts with larger native pages the mapping
++// starts before the returned pointer so that the guard begins exactly
++// FEX_PAGE_SIZE bytes before the logical end. Returns nullptr when the
++// memory cannot be had; VirtualFreeWithTailGuard releases it.
++#if defined(__APPLE__) || defined(__ANDROID__)
+ inline size_t NEO98HostPage() {
+   return static_cast<size_t>(getpagesize());
+ }
++#endif
++#ifdef __APPLE__
+ inline size_t NEO98GuardedBytes(size_t Size) {
+   const size_t Host = NEO98HostPage();
+   return (Size + Host - 1) / Host * Host + Host;
+ }
++#elif defined(__ANDROID__)
++inline size_t NEO98GuardedBytes(size_t Size, size_t Guard, size_t Host) {
++  if (Size < Guard) {
++    return 0;
++  }
++  const size_t Usable = Size - Guard;
++  const size_t Padding = (Host - Usable % Host) % Host;
++  if (Usable > SIZE_MAX - Padding - Host) {
++    return 0;
++  }
++  return Usable + Padding + Host;
++}
++
++// Naming and advising a VMA require a native-page-aligned address. Include
++// any padding before an interior pointer returned by a guarded allocation.
++inline void* NEO98AlignVMARange(void* Ptr, size_t& Size) {
++  if (Size) {
++    const uintptr_t Address = reinterpret_cast<uintptr_t>(Ptr);
++    const size_t Offset = Address % NEO98HostPage();
++    Size += Offset;
++    return reinterpret_cast<void*>(Address - Offset);
++  }
++  return Ptr;
++}
+ #endif
+ inline void* VirtualAllocWithTailGuard(size_t Size, bool Execute = false) {
+   constexpr size_t Guard = 4096; // FEXCore::Utils::FEX_PAGE_SIZE
+@@ -207,6 +234,21 @@
+     return nullptr;
+   }
+   return Tail + Guard - Size;
++#elif defined(__ANDROID__)
++  const size_t Host = NEO98HostPage(), Total = NEO98GuardedBytes(Size, Guard, Host);
++  if (!Total) {
++    return nullptr;
++  }
++  auto* Base = static_cast<uint8_t*>(VirtualAlloc(Total, Execute));
++  if (!Base) {
++    return nullptr;
++  }
++  auto* Tail = Base + Total - Host;
++  if (!VirtualProtect(Tail, Host, ProtectOptions::None)) {
++    VirtualFree(Base, Total);
++    return nullptr;
++  }
++  return Tail - (Size - Guard);
+ #else
+   auto* Ptr = static_cast<uint8_t*>(VirtualAlloc(Size, Execute));
+   if (Ptr && !VirtualProtect(Ptr + Size - Guard, Guard, ProtectOptions::None)) {
+@@ -222,6 +264,13 @@
+   const size_t Total = NEO98GuardedBytes(Size);
+   auto* End = static_cast<uint8_t*>(Ptr) + Size - 4096 + NEO98HostPage();
+   FEXCore::Allocator::munmap(End - Total, Total);
++#elif defined(__ANDROID__)
++  constexpr size_t Guard = 4096; // FEXCore::Utils::FEX_PAGE_SIZE
++  const size_t Host = NEO98HostPage(), Total = NEO98GuardedBytes(Size, Guard, Host);
++  if (Ptr && Total) {
++    auto* Tail = static_cast<uint8_t*>(Ptr) + Size - Guard;
++    VirtualFree(Tail - (Total - Host), Total);
++  }
+ #else
+   FEXCore::Allocator::munmap(Ptr, Size);
+ #endif
+@@ -229,6 +278,9 @@
+ 
+ inline void VirtualTHPControl(const void* Ptr, size_t Size, THPControl Control) {
+ #ifndef __APPLE__
++#ifdef __ANDROID__
++  Ptr = NEO98AlignVMARange(const_cast<void*>(Ptr), Size);
++#endif
+   ::madvise(const_cast<void*>(Ptr), Size, Control == THPControl::Enable ? MADV_HUGEPAGE : MADV_NOHUGEPAGE);
+ #else
+   // NEO98 spike: Darwin has no transparent huge pages.

@@ -16,10 +16,14 @@
 | 系统包 | 系统文件选择器读取 ZIP。共用 C++ 导入器校验内容，在应用私有目录安装独立 C 盘、注册表和可选 D 盘 |
 | 运行时 | [GuestBridge.cpp](native/GuestBridge.cpp) 通过 JNI 调用 [Host](../core/Host.h) 和 [Session](../core/Session.h)，复用键鼠输入、会话调度、音量、关机和重启 |
 | 执行引擎 | 解释模式复用 iPad 上的 REUSE。可选 FEXCore 翻译 32 位 x86 程序，同时保留解释器处理需要它的路径 |
-| 显示 | [AndroidMedia.cpp](native/AndroidMedia.cpp) 把 Windows 画面写进 ANativeWindow，在目标缓冲区内交换 BGRA 与 RGBA 的红蓝通道。Flutter SurfaceProducer 合成纹理，Dart 只接收纹理 ID 和尺寸。当前 Windows 3D 仍走软件路径 |
+| 显示 | [AndroidMedia.cpp](native/AndroidMedia.cpp) 请求 RGBA，公共显示层在写入 ANativeWindow 的同一趟完成颜色转换。Flutter SurfaceProducer 合成纹理，Dart 只接收纹理 ID 和尺寸。当前 Windows 3D 仍走软件路径 |
 | 音频 | AAudio 播放立体声 PCM。设备不可用时用静音时钟推进混音进度。后台暂停、前台恢复 |
 
-FEXCore 通过 Neo98 的 CPU 接口接收来宾地址与系统调用。无需 Android 设备上另装桌面 Linux、RootFS、Wine 或 DOSBox。当前限定 ARM64、CRC32、4 KiB 系统页及允许分配所需可执行内存的进程。加载原生库时检查这些条件，任一条件不满足就使用 REUSE。16 KiB 原生库对齐和 FEXCore 可运行性是两项独立的验证。参考 [FEX 官方 FAQ](https://wiki.fex-emu.com/index.php/FAQ) 及 [Android 16 KB 页说明](https://developer.android.com/guide/practices/page-sizes)。
+Neo98 嵌入 FEXCore，将 32 位 x86 程序动态翻译为 ARM64，继续由 Neo98 提供 Windows 接口。无需在平板上另装桌面 Linux、RootFS、Wine 或 DOSBox。16 位执行路径保留解释器。参考 [FEX 官方 FAQ](https://wiki.fex-emu.com/index.php/FAQ)。
+
+Android 允许常规应用使用部分运行时可执行内存，具体设备仍须通过启动检查。双引擎 APK 要求 ARM64。Neo98 在加载时检查 CRC32 指令、4 KiB 或 16 KiB 原生页、可执行匿名映射。任一检查失败就保留 REUSE。安装成功只能说明设备接受 APK，还需在应用中确认实际后端。参见 [AOSP 应用进程策略](https://android.googlesource.com/platform/system/sepolicy/+/android16-qpr2-release/private/app.te) 和 [Android 16 KB 页说明](https://developer.android.com/guide/practices/page-sizes)。
+
+16 KiB 适配分两部分。首先确保 Flutter、Neo98 和 Dart AOT 库的 ELF 加载段及其 APK 条目对齐。其次，给 FEXCore 线程中断单独留出对齐空间，并让翻译缓存末尾的保护区从原生页边界开始。Windows 看到的页权限粒度仍是 4 KiB。这些改动只在构建 Android 版时应用，已有的 Windows 系统包无需修改。
 
 ## 构建
 
@@ -32,7 +36,7 @@ cd mobile
 flutter pub get
 ORG_GRADLE_PROJECT_neo98Tci=fex \
 ORG_GRADLE_PROJECT_neo98LocalTest=true \
-flutter build apk --release --target-platform android-arm64
+flutter build apk --release --build-number 2 --target-platform android-arm64
 python3 android/tests/check_apk.py build/app/outputs/flutter-apk/app-release.apk --engine fex
 ```
 
@@ -44,14 +48,29 @@ python3 android/tests/check_apk.py build/app/outputs/flutter-apk/app-release.apk
 
 ```sh
 mkdir -p build/android
-clang++ -std=c++17 -Wall -Wextra -Werror mobile/android/native/tests/test_pixels.cpp -o build/android/test_pixels
+python3 -B -m unittest mobile.android.tests.test_benchmark
+clang++ -std=c++17 -DNEO98_RUNTIME_CONTENT -Wall -Wextra -Werror \
+  mobile/android/native/tests/test_pixels.cpp mobile/core/Display.cpp -o build/android/test_pixels
 build/android/test_pixels
 cd mobile
 flutter analyze
 flutter test --reporter expanded
 ```
 
-性能测试会停止并覆盖安装**专用模拟器**上的 Neo98。准备 Android 15 ARM64、4 KiB 页、2560 × 1600、320 dpi、名为 `Neo98Tablet` 的 Pixel Tablet AVD。保持横屏，使用默认 50% 分辨率，系统库只导入一套含 RetroZilla 的简体中文 Win98，保留 C 盘根目录文件名 `N98CPU.HTM` 给脚本。设 `ANDROID_SERIAL` 为该 AVD 的 adb 序号，序号必须以 `emulator-` 开头。计时包只能读取脚本在私有缓存中标记的测试副本。
+### 原生 CPU 快速检查
+
+先构建双引擎 APK，再回到仓库根目录。支持两个项目专用的 Android 15 ARM64 平板模拟器。4 KiB 系统页的名称为 `Neo98Tablet`，16 KiB 的名称为 `Neo98Tablet16K`。设 `ANDROID_SERIAL` 为相应的 adb 序号，序号必须以 `emulator-` 开头。脚本核对模拟器名称与实际页大小。下列检查无需 Win98，不替换应用。测试程序写入模拟器新建的临时目录，完成后清理。
+
+```sh
+python3 mobile/android/tests/build_cpu_checks.py
+python3 mobile/android/tests/run_cpu_checks.py --serial "$ANDROID_SERIAL"
+```
+
+两条命令都可加 `--test host-pages`、`--test mixed-page` 或 `--test fallback` 等参数单独复测。仅在独立的回退测试程序中模拟缺少 CRC32 和可执行内存分配失败。16 KiB 专用的 PE 数据检查在 4 KiB 系统上返回跳过。
+
+### 成对比较 Win98 与 RetroZilla
+
+性能测试会停止并覆盖安装**专用模拟器**上的 Neo98。使用 2560 × 1600、320 dpi 的 Pixel Tablet AVD。保持横屏，使用默认 50% 分辨率，系统库只导入一套含 RetroZilla 的简体中文 Win98，保留 C 盘根目录文件名 `N98CPU.HTM` 给脚本。计时包只能读取脚本在私有缓存中标记的测试副本。使用与日常包相同的本地签名和版本号。
 
 ```sh
 # 在仓库根目录执行
@@ -60,14 +79,20 @@ cd mobile
 for engine in reuse fex
 do
   ORG_GRADLE_PROJECT_neo98Tci="$engine" ORG_GRADLE_PROJECT_neo98Trial=true \
-    flutter build apk --debug --target-platform android-arm64
+    flutter build apk --debug --build-number 2 --target-platform android-arm64
   cp build/app/outputs/flutter-apk/app-debug.apk "../build/android/qa-$engine.apk"
 done
 cd ..
 adb -s "$ANDROID_SERIAL" shell wm user-rotation lock 0
-python3 mobile/android/benchmark.py --serial "$ANDROID_SERIAL" --rounds 4 --output build/android/run-01
+pages=$(adb -s "$ANDROID_SERIAL" shell getconf PAGE_SIZE | tr -d '\r')
+python3 mobile/android/benchmark.py --serial "$ANDROID_SERIAL" --page-size "$pages" \
+  --rounds 4 --output "build/android/run-$pages-01"
 adb -s "$ANDROID_SERIAL" shell wm user-rotation free
 adb -s "$ANDROID_SERIAL" install -r mobile/build/app/outputs/flutter-apk/app-release.apk
 ```
 
 最后一条命令恢复前面构建的日常测试包。每次指定新的输出目录，保留本次的 JSONL 数据和截图在本机。[计时脚本](benchmark.py) 复用 iPad 的离线网页，交替调整顺序，清理自己创建的缓存副本。脚本遇到引擎、分辨率、首页、计算或滚动校验异常时停止。调试计时入口不应进入日常包。
+
+输出的 `timed_total_ms` 先把每一轮的开机、首页和离线页耗时相加，再对各引擎取中位数。两段任务之间的固定等待和模拟输入不计入。CPU 时间同理。各阶段还报告 FEX 比 REUSE 耗时更短的组数。
+
+只排查开机时，在计时命令中加 `--boot-only --rounds 1`，替换原来的 `--rounds 4`。脚本取得完整桌面帧后结束该轮，不启动浏览器。默认测试和开机测试均在 `boot_trace` 中记录会话启动、任务栏就绪前、就绪后至首个完整桌面帧三个阶段。阶段内的工作线程 CPU 时间和 JIT 翻译耗时分别与总耗时有重叠，不能直接相加。测试版的计时点在首个完整桌面帧交给 Android 之前。

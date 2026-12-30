@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../../runtime/Outputs.h"
 #include "../../core/Runtime.h"
-#include "AndroidPixels.h"
+#ifdef NEO98_ANDROID_TRIAL
+#include "tests/TrialSurface.h"
+#endif
 #include <aaudio/AAudio.h>
 #include <android/native_window.h>
 #include <algorithm>
@@ -22,7 +24,14 @@ public:
         auto *window = static_cast<ANativeWindow *>(target);
         int width, height;
         neo98_extent(&width, &height);
+#ifdef NEO98_ANDROID_TRIAL
+        const auto before = TrialSurface::Clock::now();
+#endif
         if (ANativeWindow_lock(window, &buffer, nullptr) != 0) return false;
+#ifdef NEO98_ANDROID_TRIAL
+        trialSurface.mapped = TrialSurface::Clock::now();
+        trialSurface.lock += trialSurface.mapped - before;
+#endif
         if (buffer.format != WINDOW_FORMAT_RGBA_8888 || !buffer.bits ||
             buffer.width != width || buffer.height != height ||
             width < 1 || width > 4096 || height < 1 || height > 4096 ||
@@ -31,14 +40,23 @@ public:
             ANativeWindow_unlockAndPost(window);
             return false;
         }
-        map = {static_cast<uint8_t *>(buffer.bits), buffer.stride * 4, width, height};
+        // Write the final channel order once. Reading a mapped window back
+        // for a second in-place conversion is particularly costly on Android.
+        map = {static_cast<uint8_t *>(buffer.bits), buffer.stride * 4, width, height,
+               N98Display::PixelOrder::RGBA};
         return true;
     }
 
     bool Unmap(void *target) override {
-        N98Android::BGRAtoRGBA(static_cast<uint8_t *>(buffer.bits), buffer.stride * 4,
-                              buffer.width, buffer.height);
-        return ANativeWindow_unlockAndPost(static_cast<ANativeWindow *>(target)) == 0;
+#ifdef NEO98_ANDROID_TRIAL
+        const auto before = TrialSurface::Clock::now();
+        trialSurface.fill += before - trialSurface.mapped;
+#endif
+        const int result = ANativeWindow_unlockAndPost(static_cast<ANativeWindow *>(target));
+#ifdef NEO98_ANDROID_TRIAL
+        trialSurface.post += TrialSurface::Clock::now() - before;
+#endif
+        return result == 0;
     }
 } display;
 

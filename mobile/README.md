@@ -55,7 +55,7 @@ ctest --test-dir build/mobile-core --output-on-failure
 
 1. [Video.cpp](runtime/Video.cpp) 将 `Install()` 返回的 [`Gpu::Backend`](../src/gpu_backend.h) 交给 Direct3D HAL 与 OpenGL，连续绘制沿用原来的命令批次。翻页、来宾空闲、显示周期到期或应用读取显存时才按需提交。没有渲染器时使用软件显示。
 2. 在 Windows 线程调用 `neo98_enable_display()`，之后将平台持有的原生目标交给 `neo98_present()`。[`N98Display::Backend`](core/DisplayBackend.h) 实现呈现与同步。[Frame](core/DisplayFrame.h) 提供源地址、行距、色深、系统对话框、光标和纹理驻留信息。只有标有 `screen` 的映射可缓存到 `ReleaseScreen`。可变内存、调色板和指针图像在本次调用结束后即可被改写。
-3. 对于 `resident` 帧，在渲染队列有序读取 GPU 图像，或显式同步后读取。纹理查找失败要返回 `Fallback`，由共用层锁定输出、同步源画面并写入不透明 BGRA。CPU 路径必须遵守两端行距，允许同一缓冲原位处理。输出暂不可用时保留上一帧并重试。
+3. 对于 `resident` 帧，在渲染队列有序读取 GPU 图像，或显式同步后读取。纹理查找失败要返回 `Fallback`，由共用层锁定输出、同步源画面并写入不透明像素。`Mapping::order` 默认为 BGRA，Android 的 RGBA 窗口在写入时直接完成通道转换。抓帧接口仍输出 BGRA。CPU 路径必须遵守两端行距，允许同一缓冲原位处理。输出暂不可用时保留上一帧并重试。
 4. 返回 `Submitted` 时保留原生目标，完成回调恰好调用一次，可能早于提交函数返回。其他状态均不调用回调。没有回调时必须同步完成。关闭时先解除 USER 屏幕映射，再关闭来宾句柄、解除渲染器、等待 GPU 完成并清除所有来宾引用。相同设备可保留已编译管线。
 
 安卓或鸿蒙的 Vulkan 适配可从 [Vulkan 渲染器](../tools/host_vulkan.cpp) 中复用绘制逻辑。[桌面呈现代码](../tools/vulkan_present.h) 依赖 X11 和 Linux 缓冲接口，需要为移动平台提供原生图像、同步和 Flutter 纹理交付。编译引擎时保留 `NEO98_MOBILE`，以启用移动版表面管理和纹理更新优化。
