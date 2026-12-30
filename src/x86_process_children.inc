@@ -42,29 +42,7 @@ const char *Application::FailedChild(unsigned index){
 }
 // The child table is one flat, process-wide list, so no recursion is needed.
 bool Application::SystemRunnable(){if(AnyRunnable())return true;for(auto &c:children)if(c.used&&!c.done&&c.app&&c.app!=this&&c.app->AnyRunnable())return true;return false;}
-// A fixed host idle timeout can oversleep the next vertical blank. Only
-// shorten it for an actual timed Sleep (block 3, also used by PaceFrame and
-// WaitForVerticalBlank). Other waits can still be woken by input or polled
-// at the host's usual interval. Read the same clock as Runnable().
-unsigned Application::IdleWaitMicroseconds(unsigned limit)
-{
-    const auto start = Now();
-    if (!limit || SystemRunnable()) return 0;
-    auto next = start + limit;
-    auto check = [&](const Application &task) {
-        for (unsigned i = 0, count = task.ThreadSlotLimit(); i < count; ++i)
-        {
-            const auto &t = task.threads[i];
-            if (t.fiber && !t.done && !t.suspended && t.block == 3 && t.deadline > start && t.deadline < next)
-                next = t.deadline;
-        }
-    };
-    check(*this);
-    for (const auto &c : children)
-        if (c.used && !c.done && c.app && c.app != this) check(*c.app);
-    const auto now = Now();
-    return next > now ? unsigned(next - now) : 0;
-}
+#include "x86_idle_wait.inc"
 // The children that still do the work of this session. A process that called
 // RegisterServiceProcess(0, 1) is none of them: Win98 marks it with bit 8 of
 // its process flags, keeps it out of the task list and lets it outlive the

@@ -19,6 +19,7 @@
 #ifdef NEO98_MOBILE
 // Static iOS archives are dead-stripped. Reference the patched engine's
 // entry points explicitly so these optimizations cannot silently disappear.
+extern "C" const unsigned char *uc_neo98_read_span(uc_engine *, unsigned, unsigned);
 extern "C" void uc_neo98_budget(uc_engine *, int32_t);
 extern "C" void uc_neo98_budget_hook(uc_engine *, uc_cb_hookcode_t, void *);
 extern "C" uint64_t *uc_neo98_x86_registers(uc_engine *, uint64_t **);
@@ -446,6 +447,12 @@ class UnicornCpu final : public Cpu
         if (const unsigned error = RevokeImageData(address, size)) return error;
         return uc_mem_protect(uc, address, size, prot);
     }
+#ifdef NEO98_MOBILE
+    const unsigned char *ReadSpan(unsigned address, unsigned size) override
+    {
+        return uc_neo98_read_span(uc, address, size);
+    }
+#endif
     unsigned Read(unsigned address, void *out, unsigned size) override
     {
         return uc_mem_read(uc, address, out, size);

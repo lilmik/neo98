@@ -364,6 +364,9 @@ class Backend
     // Submit retained render work at a target change or host frame boundary.
     // Unlike End, this preserves the logical batch and its texture bindings:
     // a front end can continue drawing after a CPU access split its pass.
+    // Returning false promises that Flush() would be a no-op. Providers
+    // without a way to tell retain the original scheduling behaviour.
+    virtual bool HasPendingWork() const { return true; }
     virtual void Flush() {}
     // The surface is gone; a cached copy of it must go too.
     virtual void Forget(unsigned owner, unsigned handle) = 0;

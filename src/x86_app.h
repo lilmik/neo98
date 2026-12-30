@@ -1757,6 +1757,7 @@ private:
     unsigned long long hold_starter_until = 0;
     void FreeWsock2();
     void TickNetwork();
+    static bool HasNetworkSockets();
     bool NetworkPending() const;
     bool ConsoleText(unsigned row, char *out, unsigned size) const;
     unsigned Wsock2Control(unsigned block, unsigned size);

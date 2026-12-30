@@ -25,7 +25,7 @@ struct Timer {
     Count micros() const { return std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count(); }
     unsigned depth = 0;
 };
-inline Timer engine, wait, copy, draw, display, displayWait, depthWait;
+inline Timer replay, engine, wait, copy, draw, display, displayWait, depthWait;
 struct Scope {
     Timer &timer;
     explicit Scope(Timer &t) : timer(t) {

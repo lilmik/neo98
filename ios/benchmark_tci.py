@@ -232,7 +232,9 @@ def main(args):
         args.verify = True
     if not 1 <= args.rounds <= 100 or not 1 <= args.scale <= 100:
         raise ValueError('rounds and scale must be between 1 and 100')
-    if args.compact:
+    if args.reuse:
+        variants, prefix, target = ('tuned', 'reuse'), 'reuse-', '--tci-tuned'
+    elif args.compact:
         variants, prefix, target = ('tuned', 'compact'), 'compact-', '--tci-tuned'
     elif args.tuned:
         variants, prefix, target = TUNED_VARIANTS, 'tuned-', '--tci-tuned'
@@ -299,15 +301,16 @@ if __name__ == '__main__':
     generation = p.add_mutually_exclusive_group()
     generation.add_argument('--paths', action='store_true', help='compare REP and indirect chaining against asm-regs')
     generation.add_argument('--tuned', action='store_true', help='compare memory and handler fusion against PATHS')
+    generation.add_argument('--reuse', action='store_true', help='compare smaller block entries against TUNED')
     generation.add_argument('--compact', action='store_true', help='compare compact bytecode storage against TUNED')
     p.add_argument('--verify', action='store_true', help='also run the short CPU correctness tests')
     p.add_argument('--drive', type=Path, help='also exercise Win98 desktop and accessories on temporary copies')
     try:
         args = p.parse_args()
-        if args.arm64 and (args.paths or args.tuned or args.compact):
-            p.error('choose only one of --arm64, --paths, --tuned and --compact')
-        if args.compact and args.profile:
-            p.error('--compact uses uninstrumented TUNED and COMPACT cores')
+        if args.arm64 and (args.paths or args.tuned or args.compact or args.reuse):
+            p.error('choose only one of --arm64, --paths, --tuned, --compact and --reuse')
+        if (args.compact or args.reuse) and args.profile:
+            p.error('--compact and --reuse require uninstrumented cores')
         main(args)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         p.error(str(error))

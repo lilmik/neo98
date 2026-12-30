@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "win98_ansi.h"
 #include "registry.h"
+#ifdef NEO98_DEVICE_TESTING
+#include "MobileProfile.h"
+#endif
 #include "registry_hives.h"
 #ifndef NEO98_NO_REGISTRY_IMAGE
 #ifdef NEO98_REGISTRY_IMAGE_HEADER
@@ -95,6 +98,9 @@ struct InitializedSystem
         // Everything above is start-up state that every run rebuilds. From here
         // on the store records what the guest changes, and replays what an
         // earlier run recorded. src/registry_persist.cpp.
+#ifdef NEO98_DEVICE_TESTING
+        MobileProfile::Scope replay(MobileProfile::replay);
+#endif
         const U restored = Restore(*store);
         if (!error)
             error = restored;
@@ -596,7 +602,7 @@ U Store::Open(U parent, const char *path, bool create, U &node, bool &created, c
                 return 8;
             created = true;
             char full[1024];
-            if (Path(next, full, sizeof full))
+            if (NeedsChangePath() && Path(next, full, sizeof full))
                 Note(1, full, nullptr, 0, nullptr, 0);
         }
         else
@@ -706,7 +712,7 @@ U Store::Set(U key, const char *name, U type, const void *data, U size)
     target.owned = true;
     bytes += size;
     char full[1024];
-    if (Path(key, full, sizeof full))
+    if (NeedsChangePath() && Path(key, full, sizeof full))
         Note(3, full, name, type, data, size);
     return 0;
 }
@@ -737,7 +743,7 @@ U Store::DeleteValue(U key, const char *name)
             {
                 DropValue(i);
                 char full[1024];
-                if (Path(key, full, sizeof full))
+                if (NeedsChangePath() && Path(key, full, sizeof full))
                     Note(4, full, name, 0, nullptr, 0);
                 return 0;
             }
@@ -808,7 +814,7 @@ U Store::DeleteKey(U parent, const char *path)
             if (n == node)
                 return 5;
     char full[1024];
-    const bool named = Path(node, full, sizeof full);
+    const bool named = NeedsChangePath() && Path(node, full, sizeof full);
     Remove(node);
     if (named)
         Note(2, full, nullptr, 0, nullptr, 0);

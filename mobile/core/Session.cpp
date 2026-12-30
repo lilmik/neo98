@@ -78,7 +78,8 @@ struct N98Session {
     bool machinePaused = false, shell = false, muted = false;
     int volume = -1;
     double blockedSince = -1, nextFlush = 0, nextVolume = 0;
-    double nextFrame = 0, lastFlip = 0, flipPeriod = framePeriod;
+    double nextFrame = 0, lastFlip = 0, flipPeriod = framePeriod, activeUntil = 0;
+    bool quiet = false;
     unsigned lastPaced = 0, lastFrame = 0;
     bool presented = false;
     int status = N98SessionStopped;
@@ -298,6 +299,10 @@ N98SessionStep n98_session_step(N98Session *s, void (*after_pump)(void)) {
                 step.present = 1;
                 step.half_width = neo98_half_width() == 1;
             }
+            // A producer wakes the worker through the condition variable.
+            // Keep the short poll during input, animation and startup.
+            if (interactive || step.present || !s->shell) s->activeUntil = time + 0.25;
+            s->quiet = s->presented && time >= s->activeUntil && s->events.empty();
         }
     }
     step.status = s->status;
@@ -306,10 +311,11 @@ N98SessionStep n98_session_step(N98Session *s, void (*after_pump)(void)) {
 
 void n98_session_idle(N98Session *s) {
     if (s->status != N98SessionRunning) return;
-    const auto delay = neo98_idle_wait_us();
+    const auto delay = neo98_idle_wait_us(s->quiet ? 24000 : 6000);
     if (!delay) return;
     std::unique_lock<std::mutex> lock(s->mutex);
     if ((s->events.empty() || s->blockedSince >= 0) && s->waiting.empty() &&
         !s->paused && !s->flush && !s->release)
-        s->wake.wait_for(lock, std::chrono::microseconds(delay));
+        s->wake.wait_for(lock, std::chrono::microseconds(
+            s->retryFrame || s->sendingFrame ? std::min(6000u, delay) : delay));
 }

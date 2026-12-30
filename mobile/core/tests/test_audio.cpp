@@ -149,9 +149,9 @@ int main() {
     assert(a.stops == 1 && !b.starts && mixer.RingLead(id) == 768);
     assert(n98_audio_callbacks() == 0);
     b.fail = true;
-    assert(!n98_audio_start() && b.stops == 1);
+    assert(!n98_audio_start() && !n98_audio_active() && b.stops == 1);
     b.fail = false;
-    assert(mixer.StartOutput() && b.starts == 2);
+    assert(mixer.StartOutput() && n98_audio_active() && b.starts == 2);
     assert(b.stream.buffers == 2 && b.stream.period == 192);
     assert(b.pull(pcm.data(), 192) && pcm[0] == 513 && pcm[1] == 1027);
     assert(mixer.RingCursor(id) == 3328);
@@ -159,7 +159,7 @@ int main() {
     n98_audio_uninstall();
     n98_audio_uninstall();
     n98_audio_pause(false);
-    assert(b.stops == 2 && !b.pauses && !mixer.Live());
+    assert(b.stops == 2 && !b.pauses && !mixer.Live() && !n98_audio_active());
 
     n98_audio_install(a.backend(0));
     assert(!mixer.Live());

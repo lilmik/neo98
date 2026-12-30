@@ -2775,6 +2775,13 @@ bool Application::ReadChecked(unsigned a, void *p, unsigned n)
         Fail(detail);
         return false;
     }
+#ifdef NEO98_MOBILE
+    if (const auto *span = cpu->ReadSpan(a, n))
+    {
+        memmove(p, span, n);
+        return true;
+    }
+#endif
     return Check(cpu->Read(a, p, n));
 }
 // The registers the engine does not hand out in place: EFLAGS, the
@@ -2945,6 +2952,23 @@ const char *Application::ReadString(unsigned address)
             Fail("Guest string address overflow");
             return out;
         }
+#ifdef NEO98_MOBILE
+        // Most ANSI API arguments fit on a single ordinary RAM page.
+        // Never probe the next page until we know the string continues.
+        const unsigned start = address + i;
+        const unsigned available = 4096 - (start & 4095);
+        const unsigned left = StringCapacity - 1 - i;
+        const unsigned n = available < left ? available : left;
+        if (virtual_memory.Access(start, n, false))
+            if (const auto *span = cpu->ReadSpan(start, n))
+            {
+                const auto *end = static_cast<const unsigned char *>(memchr(span, 0, n));
+                memcpy(out + i, span, end ? unsigned(end - span) + 1 : n);
+                if (end) return out;
+                i += n - 1;
+                continue;
+            }
+#endif
         if (!Read(address + i, out + i, 1))
             return out;
         if (!out[i])

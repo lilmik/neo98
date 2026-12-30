@@ -47,6 +47,7 @@ NEO98_CORE_RAM = tci-lab/libNeo98-ram.a
 NEO98_CORE_FUSION = tci-lab/libNeo98-fusion.a
 NEO98_CORE_TUNED = tci-lab/libNeo98-tuned.a
 NEO98_CORE_COMPACT = tci-lab/libNeo98-compact.a
+NEO98_CORE_REUSE = tci-lab/libNeo98-reuse.a
 NEO98_CORE_LIBRARY = $(NEO98_CORE_$(NEO98_TCI_VARIANT))
 OTHER_LDFLAGS = $(inherited) "$(PROJECT_DIR)/../build/ios/$(NEO98_CORE_DIR)/$(NEO98_CORE_LIBRARY)" -lc++ -lz -liconv -framework Metal -framework CoreVideo -framework Flutter -framework AudioToolbox -framework AVFAudio
 DEAD_CODE_STRIPPING = YES

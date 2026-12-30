@@ -16,6 +16,13 @@ int neo98_mark_active(void);
 #endif
 #ifdef NEO98_DEVICE_TESTING
 int neo98_metal_check(const char *name, const char *log_path);
+// Cumulative counters. Read the worker's last published snapshot only.
+typedef struct {
+    uint64_t mount, fonts, registry, replay, setup, video, start;
+    uint64_t pumps, sleeps, audio, shared, resident, copies, unchanged;
+    uint64_t engine, display, display_wait, worker_cpu;
+} N98TrialStats;
+N98TrialStats neo98_trial_stats(void);
 void neo98_profile_begin(const char *path);
 #endif
 #ifdef __cplusplus

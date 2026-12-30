@@ -39,6 +39,7 @@ bool n98_audio_start(void);
 void n98_audio_pause(bool paused);
 // Successful mixer callbacks since install, excluding lock contention.
 unsigned n98_audio_callbacks(void);
+bool n98_audio_active(void);
 
 #ifdef __cplusplus
 }

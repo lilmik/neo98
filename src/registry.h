@@ -180,6 +180,8 @@ Storage *Attached();
 // one. `kind` and `path` are the arguments of `Note` below.
 typedef void (*Observer)(U kind, const char *path, const char *name);
 bool Observe(Observer);
+// During initial import and replay there is often no consumer of full paths.
+bool NeedsChangePath();
 // One journal entry: 1 create key, 2 delete key, 3 set value, 4 delete value.
 // Store calls it after a successful change.
 void Note(U kind, const char *path, const char *name, U type, const void *data, U size);

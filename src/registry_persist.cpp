@@ -130,6 +130,11 @@ U Records() { return Book().records; }
 // The observers of registry.h. Four slots are enough: one per registered
 // reader of the change stream, and today only RegNotifyChangeKeyValue asks.
 static Observer observers[4];
+bool NeedsChangePath()
+{
+    // Observe fills the slots from the front and never removes one.
+    return Book().recording || observers[0];
+}
 bool Observe(Observer observer)
 {
     for (auto &slot : observers)
@@ -292,6 +297,11 @@ U Restore(Store &store)
             }
             Cursor cursor{journal.bytes + 9, journal.bytes + size};
             char path[1024], name[512];
+            // Journal entries frequently set several values on one key. Keep
+            // only a successful exact lookup, local to this replay. Never
+            // reuse a slot across a deletion or a callback into the store.
+            char previous[sizeof path];
+            U last = Missing;
             while (cursor.okay && cursor.at < cursor.end)
             {
                 const U kind = cursor.Byte();
@@ -322,10 +332,25 @@ U Restore(Store &store)
                 }
                 U key = 0;
                 bool created = false;
+                auto open = [&](bool create) {
+                    if (!observers[0] && last != Missing && !strcmp(path, previous))
+                    {
+                        key = last;
+                        return 0u;
+                    }
+                    const U status = store.Open(anchor, rest, create, key, created);
+                    if (!status && !observers[0])
+                    {
+                        strcpy(previous, path); // Copy above bounded the complete path.
+                        last = key;
+                    }
+                    return status;
+                };
                 if (kind == 1)
-                    store.Open(anchor, rest, true, key, created);
+                    open(true);
                 else if (kind == 2)
                 {
+                    last = Missing;
                     if (anchor != store.roots[2] || !machine.Holds(rest))
                         store.DeleteKey(anchor, rest);
                 }
@@ -352,13 +377,13 @@ U Restore(Store &store)
                         data = ended;
                         stored = size_field + 1;
                     }
-                    if (!store.Open(anchor, rest, true, key, created))
+                    if (!open(true))
                         store.Set(key, name, type, stored ? data : nullptr, stored);
                     delete[] ended;
                 }
                 else if (kind == 4)
                 {
-                    if (!store.Open(anchor, rest, false, key, created))
+                    if (!open(false))
                         store.DeleteValue(key, name);
                 }
                 else

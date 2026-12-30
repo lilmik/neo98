@@ -6,13 +6,15 @@ cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 export NEO98_CPU=unicorn
 case "${NEO98_TCI_VARIANT:-TUNED}" in
+    REUSE) python3 ios/build_core.py macosx -j 3 --tci-tuned
+           core=build/ios/macosx/tci-lab/libNeo98-reuse.a ;;
     TUNED) python3 ios/build_core.py macosx -j 3 --tci-tuned
            core=build/ios/macosx/tci-lab/libNeo98-tuned.a ;;
     PATHS) python3 ios/build_core.py macosx -j 3 --tci-paths
            core=build/ios/macosx/tci-lab/libNeo98-paths.a ;;
     DEFAULT) python3 ios/build_core.py macosx -j 3
              core=build/ios/macosx/libNeo98Core.a ;;
-    *) echo 'Use TUNED, PATHS or DEFAULT for test-core.sh' >&2; exit 1 ;;
+    *) echo 'Use REUSE, TUNED, PATHS or DEFAULT for test-core.sh' >&2; exit 1 ;;
 esac
 out=build/ios/tests
 mkdir -p "$out"
@@ -22,7 +24,7 @@ xcrun swiftc -import-objc-header mobile/core/Input.h ios/Neo98/RelativeMouse.swi
 for source in mobile/core/tests/test_*.cpp \
               ios/tests/test_mobile_charset.cpp ios/tests/test_dos_dbcs.cpp ios/tests/test_ddraw_rows.cpp ios/tests/test_indexed_surface.cpp \
               ios/tests/test_hardware_keyboard.cpp ios/tests/test_volume_keys.cpp ios/tests/test_simulator_window.cpp ios/tests/test_simulator_canvas.cpp \
-              ios/tests/test_cpu_*.cpp ios/tests/tci_paths.cpp \
+              ios/tests/test_cpu_*.cpp ios/tests/tci_paths.cpp ios/tests/test_idle_wait.cpp \
               tools/test_cpu_nested_run.cpp tools/test_cpu_code_flush.cpp \
               tools/test_cpu_self_patch.cpp tools/test_cpu_mixed_page.cpp tools/test_cpu_bound.cpp \
               tools/test_cpu_segment_load.cpp tools/test_cpu_page_rights.cpp tools/test_host_surface_pixels.cpp
@@ -32,7 +34,7 @@ do
         "$core" -lz -framework Foundation -framework Metal -o "$out/$test_name"
     "$out/$test_name"
 done
-for test_name in test_registry_index test_exclusive_input
+for test_name in test_registry_index test_exclusive_input test_guest_read
 do
     xcrun clang++ -std=c++17 -O2 -Wl,-dead_strip -DNEO98_MOBILE -DNEO98_RUNTIME_CONTENT \
         -DNEO98_NO_REGISTRY_IMAGE -Isrc -Itools "ios/tests/$test_name.cpp" \

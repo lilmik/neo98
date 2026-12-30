@@ -147,7 +147,7 @@ void waitFor(NSString *stage, const char *expected, int settle, int width = 0, i
                          stage.UTF8String, active, w, h);
             std::exit(3);
         }
-        if (unsigned delay = neo98_idle_wait_us()) usleep(delay);
+        if (unsigned delay = neo98_idle_wait_us(6000)) usleep(delay);
     }
 }
 } // namespace

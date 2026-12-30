@@ -21,7 +21,7 @@ int main(int argc, char **argv) {
         while (!neo98_shell_ready()) {
             if (neo98_pump() != 1 || std::chrono::steady_clock::now() - start > std::chrono::seconds(35))
                 return 2;
-            if (auto wait = neo98_idle_wait_us()) usleep(wait);
+            if (auto wait = neo98_idle_wait_us(6000)) usleep(wait);
         }
         const unsigned faces = TT::FaceCount();
         if (!faces) return 3;

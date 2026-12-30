@@ -272,6 +272,19 @@ def archives(out, inputs, objects, profile, arm64=False, paths=False, tuned=Fals
             cache, old_cache, _ = inputs['cacheinfo.c']
             compact = compile_lab('compact-cache', 'cacheinfo.c', compact_cache(cache.read_text()))
             archive('compact', {**tuned_objects, old_cache: compact})
+            import tci_reuse
+            translator_c, old_loop, _ = inputs['translator.c']
+            includes = out / 'tci-lab/reuse-include'
+            header = out / 'unicorn/qemu/include/exec/gen-icount.h'
+            write(includes / 'exec/gen-icount.h', tci_reuse.entry(header.read_text()))
+            target = out / 'include/tcg-target.inc.c'
+            write(includes / 'tcg-target.inc.c', tci_reuse.encoder(target.read_text()))
+            options = '-Itci-lab/reuse-include ' + extra
+            emit_code = once(emitter(tcg.read_text()), '    case INDEX_op_neo98_check:\n', '')
+            archive('reuse', {**tuned_objects, old_cache: compact,
+                old_tci: compile_lab('reuse', 'tci.c', tci_reuse.interpreter(tuned_core)),
+                old_loop: compile_lab('reuse-loop', 'translator.c', translator_c.read_text(), options),
+                old_tcg: compile_lab('reuse-emit', 'tcg.c', emit_code, options)})
             if profile:
                 from tci_hot_profile import instrument
                 for name, source, extra in [('paths-hot', chained, {}), ('tuned-hot', tuned_core, maps)]:

@@ -103,7 +103,7 @@ void FlushVideoIfDue(App &guest) {
     if (!gpu) return;
     const auto frame = App::PacedFrameSerial();
     const auto now = Clock::now();
-    if (frame != presented || now >= deadline || !guest.SystemRunnable()) {
+    if (frame != presented || now >= deadline || (gpu->HasPendingWork() && !guest.SystemRunnable())) {
         gpu->Flush();
         presented = frame;
         deadline = now + std::chrono::microseconds(16667);

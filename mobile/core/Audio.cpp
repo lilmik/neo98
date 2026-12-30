@@ -80,3 +80,7 @@ void n98_audio_pause(bool paused) {
 unsigned n98_audio_callbacks() {
     return output.callbacks.load(std::memory_order_relaxed);
 }
+
+bool n98_audio_active() {
+    return output.active.load();
+}

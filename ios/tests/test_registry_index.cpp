@@ -35,6 +35,54 @@ static void checkOrder(const Store &store, U parent, const std::vector<U> &order
         assert(store.EnumKey(parent, i, value) == 0 && value == order[i]);
 }
 
+// Replay writes to the same key, delete an ancestor, reuse slots and
+// recreate the path. A cached slot must not survive the deletion.
+static void replay() {
+    struct Memory : Registry::Storage {
+        std::vector<unsigned char> bytes;
+        U Size() override { return U(bytes.size()); }
+        bool Load(unsigned char *out, U n) override {
+            if (n != Size()) return false;
+            memcpy(out, bytes.data(), n);
+            return true;
+        }
+        bool Save(const unsigned char *in, U n) override {
+            bytes.assign(in, in + n);
+            return true;
+        }
+    } memory;
+    Registry::Attach(&memory);
+    Store first;
+    assert(!Registry::Restore(first));
+    U key = openKey(first, first.roots[2], "Scratch\\Leaf", true);
+    assert(!first.Set(key, "old", 1, "old", 4));
+    assert(!first.Set(key, "temp", 1, "gone", 5));
+    assert(!first.DeleteValue(key, "temp"));
+    assert(!first.DeleteKey(first.roots[2], "Scratch"));
+    openKey(first, first.roots[2], "Reuse", true);
+    key = openKey(first, first.roots[2], "Scratch\\Leaf", true);
+    assert(!first.Set(key, "new", 1, "new", 4));
+    assert(Registry::Flush() && !memory.bytes.empty());
+    Registry::Unrecorded ignore;
+    Store second;
+    assert(!Registry::Restore(second));
+    Registry::Attach(nullptr);
+    key = openKey(second, second.roots[2], "Scratch\\Leaf", false);
+    const Registry::Value *value = nullptr;
+    assert(second.Query(key, "old", value) == 2);
+    assert(!second.Query(key, "new", value) && value->size == 4 && !memcmp(value->data, "new", 4));
+    assert(second.Query(openKey(second, second.roots[2], "Reuse", false), "new", value) == 2);
+    static unsigned observed;
+    assert(Registry::Observe([](U kind, const char *path, const char *) {
+        if (kind == 3 && !strcmp(path, "HKEY_LOCAL_MACHINE\\Scratch\\Leaf")) ++observed;
+    }));
+    {
+        Registry::Unrecorded noJournal;
+        assert(!second.Set(key, "x", 1, "x", 2));
+        assert(observed == 1);
+    }
+}
+
 int main() {
     Registry::Unrecorded ignore;
     Store store;
@@ -98,5 +146,6 @@ int main() {
     assert(store.DeleteKey(classes, "TestIndex") == 0);
     assert(store.Open(classes, "TestIndex", false, key, created) == 2);
     assert(openKey(store, other, "Test.0", false) != Missing);
+    replay();
     std::puts("Registry lookup OK: 35000 subkeys, ordering, aliases, deletion, slot reuse, GBK and Big5");
 }

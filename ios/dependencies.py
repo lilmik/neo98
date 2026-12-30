@@ -338,6 +338,7 @@ def prepare_unicorn(compile_one, out):
     # mapping cache and instruction-page tracking. Only the native JIT's
     # write-protection patch is inapplicable to read/write TCI data.
     patched = build_unicorn_host.patched_sources(without=('writeprotect',))
+    patched['uc.c'] += '\n' + (HERE/'runtime/guest_read.h').read_text()
     path = 'qemu/exec.c'
     patched[path] = ordered_ram_blocks(patched.get(path, (source/path).read_text()))
     path = 'qemu/softmmu/memory.c'

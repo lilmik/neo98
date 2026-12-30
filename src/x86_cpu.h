@@ -211,6 +211,10 @@ class Cpu
     // Any protection/backing change revokes the exception for the whole group.
     unsigned RevokeImageData(unsigned address, unsigned long long size);
     unsigned ImageDataWriteWatch(bool active);
+    // Optional, read-only view of ordinary RAM for a single API read.
+    // The caller checks guest permissions first. Discard before the next
+    // engine call. No device reads, transient mappings, or cross-page views.
+    virtual const unsigned char *ReadSpan(unsigned, unsigned) { return nullptr; }
     virtual unsigned Read(unsigned address, void *out, unsigned size) = 0;
     virtual unsigned Write(unsigned address, const void *data, unsigned size) = 0;
     virtual unsigned InvalidateCode(unsigned address, unsigned size) = 0;

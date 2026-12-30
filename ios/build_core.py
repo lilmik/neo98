@@ -71,7 +71,7 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
         if instrument:
             group = 'profile'
         if instrument or (device_tests and (src.parent == HERE/'runtime' or
-                                            src.name in ('Video.cpp', 'host_metal.mm', 'x86_cpu_unicorn.cpp'))):
+                                            src.name in ('Video.cpp', 'host_metal.mm', 'x86_cpu_unicorn.cpp', 'registry.cpp'))):
             options = [*options, '-DNEO98_DEVICE_TESTING=1', '-I' + str(ROOT/'mobile/runtime')]
         # libtool discards directory names in the archive. Preserve each
         # group's identity so e.g. the two cpu.c files have distinct symbols
@@ -83,7 +83,7 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
         flags = shlex.join(common + options).replace('$', '$$')
         if tci_lab and ((group == 'uc' and src.name == 'cacheinfo.c') or
                         (group == 'x86' and src.name in (
-                            'tci.c', 'tcg.c', 'tcg-op.c', 'translate.c', 'exec.c', 'memory.c'))):
+                            'tci.c', 'tcg.c', 'tcg-op.c', 'translate.c', 'translator.c', 'exec.c', 'memory.c'))):
             lab_inputs[src.name] = (src, obj, flags)
         ninja.extend([f'build {obj}: compile {escape(src)}', f'  cc = /usr/bin/{cc}', f'  flags = {flags}'])
 
@@ -116,10 +116,10 @@ def build(sdk, jobs=5, core_only=False, profile_demo=False, profile_system=False
         # All threaded targets are labels within one function. Bound the
         # entire object text so a changed code layout fails at build time,
         # before any signed 16-bit handler displacement can overflow.
-        sections = xcrun(sdk, 'size', '-m', 'tci-lab/tuned.c.o')
+        sections = xcrun(sdk, 'size', '-m', 'tci-lab/tuned.c.o', 'tci-lab/reuse.c.o')
         sizes = re.findall(r'Section \(__TEXT, __text\):\s*(\d+)', sections)
-        if len(sizes) != 1 or not 0 < int(sizes[0]) <= 32768:
-            raise RuntimeError('Cannot verify TUNED handler offsets. Check the compiler layout '
+        if len(sizes) != 2 or any(not 0 < int(n) <= 32768 for n in sizes):
+            raise RuntimeError('Cannot verify TUNED/REUSE handler offsets. Check the compiler layout '
                                'or build with NEO98_TCI_VARIANT=DEFAULT for legacy TCI.')
 
 

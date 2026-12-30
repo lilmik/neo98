@@ -17,7 +17,7 @@ const char *neo98_error(void);
 int neo98_shell_ready(void);
 int neo98_half_width(void);
 int neo98_idle(void);
-unsigned neo98_idle_wait_us(void);
+unsigned neo98_idle_wait_us(unsigned maximum);
 unsigned neo98_frame_serial(void);
 unsigned neo98_paced_serial(void);
 void neo98_extent(int *width, int *height);

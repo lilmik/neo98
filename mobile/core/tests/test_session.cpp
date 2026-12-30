@@ -18,7 +18,7 @@ struct Backend {
     double time = 100;
     int start = 1, pump = 1, restart = 0, volume = 50;
     bool ready = false, textReady = true, muted = false;
-    unsigned paced = 0, serial = 0, idle = 0;
+    unsigned paced = 0, serial = 0, idle = 0, maximum = 0;
     int volumeChecks = 0, textChecks = 0;
     std::string error = "expected failure";
     std::vector<std::string> calls;
@@ -46,8 +46,9 @@ const char *neo98_error() { backend.onWorker(); return backend.error.c_str(); }
 void neo98_resize_desktop(int w, int h) { backend.record("size " + number(w) + "x" + number(h)); }
 int neo98_shell_ready() { backend.onWorker(); return backend.ready; }
 int neo98_half_width() { backend.onWorker(); return 1; }
-unsigned neo98_idle_wait_us() {
+unsigned neo98_idle_wait_us(unsigned maximum) {
     backend.onWorker();
+    backend.maximum = maximum;
     if (backend.idle) backend.sleeping.set_value();
     return backend.idle;
 }
@@ -188,6 +189,27 @@ void suspendAndWake() {
     backend.expect({"ptr 20 0 0", "pump"});
 }
 
+void quietDesktop() {
+    Boot b;
+    backend.ready = true;
+    assert(b.step().present);
+    n98_session_frame_done(b.session, 0);
+    auto limit = [&] {
+        n98_session_idle(b.session);
+        return backend.maximum;
+    };
+    assert(limit() == 6000);
+    backend.time += 0.3;
+    assert(!b.step().present && limit() == 24000);
+    b.send(N98SessionPointer, 17);
+    assert(!b.step().present && limit() == 6000);
+    backend.time += 0.3;
+    assert(!b.step().present && limit() == 24000);
+    ++backend.serial;
+    assert(b.step().present && limit() == 6000);
+    n98_session_frame_done(b.session, 0);
+}
+
 void framePacing() {
     Boot b;
     const auto first = b.step();
@@ -266,6 +288,7 @@ int main() {
     input();
     text();
     suspendAndWake();
+    quietDesktop();
     framePacing();
     shellAndVolume();
     lifecycle();

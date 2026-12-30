@@ -120,6 +120,9 @@ struct Waiter
     U to = 0, tolen = 0;
 };
 Native natives[Slots];
+// Socket operations and the scheduler run on the same guest thread. Include
+// accepted sockets as well as sockets opened by WSPSocket.
+U nativeLimit = 0;
 Waiter waiters[256];
 } // namespace
 } // namespace X86
@@ -512,6 +515,7 @@ struct Wsock2
         }
         CloseHost(slot);
         n = Native{};
+        while (nativeLimit && !natives[nativeLimit - 1].used) --nativeLimit;
     }
 
     // The policy of src/net_host.h: a listener sits on the listening address.
@@ -1096,6 +1100,7 @@ unsigned Application::Wsock2Dispatch(const unsigned *a)
             auto &n = natives[i];
             n = Native{};
             n.used = true;
+            if (i >= nativeLimit) nativeLimit = i + 1;
             n.host = host;
             n.owner = this;
             memset(Bytes(i, 0), 0, SlotBytes);
@@ -1236,6 +1241,7 @@ unsigned Application::Wsock2Dispatch(const unsigned *a)
         auto &n = natives[s];
         n = Native{};
         n.used = true; n.host = host; n.owner = this;
+        if (s >= nativeLimit) nativeLimit = s + 1;
         Set(s, OEvents, 0); Set(s, OState, Connected); Set(s, OSuppressed, FdConnect);
         Set(s, OHandle, in(0x10));
         Set(s, OSendTimeout, ~0u); Set(s, OReceiveTimeout, ~0u);
@@ -2008,16 +2014,19 @@ bool Application::NetworkPending() const
             return true;
     return false;
 }
+bool Application::HasNetworkSockets() { return nativeLimit != 0; }
+
 // The transport indications, for the sockets of this process.
 void Application::TickNetwork()
 {
+    if (!nativeLimit) return;
     NetHost::Sockets *net = NetHost::Current();
     if (!net || !arena) return;
     const unsigned long long now = Now();
     if (now - network_tick < 1000) return;
     network_tick = now;
     Wsock2 w{*this, *net};
-    for (U i = 0; i < Slots; ++i)
+    for (U i = 0; i < nativeLimit; ++i)
         if (natives[i].used && natives[i].owner == this) w.Poll(i);
 }
 

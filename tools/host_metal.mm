@@ -1760,6 +1760,7 @@ class MetalBackend final : public Gpu::Backend
         if (batch_arenas.size() >= 8) Flush();
     }
 
+    bool HasPendingWork() const override { return encoder != nil; }
     void Flush() override
     {
         if (!encoder) return;

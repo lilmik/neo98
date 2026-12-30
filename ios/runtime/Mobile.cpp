@@ -26,6 +26,44 @@
 #include <memory>
 #ifdef NEO98_DEVICE_TESTING
 #include "MobileProfile.h"
+#include <mutex>
+namespace {
+N98TrialStats trial{}, published{};
+std::mutex trialMutex;
+MobileProfile::Time::time_point lastStage, nextSample;
+void stage(uint64_t &elapsed) {
+    const auto now = MobileProfile::Time::now();
+    elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - lastStage).count();
+    lastStage = now;
+}
+// Called only on the guest thread. Keep the counters themselves off the
+// main thread and publish at most 20 snapshots per second.
+void sampleTrial() {
+    using namespace MobileProfile;
+    ++trial.pumps;
+    const auto now = Time::now();
+    if (now < nextSample) return;
+    nextSample = now + std::chrono::milliseconds(50);
+    trial.replay = replay.micros();
+    trial.audio = n98_audio_callbacks();
+    trial.shared = shared;
+    trial.resident = resident;
+    trial.unchanged = unchanged;
+    trial.copies = copies;
+    trial.engine = engine.micros();
+    trial.display = display.micros();
+    trial.display_wait = displayWait.micros();
+    timespec consumed{};
+    if (!clock_gettime(CLOCK_THREAD_CPUTIME_ID, &consumed))
+        trial.worker_cpu = uint64_t(consumed.tv_sec) * 1000000 + consumed.tv_nsec / 1000;
+    std::lock_guard<std::mutex> lock(trialMutex);
+    published = trial;
+}
+}
+N98TrialStats neo98_trial_stats() {
+    std::lock_guard<std::mutex> lock(trialMutex);
+    return published;
+}
 void neo98_profile_begin(const char *path) {
     if (MobileProfile::log) return;
     if (auto *file = std::fopen(path, "wx")) {
@@ -132,6 +170,9 @@ void startClock() {
 }
 
 static int mountDrive(const char *drive) {
+#ifdef NEO98_DEVICE_TESTING
+    lastStage = MobileProfile::Time::now();
+#endif
     if (!drive || !*drive || !HostWindowsData::PrimeAnsi(drive))
         return fail("Cannot load the Windows character set.");
     // Match SystemTreeHost::Mount before Files::System() creates its store.
@@ -141,6 +182,9 @@ static int mountDrive(const char *drive) {
     mountedData = N98Drives::Data(drive);
     if (!mountedData.empty()) options.extra[options.count++] = {'D', mountedData.c_str()};
     if (!HostVolume::Mount(options)) return fail("Cannot mount Windows drives.");
+#ifdef NEO98_DEVICE_TESTING
+    stage(trial.mount);
+#endif
     mounted = true;
     mountedDrive = drive;
     {
@@ -151,8 +195,14 @@ static int mountDrive(const char *drive) {
         if (!HostWindowsData::Load(read, error) ||
             !HostChineseFont::Load(read, error, HostRegistry::ReadMountedFile)) return 0;
     }
+#ifdef NEO98_DEVICE_TESTING
+    stage(trial.fonts);
+#endif
     if (!RegistryFile::Attach(0, nullptr, drive) || !HostRegistry::Start())
         return fail("Cannot read the registry hives or journal.");
+#ifdef NEO98_DEVICE_TESTING
+    stage(trial.registry);
+#endif
     HostRegistry::FinishImportedSetup(Registry::System(), drive);
     // WSOCK2.VXD needs its host before the first Win98 logon. Keep the
     // provider alive across reboots and through the session's exit handler.
@@ -210,6 +260,9 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     }
     if (!HostSystemFont::Load("C:\\WINDOWS\\FONTS\\VGAFIX.FON", font))
         return fail("Cannot load VGAFIX.FON.");
+#ifdef NEO98_DEVICE_TESTING
+    stage(trial.setup);
+#endif
     auto outputs = N98Media::PlatformOutputs();
     N98Media::StartVideo(outputs.display);
     App::SetHostDisplay(width, height, false);
@@ -221,6 +274,9 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     startClock();
     n98_audio_install(outputs.audio);
     volumeKeys = {};
+#ifdef NEO98_DEVICE_TESTING
+    stage(trial.video);
+#endif
     guestSession = std::make_unique<App>(tracing ? logLine : nullptr);
 #if TARGET_OS_SIMULATOR
     if (tracing) {
@@ -246,6 +302,9 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
                         program.c_str(), command.empty() ? nullptr : command.c_str()))
         return fail(guestSession->Error());
     if (program == explorer) guestSession->LogonAtStart();
+#ifdef NEO98_DEVICE_TESTING
+    stage(trial.start);
+#endif
 
     return 1;
 }
@@ -334,7 +393,10 @@ int neo98_pump() {
         }
     }
 #ifdef NEO98_DEVICE_TESTING
-    if (MobileProfile::log) MobileProfile::sample(guestSession->HalPresents());
+    if (MobileProfile::log) {
+        sampleTrial();
+        MobileProfile::sample(guestSession->HalPresents());
+    }
 #endif
     N98Media::FlushVideoIfDue(*guestSession);
     if (state == App::Failed) {
@@ -372,7 +434,17 @@ int neo98_half_width() {
     return Win98Ansi::Same(klass, "#32770") && (User::GetDlgItem(h, 0x480) || User::GetDlgItem(h, 0x47c));
 }
 int neo98_idle() { return guestSession && !guestSession->SystemRunnable(); }
-unsigned neo98_idle_wait_us() { return guestSession ? guestSession->IdleWaitMicroseconds(6000) : 0; }
+unsigned neo98_idle_wait_us(unsigned maximum) {
+    if (maximum > 6000 && (gameKey || hostButtons || pendingWidth || awaitingRepaint ||
+        n98_audio_active() || App::HasNetworkSockets() || App::DosModeBoot() ||
+        User::ExclusiveMode() || User::ScreenModeActive() || User::ScreenLockActive() ||
+        User::PresentationBusy() || User::Dirty())) maximum = 6000;
+    const auto delay = guestSession ? guestSession->IdleWaitMicroseconds(maximum) : 0;
+#ifdef NEO98_DEVICE_TESTING
+    if (delay) ++trial.sleeps;
+#endif
+    return delay;
+}
 void neo98_pointer(int x, int y, unsigned buttons) {
     placePointer = false;
     hostButtons = buttons;

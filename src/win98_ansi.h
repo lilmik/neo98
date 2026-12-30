@@ -43,7 +43,9 @@ inline bool Active() { return dbcs.data != nullptr; }
 inline bool Lead(unsigned ch) { return Active() && dbcs.Lead(ch); }
 inline bool Pair(const unsigned char *s, unsigned n)
 {
-    return Active() && GlyphBytes(chinesePage, dbcs, s, n) == 2;
+    // ASCII never starts a GBK or Big5 pair. Test the first byte only
+    // at a character boundary, so a trail byte can still be a backslash.
+    return n >= 2 && s[0] >= 0x80 && Active() && GlyphBytes(chinesePage, dbcs, s, n) == 2;
 }
 inline bool Pair(const char *s, unsigned n = 2)
 {
