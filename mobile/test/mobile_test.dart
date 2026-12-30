@@ -812,6 +812,48 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  Future<void> checkWheel(WidgetTester t, FakePort port, TestGesture first,
+      TestGesture second) async {
+    Future<void> slide(double dy) async {
+      await first.moveBy(Offset(0, dy));
+      await second.moveBy(Offset(0, dy));
+      await t.pump();
+    }
+
+    await slide(-3);
+    await slide(-5);
+    expect(port.args('scroll'), isEmpty);
+    await slide(-1);
+    expect(port.args('scroll'), [
+      [-40, 0]
+    ]);
+    await slide(-9);
+    await slide(-9);
+    expect(port.args('scroll'), [
+      [-40, 0],
+      [-40, 0],
+      [-40, 0]
+    ]);
+
+    // A fast swipe sends one combined delta and leaves 8 pixels behind.
+    await slide(-35);
+    expect(port.args('scroll'), hasLength(4));
+    expect(port.args('scroll').last, [-120, 0]);
+    await slide(4);
+    await slide(4);
+    expect(port.args('scroll'), hasLength(4));
+    await slide(1);
+    expect(port.args('scroll'), hasLength(5));
+    expect(port.args('scroll').last, [40, 0]);
+
+    await slide(26);
+    expect(port.args('scroll'), hasLength(6));
+    expect(port.args('scroll').last, [80, 0]);
+    await slide(-9);
+    expect(port.args('scroll'), hasLength(7));
+    expect(port.args('scroll').last, [-40, 0]);
+  }
+
   for (final locked in [false, true]) {
     testWidgets(
         'trackpad two-finger wheel suppresses motion and taps until both fingers lift '
@@ -824,28 +866,13 @@ void main() {
       final center = t.getCenter(find.byKey(const ValueKey('trackpad')));
       final first = await t.startGesture(center - const Offset(30, 0));
       final second = await t.startGesture(center + const Offset(30, 0));
-      Future<void> slide(double dy) async {
-        await first.moveBy(Offset(0, dy));
-        await second.moveBy(Offset(0, dy));
-        await t.pump();
-      }
-
-      await slide(-20);
-      await slide(-15);
-      expect(port.args('scroll'), isEmpty);
-      await slide(-1);
-      expect(port.args('scroll'), [
-        [-120, 0]
-      ]);
-      await slide(36);
+      await checkWheel(t, port, first, second);
+      final beforeLift = port.args('scroll');
       await second.up();
       await first.moveBy(const Offset(20, 40));
       await first.up();
       await t.pump(const Duration(milliseconds: 100));
-      expect(port.args('scroll'), [
-        [-120, 0],
-        [120, 0]
-      ]);
+      expect(port.args('scroll'), beforeLift);
       expect(port.args('pointer'), isEmpty);
       expect(port.args('trackpad'), isEmpty);
 
@@ -2258,7 +2285,7 @@ void main() {
 
   for (final fullscreen in [false, true]) {
     testWidgets(
-        'Win98 two-finger wheel accumulates 36 logical pixels per tick '
+        'Win98 two-finger wheel sends 40 units per 9 logical pixels '
         '(fullscreen=$fullscreen)', (t) async {
       final port = await show(t, desktop: true);
       if (fullscreen) {
@@ -2270,34 +2297,14 @@ void main() {
       final rect = t.getRect(screen);
       final first = await t.startGesture(rect.center - const Offset(60, 0));
       final second = await t.startGesture(rect.center + const Offset(60, 0));
-      Future<void> slide(double dy) async {
-        await first.moveBy(Offset(0, dy));
-        await second.moveBy(Offset(0, dy));
-        await t.pump();
-      }
-
-      await slide(-15);
-      await slide(-20);
-      expect(port.args('scroll'), isEmpty);
-      await slide(-1);
-      expect(port.args('scroll'), [
-        [-120, 0]
-      ]);
-      await slide(-44);
-      expect(port.args('scroll'), hasLength(2));
-      await slide(-28);
-      await slide(36);
+      await checkWheel(t, port, first, second);
+      final beforeLift = port.args('scroll');
       await first.up();
       await second.moveBy(const Offset(0, 90));
       await t.pump(const Duration(seconds: 1));
       await second.up();
       await t.pumpAndSettle();
-      expect(port.args('scroll'), [
-        [-120, 0],
-        [-120, 0],
-        [-120, 0],
-        [120, 0]
-      ]);
+      expect(port.args('scroll'), beforeLift);
       expect(port.args('pointer').cast<List>().map((e) => e.last),
           everyElement(0));
       expect(t.getRect(screen), rect);
