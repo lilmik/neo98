@@ -142,9 +142,11 @@ Android 15 ARM64 平板模拟器，宿主为 Apple M2。下表比较相同 Win98
 
 **日常版 0.1.0（3）**　Flutter AOT、ARM64，沿用第 2 版的本地开发签名。所有 3 份原生库通过 ELF 和 APK 的 16 KiB 对齐检查。安装包不含 Windows 系统包、游戏、场景运行器或计时入口。两台均已覆盖安装，原有 C、D 盘、注册表及 12 个游戏入口保留，临时系统副本均为 0。未逐一测试游戏。
 
-- 4 KiB 在单帧修复后用宿主 GPU 验证桌面、旋转、后台恢复、系统菜单启动 Direct3D 演示及关机。会话记录 43,200 次绘制、2,362 帧驻留纹理、79 帧内存画面、0 次颜色回读。随后覆盖为含软件驱动裁剪修复的最终包，另用 Lavapipe 启动并关闭 Windows。
+- 4 KiB 在单帧修复后用宿主 GPU 验证桌面、旋转、后台恢复、系统菜单启动 Direct3D 演示及关机。最终包重新切回宿主 GPU，运行演示、旋转、退回桌面和关机，记录 29,034 次绘制、1,580 帧驻留纹理、78 帧内存画面和 0 次颜色回读。
 - 16 KiB 用最终包做相同的桌面与窗口检查，运行两次演示并正常关机。记录 54,684 次绘制、3,033 帧驻留纹理、136 帧内存画面、0 次颜色回读。工具栏启动的演示使用默认 640 × 480，关机会话统计不计入上表。
-- 两台用 `adb shell input keyevent KEYCODE_ESCAPE` 都遇到演示未退出。4 KiB 的屏幕键盘 Esc 正常。16 KiB 用 `adb shell input keyboard keyevent 111` 两次均成功，其中一次在旋转后直接发送。模拟器事件来源差异仍待定位，未将此结果视为实体键盘验证。
+- 两台用 `adb shell input keyevent KEYCODE_ESCAPE` 都遇到演示未退出。4 KiB 的屏幕键盘 Esc 正常。指定 `adb shell input keyboard keyevent 111` 时，16 KiB 两次成功，4 KiB 旋转后首次未退出，发送 F 和 Esc 后退出。模拟器事件来源与时序的影响仍待定位，未将此结果视为实体键盘验证。
+
+**冷启动复核**　4 KiB 模拟器从 Lavapipe 换回宿主 GPU 后，Android 包管理器曾提示 `Zip: EOCD not found`，无法解析设备内的 APK。原位覆盖同签名包、执行 `adb shell sync` 后完整退出并冷启动模拟器。两台的 `pm path` 均能定位安装包，设备文件的 SHA-256 与本地交付包 `0c6ceb40e8a5075e48de980ba63bd5c62a2da4dffca41b387ae82c838c1fef91` 一致。原系统库和 Win98 桌面均正常。无法从这一条记录判定设备内文件损坏的原因。复测时正常关闭 Windows，写盘完成后再退出模拟器。
 
 ## 测量范围
 
@@ -296,9 +298,10 @@ run_scene still --rounds 1 --seconds 5 --compare "$out/compare"
 run_scene browser --compare "$out/compare"
 adb -s "$ANDROID_SERIAL" install -r "$out/daily.apk"
 adb -s "$ANDROID_SERIAL" shell wm user-rotation free
+adb -s "$ANDROID_SERIAL" shell sync
 ```
 
-测试中断时，保留已生成的原始记录，用最后两条命令恢复日常包和自动旋转。脚本会检查设备、版本标记、后端、成功提交的帧、回退、回读和截图，失败时停止。静态区域验证排除 Android 系统栏、Flutter 控件、变化的帧号和帧率文字。动态演示不直接比较两个不同时间点的图像，另用 `still` 固定场景。颜色阈值见[像素检查](tests/compare_graphics.c)。
+测试中断时，保留已生成的原始记录，用最后三条命令恢复日常包、自动旋转并同步写盘。脚本会检查设备、版本标记、后端、成功提交的帧、回退、回读和截图，失败时停止。静态区域验证排除 Android 系统栏、Flutter 控件、变化的帧号和帧率文字。动态演示不直接比较两个不同时间点的图像，另用 `still` 固定场景。颜色阈值见[像素检查](tests/compare_graphics.c)。
 
 快速筛查可把图形测试改为 `--rounds 1 --seconds 5`。每次用新的输出目录，独立选择下面的对照。正式测试不使用 `--uncapped`。
 
