@@ -1,6 +1,6 @@
 # Neo98 的 iPadOS 和 iOS 实验版
 
-[真机安装与无线调试](DEVICE.md) · [测试记录](TEST-RESULTS.md) · [性能排查](PERFORMANCE.md) · [Flutter 平台接口](../mobile/README.md) · [系统包工具](../tools/win98_import.py)
+[**进度与待验证清单**](../PROGRESS.md) · [真机安装与无线调试](DEVICE.md) · [测试记录](TEST-RESULTS.md) · [性能排查](PERFORMANCE.md) · [Flutter 平台接口](../mobile/README.md) · [系统包工具](../tools/win98_import.py)
 
 ## 从已有的 Windows 98 启动
 

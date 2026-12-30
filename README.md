@@ -8,7 +8,7 @@
 
 ## iPadOS 和 iOS · Flutter 实验版
 
-[iPad 专用分支](https://github.com/lilmik/neo98/tree/ipad) · [构建与导入](ios/README.md) · [真机与无线调试](ios/DEVICE.md) · [测试记录](ios/TEST-RESULTS.md) · [Flutter 界面与平台接口](mobile/README.md)
+[**进度与待验证清单**](PROGRESS.md) · [iPad 专用分支](https://github.com/lilmik/neo98/tree/ipad) · [构建与导入](ios/README.md) · [真机与无线调试](ios/DEVICE.md) · [测试记录](ios/TEST-RESULTS.md) · [Flutter 界面与平台接口](mobile/README.md)
 
 在“系统库”导入已有的 Neo98 系统 ZIP，选择桌面分辨率后启动。iPad 上可以按屏幕原生像素运行，也可以按相同比例将宽高各缩至 80% 或 50%。系统和已安装的软件由使用者自行提供。
 
