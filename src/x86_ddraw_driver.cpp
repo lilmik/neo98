@@ -16,6 +16,10 @@
 namespace X86
 {
 namespace D = Win98DDrawDriver;
+#ifdef NEO98_ANDROID_TRIAL
+// Count the same frame boundary even when benchmark pacing is disabled.
+unsigned android_trial_frames = 0;
+#endif
 
 // The QUERYESCSUPPORT answer of the display driver. GDI32 does not produce it;
 // DIBENG does, and it does not answer one. It answers the marker
@@ -168,6 +172,9 @@ unsigned Application::DciBeginAccess(unsigned surface, int x, int y, int dx, int
 // surface all pass through here.
 void Application::PaceFrame()
 {
+#ifdef NEO98_ANDROID_TRIAL
+    ++android_trial_frames;
+#endif
     // Benchmark opt-in. Normal runs retain the display clock because some
     // games advance animations once per frame rather than by elapsed time.
     if (getenv("NEO98_UNCAPPED")) return;

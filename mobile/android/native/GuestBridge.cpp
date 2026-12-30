@@ -2,8 +2,10 @@
 #include "../../core/Display.h"
 #include "../../core/Host.h"
 #include "../../core/Runtime.h"
+#include "host_vulkan.h"
 #ifdef NEO98_ANDROID_TRIAL
 #include "tests/TabletTrial.h"
+#include "tests/GraphicsTrial.h"
 #endif
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -44,6 +46,7 @@ struct Worker {
     ANativeWindow *window;
     int targetWidth, targetHeight;
     std::atomic<uint64_t> targetVersion{1};
+    uint64_t producerVersion = 1; // protected by targetMutex
     N98Session *session = n98_session_create(nullptr);
     const uint64_t generation;
     const std::string drive, program;
@@ -67,17 +70,21 @@ struct Worker {
         {
             std::lock_guard<std::mutex> lock(targetMutex);
             old = window;
+            // SurfaceRequired can supply the current Surface again. Only a
+            // different producer may switch back from CPU locks to Vulkan.
+            if (old != next || targetWidth != w || targetHeight != h) ++targetVersion;
+            if (old != next) producerVersion = targetVersion.load();
             window = next;
             targetWidth = w;
             targetHeight = h;
-            ++targetVersion;
         }
         if (old) ANativeWindow_release(old);
     }
 
-    ANativeWindow *acquireWindow(int w, int h, uint64_t &version) {
+    ANativeWindow *acquireWindow(int w, int h, uint64_t &version, uint64_t &producer) {
         std::lock_guard<std::mutex> lock(targetMutex);
         version = targetVersion.load();
+        producer = producerVersion;
         if (!window || w != targetWidth || h != targetHeight) return nullptr;
         ANativeWindow_acquire(window);
         return window;
@@ -145,22 +152,30 @@ struct Worker {
             publish(env, Stopped, 0, 0, false, "缺少独立的性能测试副本");
             return;
         }
-        TabletTrial trial(session, bootOnly);
+        GraphicsTrial graphics;
+        if (!graphics.configure(mountedDrive)) {
+            publish(env, Stopped, 0, 0, false, "图形测试参数或 CPU 引擎不匹配");
+            return;
+        }
+        const auto *launch = graphics.program(program.c_str());
+        TabletTrial trial(session, bootOnly, graphics.active());
         auto &bootTrace = trial.bootTrace();
         bootTrace.beginStart();
 #else
         const auto &mountedDrive = drive;
+        const auto *launch = program.c_str();
 #endif
-        const int startResult = n98_session_start(session, mountedDrive.c_str(), program.c_str(), width, height);
+        const int startResult = n98_session_start(session, mountedDrive.c_str(), launch, width, height);
 #ifdef NEO98_ANDROID_TRIAL
         bootTrace.endStart();
+        if (startResult != 1) graphics.fail("launch-failed");
 #endif
         if (startResult != 1) {
             publish(env, Stopped, 0, 0, false, n98_session_error(session));
             return;
         }
         (void)neo98_enable_display();
-        uint64_t configuredVersion = 0, presentedVersion = 0;
+        uint64_t configuredVersion = 0, presentedVersion = 0, activeProducer = 0;
         using Clock = std::chrono::steady_clock;
         Clock::time_point nextSurfaceRequest{};
         int requestedWidth = 0, requestedHeight = 0;
@@ -181,6 +196,9 @@ struct Worker {
             stepTimer.finish();
 #endif
             if (step.status != N98SessionRunning) {
+#ifdef NEO98_ANDROID_TRIAL
+                graphics.fail("session-ended");
+#endif
                 if (step.status == N98SessionReboot) publish(env, Reboot);
                 else publish(env, Stopped, 0, 0, false, step.status == N98SessionStopped
                     ? "Windows 已关闭" : n98_session_error(session));
@@ -197,18 +215,30 @@ struct Worker {
 #ifdef NEO98_ANDROID_TRIAL
                 auto displayTimer = bootTrace.measureDisplay();
 #endif
-                int w, h;
+                int w = 0, h = 0;
                 int result = N98DisplayRetry;
                 double syncSeconds = 0;
                 if (!stop.load() && n98_frame_extent(&w, &h)) {
-                    uint64_t version;
+                    uint64_t version, producer;
                     std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> target(
-                        acquireWindow(w, h, version), ANativeWindow_release);
+                        acquireWindow(w, h, version, producer), ANativeWindow_release);
                     Clock::time_point submitStart{};
+                    if (configuredVersion && configuredVersion != version) {
+                        // All Vulkan operations belong to the Windows worker.
+                        // Relinquish the old producer before changing geometry,
+                        // even if Java has not supplied a replacement yet.
+                        HostVulkan::InvalidateAndroid();
+                        configuredVersion = 0;
+                    }
                     if (target) {
                         if (configuredVersion != version &&
-                            ANativeWindow_setBuffersGeometry(target.get(), w, h, WINDOW_FORMAT_RGBA_8888) == 0)
+                            ANativeWindow_setBuffersGeometry(target.get(), w, h, WINDOW_FORMAT_RGBA_8888) == 0) {
                             configuredVersion = version;
+                            if (activeProducer != producer) {
+                                activeProducer = producer;
+                                (void)neo98_enable_display();
+                            }
+                        }
                         if (configuredVersion == version && targetVersion.load() == version) {
                             submitStart = Clock::now();
                             result = neo98_present(target.get(), nullptr, nullptr);
@@ -250,6 +280,8 @@ struct Worker {
 #ifdef NEO98_ANDROID_TRIAL
                 bootTrace.frameResult(result == N98DisplayReady || result == N98DisplayCopied,
                                       result == N98DisplayRetry || result == N98DisplaySubmitted);
+                trial.presented(result, syncSeconds);
+                graphics.presented(result, w, h, syncSeconds);
 #endif
             }
             if (!stop.load()) {

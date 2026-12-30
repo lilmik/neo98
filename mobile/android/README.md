@@ -1,6 +1,6 @@
 # Neo98 · Android 平板
 
-适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），当前基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。测试记录见[平板验证](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
+适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），当前基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。测试记录见[图形加速](VULKAN.md)和[执行引擎](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
 
 ## 使用
 
@@ -8,6 +8,7 @@
 2. 进入系统库，点「导入系统包」，在系统文件选择器中选择 Neo98 已导出的 ZIP。预留压缩包的临时副本和解压内容所需空间。原 ZIP 保持不变。导入后可以从系统库启动 Windows。
 3. 双引擎包在能使用 FEXCore 的平板上显示「FEX · 自动」。若某个程序运行异常，请在 Windows 内关机，回系统库选择「REUSE · 兼容」再启动。设置保存在本机，切换不会重装 Windows。运行或暂停期间不能修改。
 4. 横屏默认按平板物理尺寸选择分辨率。2560 × 1600 平板的 50% 模式为 1280 × 800，竖屏为 800 × 600。竖屏画面下方是虚拟键盘、触控板和左右键。
+5. 第 3 版会自动检查 Vulkan 能力。无需修改 Win98、另装驱动或重新导入系统。选用 REUSE 时仍可使用 Vulkan。若设备无法创建渲染器，保留原来的软件绘制和显示路径。要求 3D HAL 的程序在这种情况下可能无法运行。
 
 ## 已接入的部分
 
@@ -16,7 +17,8 @@
 | 系统包 | 系统文件选择器读取 ZIP。共用 C++ 导入器校验内容，在应用私有目录安装独立 C 盘、注册表和可选 D 盘 |
 | 运行时 | [GuestBridge.cpp](native/GuestBridge.cpp) 通过 JNI 调用 [Host](../core/Host.h) 和 [Session](../core/Session.h)，复用键鼠输入、会话调度、音量、关机和重启 |
 | 执行引擎 | 解释模式复用 iPad 上的 REUSE。可选 FEXCore 翻译 32 位 x86 程序，同时保留解释器处理需要它的路径 |
-| 显示 | [AndroidMedia.cpp](native/AndroidMedia.cpp) 请求 RGBA，公共显示层在写入 ANativeWindow 的同一趟完成颜色转换。Flutter SurfaceProducer 合成纹理，Dart 只接收纹理 ID 和尺寸。当前 Windows 3D 仍走软件路径 |
+| 3D | [Vulkan 渲染器](../../tools/host_vulkan.cpp) 处理 Windows 3D 绘制，缓存纹理和管线，合并相容的小批绘制。符合条件的顶点直接交给 GPU 做变换与光照 |
+| 显示 | [AndroidMedia.cpp](native/AndroidMedia.cpp) 优先让 Vulkan 直接读取显存画面。内存画面按可见行上传，在着色器中处理调色板、颜色和指针。软件回退在写入 ANativeWindow 的同一趟完成 RGBA 转换。Flutter 只接收纹理 ID 和尺寸 |
 | 音频 | AAudio 播放立体声 PCM。设备不可用时用静音时钟推进混音进度。后台暂停、前台恢复 |
 
 Neo98 嵌入 FEXCore，将 32 位 x86 程序动态翻译为 ARM64，继续由 Neo98 提供 Windows 接口。无需在平板上另装桌面 Linux、RootFS、Wine 或 DOSBox。16 位执行路径保留解释器。参考 [FEX 官方 FAQ](https://wiki.fex-emu.com/index.php/FAQ)。
@@ -36,11 +38,13 @@ cd mobile
 flutter pub get
 ORG_GRADLE_PROJECT_neo98Tci=fex \
 ORG_GRADLE_PROJECT_neo98LocalTest=true \
-flutter build apk --release --build-number 2 --target-platform android-arm64
-python3 android/tests/check_apk.py build/app/outputs/flutter-apk/app-release.apk --engine fex
+flutter build apk --release --build-number 3 --target-platform android-arm64
+python3 android/tests/check_apk.py build/app/outputs/flutter-apk/app-release.apk --engine fex --vulkan
 ```
 
 `neo98Tci` 的值还可用 `reuse`、`tuned`、`default`。后三者用于解释器对照，分别代表移动版 REUSE、TUNED 和原始 TCI。两种 Android 路径都保留移动版的注册表回放、Win32 读取和空闲调度改动。FEX 不使用 TCI 的字节码优化。
+
+图形构建使用 NDK 中的 glslc 和 [Shaderc 源码](build_shaderc.py)，不依赖桌面 Vulkan SDK。首次构建会编译静态着色器编译库，后续构建复用本机缓存。这个 APK 用于本地验证。分发前需复核 Shaderc、glslang、SPIRV-Tools 与 Unicorn 等[第三方组件](../../THIRD_PARTY.md)的许可及随包材料。
 
 ## 复测
 
@@ -48,7 +52,7 @@ python3 android/tests/check_apk.py build/app/outputs/flutter-apk/app-release.apk
 
 ```sh
 mkdir -p build/android
-python3 -B -m unittest mobile.android.tests.test_benchmark
+python3 -B -m unittest mobile.android.tests.test_benchmark mobile.android.tests.test_graphics
 clang++ -std=c++17 -DNEO98_RUNTIME_CONTENT -Wall -Wextra -Werror \
   mobile/android/native/tests/test_pixels.cpp mobile/core/Display.cpp -o build/android/test_pixels
 build/android/test_pixels
@@ -68,6 +72,10 @@ python3 mobile/android/tests/run_cpu_checks.py --serial "$ANDROID_SERIAL"
 
 两条命令都可加 `--test host-pages`、`--test mixed-page` 或 `--test fallback` 等参数单独复测。仅在独立的回退测试程序中模拟缺少 CRC32 和可执行内存分配失败。16 KiB 专用的 PE 数据检查在 4 KiB 系统上返回跳过。
 
+### 原生 Vulkan 和 Win98 图形检查
+
+见[原生检查和成对测试](VULKAN.md#复测方法)。原生检查不需要 Windows。完整流程使用临时 C 盘副本，测试结束后应重新覆盖安装日常包。
+
 ### 成对比较 Win98 与 RetroZilla
 
 性能测试会停止并覆盖安装**专用模拟器**上的 Neo98。使用 2560 × 1600、320 dpi 的 Pixel Tablet AVD。保持横屏，使用默认 50% 分辨率，系统库只导入一套含 RetroZilla 的简体中文 Win98，保留 C 盘根目录文件名 `N98CPU.HTM` 给脚本。计时包只能读取脚本在私有缓存中标记的测试副本。使用与日常包相同的本地签名和版本号。
@@ -79,7 +87,7 @@ cd mobile
 for engine in reuse fex
 do
   ORG_GRADLE_PROJECT_neo98Tci="$engine" ORG_GRADLE_PROJECT_neo98Trial=true \
-    flutter build apk --debug --build-number 2 --target-platform android-arm64
+    flutter build apk --debug --build-number 3 --target-platform android-arm64
   cp build/app/outputs/flutter-apk/app-debug.apk "../build/android/qa-$engine.apk"
 done
 cd ..

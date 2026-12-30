@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#ifdef __ANDROID__
+#include <android/native_window.h>
+#include "../mobile/core/DisplayFrame.h"
+#endif
 namespace Gpu { class Backend; }
 namespace HostVulkan
 {
@@ -32,4 +36,23 @@ bool Present(const unsigned char *bits, int width, int height, int canvas_width 
 struct ScreenArea { int x, y, width, height; };
 bool Draw(const unsigned char *bits, const ScreenArea &area, int canvas_width, int canvas_height, ScreenBuffer &shown);
 void ReadScanout(const unsigned char *bits);
+#ifdef __ANDROID__
+struct AndroidStats
+{
+    unsigned long long batches = 0, draws = 0, pipelines = 0, uploads = 0, readbacks = 0,
+                       descriptors = 0, blits = 0, presents = 0, resident = 0, ram = 0, skipped = 0;
+    unsigned long long native_bgra_uploads = 0, native_bc_uploads = 0, decoded_uploads = 0, texture_hits = 0;
+    unsigned long long merged_draws = 0;
+    unsigned long long direct_tnl = 0, direct_screen = 0;
+    unsigned long long display_pipeline_pairs = 0;
+    unsigned long long alternate_ram = 0, extra_ram_bytes = 0;
+    unsigned long long binding_writes = 0, binding_skips = 0;
+};
+AndroidStats Statistics();
+const char *DeviceName();
+bool CanPresentAndroid();
+N98Display::Result PresentAndroid(const N98Display::Frame &, ANativeWindow *);
+void InvalidateAndroid();
+void EndSession();
+#endif
 }

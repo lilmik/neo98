@@ -6,6 +6,7 @@ int Backend::Deliver(const Frame *frame, void *target, void *context, Completion
     if (!target) return N98DisplayRetry;
     if (frame) {
         switch (Present(*frame, target, context, completion)) {
+            case Retry: return N98DisplayRetry;
             case Submitted: return N98DisplaySubmitted;
             case Unchanged: return N98DisplayUnchanged;
             case Ready: return N98DisplayReady;

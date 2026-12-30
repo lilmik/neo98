@@ -5,6 +5,10 @@ layout(location=0) noperspective in vec4 diffuse;
 layout(location=1) noperspective in vec4 specular;
 layout(location=2) noperspective in vec4 texcoord[8];
 layout(location=10) in float depth;
+#ifdef NEO98_FRAGMENT_CLIP
+layout(location=12) in vec4 clip_distance0;
+layout(location=13) in vec2 clip_distance1;
+#endif
 layout(binding=0) uniform sampler2DArray images[8];
 layout(std140,binding=1) uniform GlideUniforms {
     uvec4 color;          // function, factor, local, other
@@ -129,6 +133,9 @@ void main()
     // TMU 1 has nothing above it; TMU 0 takes its output as other.
     const vec4 upstream = glide_tmu(1u, texcoord[1].xyz, vec4(0.0), images[1]);
     const vec4 texture = glide_tmu(0u, texcoord[0].xyz, upstream, images[0]);
+#ifdef NEO98_FRAGMENT_CLIP
+    if (any(lessThan(clip_distance0, vec4(0.0))) || any(lessThan(clip_distance1, vec2(0.0)))) discard;
+#endif
     // GR_COMBINE_LOCAL_ and _OTHER_ of both FBI units.
     // Local 2 is the override of fbzColorPath: the top bit of the texture
     // alpha picks the constant.

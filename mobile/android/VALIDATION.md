@@ -1,6 +1,6 @@
 # Android 平板验证记录
 
-2026-12-30 · [构建及复测方法](README.md) · [项目进度](../../PROGRESS.md)
+2026-12-30 · [构建及复测方法](README.md) · [第 3 版 Vulkan 对照](VULKAN.md) · [项目进度](../../PROGRESS.md)
 
 ## 怎样解读
 
@@ -108,7 +108,7 @@ Android 15 的 Google APIs 16 KB Page Size r5 镜像。FEX 在四组中出桌面
 | AOT 包 MS-DOS | 从 Win98 打开 DOS 窗口，逐键输入 `dir desktop` 并回车，可以读到“游戏”“系统测试”等中文目录。竖屏最大化后转回横屏，窗口位于可见区域 |
 | 键盘与颜色 | 原先发出硬件按键事件后 Android 会给整个 Flutter 视图加浅色高亮，桌面从 `#008080` 变为 `#1F8F8F`。只关闭原生宿主视图的默认高亮后，按键前后桌面 `#008080`、黑边 `#000000`、工具栏 `#0E242B` 均保持一致。硬件按键事件与竖屏软键盘各算出 42。真实蓝牙键盘仍待测试 |
 | Mac 共用代码 | `tools/test_fex_branch_cache.py`、`test_fex_callret_reset.py`、`test_fex_code_placement.py`、`test_fex_data_placement.py` 在 FEX 模式通过 |
-| 待真机 | ARM64 平板上的持续运行、温度及电池、外接键鼠、扬声器与蓝牙音频。Windows 3D 的 Vulkan 加速单独验收 |
+| 待真机 | ARM64 平板上的持续运行、温度及电池、外接键鼠、扬声器与蓝牙音频。第 3 版在模拟器上的 Windows 3D 与显示对照见[Vulkan 记录](VULKAN.md) |
 
 ## 追查出桌面变慢的原因
 

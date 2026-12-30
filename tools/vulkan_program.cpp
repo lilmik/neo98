@@ -3,10 +3,14 @@
 #include "../src/d3d_shader_msl.h"
 #include <cstdlib>
 #include <cstring>
+#ifdef __ANDROID__
+#include <shaderc/shaderc.h>
+#else
 #include <dlfcn.h>
 #ifdef __linux__
 #include <unistd.h>
 #include <filesystem>
+#endif
 #endif
 #include <memory>
 #include <regex>
@@ -18,6 +22,29 @@ namespace HostVulkan::Program
 {
 namespace
 {
+#ifdef __ANDROID__
+// Android statically links the runtime shader compiler using the NDK's C API.
+struct Compiler
+{
+    shaderc_compiler_t compiler = nullptr;
+    ~Compiler() { if (compiler) shaderc_compiler_release(compiler); }
+    bool Open()
+    {
+        compiler = shaderc_compiler_initialize();
+        return compiler != nullptr;
+    }
+    shaderc_compilation_result_t Compile(const std::string &source, bool pixel)
+    {
+        return shaderc_compile_into_spv(compiler, source.data(), source.size(),
+                pixel ? shaderc_fragment_shader : shaderc_vertex_shader, "neo98-d3d", "main", nullptr);
+    }
+    static constexpr auto status = shaderc_result_get_compilation_status;
+    static constexpr auto errors = shaderc_result_get_error_message;
+    static constexpr auto length = shaderc_result_get_length;
+    static constexpr auto bytes = shaderc_result_get_bytes;
+    static constexpr auto result_release = shaderc_result_release;
+};
+#else
 // The shaderc C ABI keeps the runtime compiler out of the CLI and CPU builds.
 struct Compiler
 {
@@ -73,7 +100,12 @@ struct Compiler
         compiler = initialize();
         return compiler != nullptr;
     }
+    void *Compile(const std::string &source, bool pixel)
+    {
+        return compile(compiler, source.data(), source.size(), pixel ? 1 : 0, "neo98-d3d", "main", nullptr);
+    }
 };
+#endif
 Compiler *GetCompiler()
 {
     static std::unique_ptr<Compiler> value = []
@@ -214,11 +246,14 @@ bool Compile(const std::string &source, bool pixel, std::vector<unsigned> &words
     auto *c = GetCompiler();
     if (!c)
     {
+#ifdef __ANDROID__
+        error = "shaderc compiler initialization failed";
+#else
         error = "libshaderc.so.1 unavailable";
+#endif
         return false;
     }
-    void *r =
-        c->compile(c->compiler, source.data(), source.size(), pixel ? 1 : 0, "neo98-d3d", "main", nullptr);
+    auto r = c->Compile(source, pixel);
     if (!r)
     {
         error = "shaderc returned no result";
@@ -243,7 +278,7 @@ bool Compile(const std::string &source, bool pixel, std::vector<unsigned> &words
     return okay;
 }
 bool Translate(const unsigned *tokens, unsigned count, bool pixel, bool wbuffer, std::string &source,
-               std::string &error, bool flat)
+               std::string &error, bool flat, bool fragment_clip)
 {
     std::string msl;
     if (!(pixel ? Direct3D::PixelShaderToMsl(tokens, count, "translated", msl, error)
@@ -252,6 +287,8 @@ bool Translate(const unsigned *tokens, unsigned count, bool pixel, bool wbuffer,
     source = pixel ? Vulkan_frag_source : Vulkan_program_vert_source;
     if (pixel)
         source.resize(source.find("void main()"));
+    if (fragment_clip)
+        Replace(source, "#version 450", "#version 450\n#define NEO98_FRAGMENT_CLIP 1");
     Replace(source, "#version 450", wbuffer ? "#version 450\n#define NEO98_WBUFFER 1" : "#version 450");
     if (flat)
         Replace(source, "#version 450", "#version 450\n#define NEO98_FLAT 1");

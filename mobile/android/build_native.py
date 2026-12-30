@@ -55,15 +55,16 @@ def build(ndk, variant, jobs, archive_only, trial=False):
         '  description = AR $out',
         'rule shared', f'  command = {cxx} {target} -shared -static-libstdc++ -o $out $in '
         '-Wl,-soname,libneo98.so,--gc-sections,--no-undefined,-z,max-page-size=16384 '
-        '-landroid -laaudio -llog -ldl -lz -lm -latomic',
+        '-landroid -laaudio -llog -ldl -lz -lm -latomic -lvulkan',
         '  description = LINK $out',
     ]
     objects, inputs, adapters = [], {}, []
 
-    def compile_one(source, group, options):
+    def compile_one(source, group, options, implicit=()):
         if variant == 'fex' and source.name == 'GuestBridge.cpp':
             options = [*options, '-DNEO98_ANDROID_FEX=1']
-        if trial and source.name in ('Mobile.cpp', 'GuestBridge.cpp', 'host_fex_cpu.cpp', 'AndroidMedia.cpp'):
+        if trial and source.name in ('Mobile.cpp', 'GuestBridge.cpp', 'host_fex_cpu.cpp',
+                                     'AndroidMedia.cpp', 'x86_ddraw_driver.cpp', 'x86_ddhal.cpp', 'host_vulkan.cpp'):
             options = [*options, '-DNEO98_ANDROID_TRIAL=1']
         output = f'{group}/{group}-{source.name}.o'
         compiler = cxx if source.suffix in ('.cc', '.cpp') else cc
@@ -78,7 +79,9 @@ def build(ndk, variant, jobs, archive_only, trial=False):
             (group == 'x86' and source.name in ('tci.c', 'tcg.c', 'tcg-op.c', 'translate.c',
                                                 'translator.c', 'exec.c', 'memory.c'))):
             inputs[source.name] = (source, output, flags)
-        rules.extend([f'build {output}: compile {escape(source)}', f'  cc = {compiler}', f'  flags = {flags}'])
+        dependencies = ' | ' + ' '.join(escape(path) for path in implicit) if implicit else ''
+        rules.extend([f'build {output}: compile {escape(source)}{dependencies}',
+                      f'  cc = {compiler}', f'  flags = {flags}'])
 
     compile_one(ROOT / 'src/fiber_aarch64.S', 'runtime', [])
     for name in sources:
@@ -93,11 +96,23 @@ def build(ndk, variant, jobs, archive_only, trial=False):
     library = 'libNeo98Core.a' if interpreter == 'default' else f'tci-lab/libNeo98-{interpreter}.a'
     extra = []
     if not archive_only:
+        from build_vulkan_shaders import generate
+        from mobile.android import build_shaderc
+        glslc = ndk / 'shader-tools' / tools.parent.name / 'glslc'
+        if not glslc.is_file():
+            raise FileNotFoundError(f'Vulkan shader compiler is missing: {glslc}')
+        header = generate(compiler=str(glslc), android=True, glslc=True)
+        shader_cpp = cpp + [f'-DNEO98_VULKAN_SHADERS_HEADER="{header}"']
+        extra.append(escape(build_shaderc.library(ndk, jobs)))
+        compile_one(ROOT / 'tools/host_vulkan.cpp', 'android', shader_cpp, implicit=[header])
+        compile_one(ROOT / 'tools/vulkan_program.cpp', 'android', shader_cpp + build_shaderc.compile_flags(),
+                    implicit=[header])
+        compile_one(ROOT / 'src/d3d_shader_msl.cpp', 'android', cpp)
         for name in ['AndroidMedia.cpp', 'GuestBridge.cpp', 'PackageBridge.cpp']:
             compile_one(HERE / 'native' / name, 'android', cpp)
         if variant == 'fex':
             import build_fex
-            extra = [escape(p) for p in build_fex.libraries(ndk, min(jobs, 4))]
+            extra += [escape(p) for p in build_fex.libraries(ndk, min(jobs, 4))]
             # Link the provider directly so the static backend registration
             # cannot be discarded when there are no direct symbol references.
             compile_one(ROOT / 'tools/host_fex_cpu.cpp', 'android', cpp + build_fex.compile_flags())

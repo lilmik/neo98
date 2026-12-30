@@ -16,6 +16,11 @@ void neo98_mark_begin(const char *log_path, int custom);
 void neo98_mark_tick(void);
 int neo98_mark_active(void);
 #endif
+#ifdef NEO98_ANDROID_TRIAL
+// One fixed launch per QA process, sampled only on the Windows thread.
+void neo98_trial_command(const char *command);
+unsigned neo98_trial_flips(void);
+#endif
 #ifdef NEO98_DEVICE_TESTING
 int neo98_metal_check(const char *name, const char *log_path);
 // Cumulative counters. Read the worker's last published snapshot only.

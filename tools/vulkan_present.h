@@ -4,6 +4,7 @@
 // (Buffers, neo98-kms). Both share the renderer's queue and command fence. A
 // semaphore per swapchain image stays alive until reacquire.
 #pragma once
+#ifndef __ANDROID__
 #include <X11/Xlib.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
@@ -11,6 +12,7 @@
 #include <vulkan/vulkan_xlib.h>
 #undef None
 #undef Status
+#endif
 namespace HostVulkan::Presentation
 {
 // The pass that draws the guest's picture into an image of the screen.
@@ -73,7 +75,8 @@ class Painter
     // Both the desktop presenter and in-pass D3D blits draw one triangle
     // with a single image and 32 bytes of fragment push constants.
     static bool ImagePipeline(VkDevice device, VkRenderPass pass, VkPipelineLayout layout,
-                              const unsigned *code, size_t bytes, VkPipeline &pipeline)
+                              const unsigned *code, size_t bytes, VkPipeline &pipeline,
+                              VkPipelineCache cache = VK_NULL_HANDLE)
     {
         VkShaderModule shaders[2]{};
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -109,7 +112,7 @@ class Painter
         VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         pi.pDepthStencilState = &depth;
         pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = layout; pi.renderPass = pass;
-        const bool made = Good(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pi, nullptr, &pipeline), "pipeline");
+        const bool made = Good(vkCreateGraphicsPipelines(device, cache, 1, &pi, nullptr, &pipeline), "pipeline");
         for (auto shader : shaders) vkDestroyShaderModule(device, shader, nullptr);
         return made;
     }
@@ -185,6 +188,7 @@ class Painter
         if (descriptors) vkDestroyDescriptorSetLayout(device, descriptors, nullptr);
     }
 };
+#ifndef __ANDROID__
 class Desktop final : public Painter
 {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
@@ -488,4 +492,5 @@ class Buffers final : public Painter
         return true;
     }
 };
+#endif
 }

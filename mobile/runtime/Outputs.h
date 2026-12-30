@@ -16,6 +16,7 @@ Outputs PlatformOutputs();
 
 void StartVideo(N98Display::Backend &display);
 void FlushVideoIfDue(X86::Application &guest);
+void SuspendDirectPresentation(); // CPU owns this producer until a new target arrives
 void DetachVideo(); // before closing guest handles
 void StopVideo();   // after closing them, before freeing guest RAM
 Gpu::Backend *Renderer();

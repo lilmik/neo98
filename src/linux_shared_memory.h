@@ -61,14 +61,19 @@ inline void *AllocateAligned(uint64_t bytes, unsigned alignment)
     munmap(reinterpret_cast<void *>(aligned + bytes), begin + total - aligned - bytes);
     return result;
 }
-inline bool Find(const void *host, uint64_t bytes, int &fd, uint64_t &offset)
+inline bool Find(const void *host, uint64_t bytes, int &fd, uint64_t &offset, uint64_t *available = nullptr)
 {
     const auto pointer = reinterpret_cast<uintptr_t>(host);
     for (const auto &block : blocks)
     {
         const auto base = reinterpret_cast<uintptr_t>(block.host);
         if (pointer >= base && pointer - base <= block.bytes && bytes <= block.bytes - (pointer - base))
-        { fd = block.fd; offset = pointer - base; return !(offset & (Page - 1)); }
+        {
+            fd = block.fd;
+            offset = pointer - base;
+            if (available) *available = block.bytes - offset;
+            return !(offset & (Page - 1));
+        }
     }
     return false;
 }

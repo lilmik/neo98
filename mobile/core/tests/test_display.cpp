@@ -113,6 +113,9 @@ int main() {
     assert(submit() == N98DisplaySubmitted);
     d.EndSession();
     assert(completed == 12 && !d.maps && !d.unmaps && !d.invalidations);
+    d.result = Retry;
+    assert(submit() == N98DisplayRetry);
+    assert(completed == 12 && !d.pending && !d.maps && !d.unmaps && !d.invalidations);
 
     d.result = Fallback;
     assert(submit() == N98DisplayCopied);

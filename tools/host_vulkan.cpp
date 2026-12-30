@@ -12,17 +12,50 @@
 #include <memory>
 #include <vector>
 #include <unordered_map>
+#if defined(__ANDROID__) && !defined(VK_USE_PLATFORM_ANDROID_KHR)
+#define VK_USE_PLATFORM_ANDROID_KHR
+#endif
 #include <vulkan/vulkan.h>
 #ifndef NEO98_VULKAN_SHADERS_HEADER
 #define NEO98_VULKAN_SHADERS_HEADER "../build/generated/vulkan_shaders.h"
 #endif
 #include NEO98_VULKAN_SHADERS_HEADER
 #include "vulkan_present.h"
+#include "vulkan_batch.h"
+#include "vulkan_depth.h"
+#ifdef __ANDROID__
+#include <optional>
+#include "vulkan_android.h"
+#include "vulkan_inputs.h"
+#include "vulkan_upload.h"
+#include "vulkan_vertex.h"
+#endif
 namespace HostVulkan
 {
 namespace
 {
 using Vertex = Fixed::Vertex;
+#ifdef __ANDROID__
+// As with the Metal screen pipelines, keep warm driver state across guest
+// restarts. No Vulkan objects, shader inputs or guest pointers survive.
+// A driver may export only a header or decline to export a cache entirely.
+struct WarmPipelines
+{
+    unsigned vendor = 0, device = 0;
+    unsigned char uuid[VK_UUID_SIZE]{};
+    std::vector<unsigned char> data;
+    bool Matches(const VkPhysicalDeviceProperties &p) const
+    {
+        return vendor == p.vendorID && device == p.deviceID &&
+               !memcmp(uuid, p.pipelineCacheUUID, sizeof uuid);
+    }
+};
+WarmPipelines &WarmCache()
+{
+    static WarmPipelines saved;
+    return saved;
+}
+#endif
 struct Uniforms
 {
     unsigned stages[8][4] = {}, args[8][4] = {};
@@ -52,6 +85,11 @@ struct Image
     VkImage image = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+#ifdef __ANDROID__
+    // Windows uses sampler2DArray, even for a single texture face. Keep
+    // attachment views separate, with/without an opaque alpha override.
+    VkImageView arrays[2] = {};
+#endif
 };
 class Vulkan final : public Gpu::Backend
 {
@@ -60,10 +98,25 @@ class Vulkan final : public Gpu::Backend
     VkDevice device = VK_NULL_HANDLE;
     VkPhysicalDeviceProperties properties = {};
     VkPhysicalDeviceFeatures features = {};
+    bool cpu_clip_lists = false;
     VkQueue queue = VK_NULL_HANDLE;
-    bool presentation_support = false, buffer_support = false, foreign_support = false;
+    bool presentation_support = false;
+#ifdef __ANDROID__
+    std::unique_ptr<Presentation::Android> android;
+    VkFormat depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+    VkShaderModule raw_vertex = VK_NULL_HANDLE;
+    bool raw_enabled = !getenv("NEO98_VULKAN_CONVERT_VERTICES");
+    unsigned long long direct_tnl = 0, direct_screen = 0;
+    unsigned target_limit = 4096;
+    uint64_t next_revision = 0, color_revision = 0;
+    unsigned long long present_count = 0, resident_count = 0, ram_count = 0, skipped_count = 0;
+    unsigned long long alternate_count = 0;
+#else
+    static constexpr VkFormat depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+    bool buffer_support = false, foreign_support = false;
     std::unique_ptr<Presentation::Desktop> desktop;
     std::unique_ptr<Presentation::Buffers> buffers;
+#endif
     unsigned family = 0;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer command = VK_NULL_HANDLE;
@@ -89,9 +142,11 @@ class Vulkan final : public Gpu::Backend
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
     Image color, depth_image;
     Buffer pixels, depth_pixels;
+#ifndef __ANDROID__
     Image indexed_image;
     Buffer indexed_upload;
     int indexed_width = 0, indexed_height = 0;
+#endif
     struct CachedColor
     {
         Image image;
@@ -99,6 +154,9 @@ class Vulkan final : public Gpu::Backend
         VkFramebuffer framebuffer = VK_NULL_HANDLE;
         Gpu::Surface surface;
         bool invalid = true, initialized = false, dirty = false, staging_current = false;
+#ifdef __ANDROID__
+        uint64_t revision = 0;
+#endif
     } spare;
     std::vector<Buffer> draws, uploads;
     size_t draw_at = 0, upload_at = 0;
@@ -111,7 +169,59 @@ class Vulkan final : public Gpu::Backend
         Image image;
         Gpu::Surface surface;
         bool current = false;
+#ifdef __ANDROID__
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        std::vector<Upload::Input> inputs;
+#endif
     };
+#ifdef __ANDROID__
+    const bool native_textures = !getenv("NEO98_VULKAN_DECODE_TEXTURES");
+    std::unordered_multimap<const unsigned char *, CachedTexture *> texture_users;
+    void Untrack(CachedTexture &entry)
+    {
+        for (const auto &source : entry.inputs) {
+            const auto range = texture_users.equal_range(source.bits);
+            for (auto i = range.first; i != range.second; ++i)
+                if (i->second == &entry) { texture_users.erase(i); break; }
+        }
+        entry.inputs.clear();
+    }
+    void Track(CachedTexture &entry, const Gpu::Surface &s)
+    {
+        Untrack(entry);
+        Upload::ForEachInput(s, [&](const Upload::Input &input) {
+            entry.inputs.push_back(input);
+            texture_users.emplace(input.bits, &entry);
+            return true;
+        });
+    }
+#endif
+    void InvalidateTextures(const unsigned char *bits)
+    {
+#ifdef __ANDROID__
+        if (!bits) return;
+        const auto range = texture_users.equal_range(bits);
+        for (auto i = range.first; i != range.second; ++i) i->second->current = false;
+#else
+        for (auto &t : textures)
+            if (t->surface.bits == bits) t->current = false;
+#endif
+    }
+#ifdef __ANDROID__
+    const bool native_bc = !getenv("NEO98_VULKAN_DECODE_DXT");
+    unsigned long long native_bgra_uploads = 0, native_bc_uploads = 0, decoded_uploads = 0, texture_hits = 0;
+    const bool merge_draws = !getenv("NEO98_VULKAN_NO_MERGE");
+    const bool reuse_bindings = !getenv("NEO98_VULKAN_REBIND");
+    DrawCache draw_cache;
+    const bool sample_targets = !getenv("NEO98_VULKAN_NO_TARGET_SAMPLE");
+    bool spare_sampled = false;
+    VkImageView target_views[8] = {};
+    Image snapshots[8];
+    size_t snapshot_bytes = 0;
+    TriangleBatch triangles;
+    std::optional<DrawBindings> batch_bindings;
+    unsigned long long merged_draws = 0;
+#endif
     std::vector<std::unique_ptr<CachedTexture>> textures;
     struct TextureKey
     {
@@ -190,6 +300,10 @@ class Vulkan final : public Gpu::Backend
     }
     void Drop(Image &i)
     {
+#ifdef __ANDROID__
+        for (auto view : i.arrays)
+            if (view) vkDestroyImageView(device, view, nullptr);
+#endif
         if (i.view)
             vkDestroyImageView(device, i.view, nullptr);
         if (i.image)
@@ -203,9 +317,9 @@ class Vulkan final : public Gpu::Backend
         if (b.capacity >= bytes)
             return true;
         Drop(b);
-        b.capacity = std::max<VkDeviceSize>(bytes, 4096);
+        const auto capacity = std::max<VkDeviceSize>(bytes, 4096);
         VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        info.size = b.capacity;
+        info.size = capacity;
         info.usage = usage;
         if (!Good(vkCreateBuffer(device, &info, nullptr, &b.buffer), "buffer"))
             return false;
@@ -218,13 +332,15 @@ class Vulkan final : public Gpu::Backend
         if (type == ~0u)
             type = Memory(needs.memoryTypeBits, host);
         if (type == ~0u)
-            return false;
+            return Good(VK_ERROR_FEATURE_NOT_PRESENT, "host-coherent buffer memory");
         VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         allocation.allocationSize = needs.size;
         allocation.memoryTypeIndex = type;
-        return Good(vkAllocateMemory(device, &allocation, nullptr, &b.memory), "buffer memory") &&
-               Good(vkBindBufferMemory(device, b.buffer, b.memory, 0), "buffer bind") &&
-               Good(vkMapMemory(device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped), "buffer map");
+        if (!Good(vkAllocateMemory(device, &allocation, nullptr, &b.memory), "buffer memory") ||
+            !Good(vkBindBufferMemory(device, b.buffer, b.memory, 0), "buffer bind") ||
+            !Good(vkMapMemory(device, b.memory, 0, VK_WHOLE_SIZE, 0, &b.mapped), "buffer map")) return false;
+        b.capacity = capacity;
+        return true;
     }
     Buffer *Acquire(std::vector<Buffer> &list, size_t &at, VkDeviceSize bytes, VkBufferUsageFlags usage)
     {
@@ -239,8 +355,10 @@ class Vulkan final : public Gpu::Backend
     }
     bool MakeImage(Image &out, int w, int h, VkFormat format, VkImageUsageFlags usage,
                    VkImageAspectFlags aspect, unsigned layers = 1, unsigned levels = 1, bool array = false,
-                   unsigned volume_depth = 0)
+                   unsigned volume_depth = 0, bool optional = false)
     {
+        auto check = [&](VkResult result, const char *operation)
+        { return optional ? result == VK_SUCCESS : Good(result, operation); };
         VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         info.imageType = volume_depth ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
         info.format = format;
@@ -250,18 +368,18 @@ class Vulkan final : public Gpu::Backend
         info.samples = VK_SAMPLE_COUNT_1_BIT;
         info.tiling = VK_IMAGE_TILING_OPTIMAL;
         info.usage = usage;
-        if (!Good(vkCreateImage(device, &info, nullptr, &out.image), "image"))
+        if (!check(vkCreateImage(device, &info, nullptr, &out.image), "image"))
             return false;
         VkMemoryRequirements needs;
         vkGetImageMemoryRequirements(device, out.image, &needs);
         unsigned type = Memory(needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (type == ~0u)
-            return false;
+            return check(VK_ERROR_FEATURE_NOT_PRESENT, "device-local image memory");
         VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         allocation.allocationSize = needs.size;
         allocation.memoryTypeIndex = type;
-        if (!Good(vkAllocateMemory(device, &allocation, nullptr, &out.memory), "image memory") ||
-            !Good(vkBindImageMemory(device, out.image, out.memory, 0), "image bind"))
+        if (!check(vkAllocateMemory(device, &allocation, nullptr, &out.memory), "image memory") ||
+            !check(vkBindImageMemory(device, out.image, out.memory, 0), "image bind"))
             return false;
         VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         view.image = out.image;
@@ -270,7 +388,7 @@ class Vulkan final : public Gpu::Backend
                                      : VK_IMAGE_VIEW_TYPE_2D;
         view.format = format;
         view.subresourceRange = {aspect, 0, levels, 0, layers};
-        return Good(vkCreateImageView(device, &view, nullptr, &out.view), "image view");
+        return check(vkCreateImageView(device, &view, nullptr, &out.view), "image view");
     }
     void Barrier(const Image &i, VkImageLayout old, VkImageLayout next, VkImageAspectFlags aspect,
                  unsigned layers = 1, unsigned levels = 1)
@@ -408,10 +526,12 @@ class Vulkan final : public Gpu::Backend
         for (int y = 0; y < height; ++y)
             for (int x = 0; x < width; ++x)
             {
-                unsigned value =
-                    unsigned(std::clamp(values[size_t(y) * width + x], 0.0f, 1.0f) * double(mask) + 0.5);
+                const auto offset = size_t(y) * width + x;
+                unsigned value = depth_format == VK_FORMAT_D24_UNORM_S8_UINT ?
+                    Depth::From24(static_cast<const uint32_t *>(depth_pixels.mapped)[offset], mask) :
+                    unsigned(std::clamp(values[offset], 0.0f, 1.0f) * double(mask) + 0.5);
                 if (depth.stencil_bits)
-                    value |= unsigned(stencil[size_t(y) * width + x]) << zb;
+                    value |= unsigned(stencil[offset]) << zb;
                 memcpy(depth.bits + y * depth.pitch + x * bytes, &value, bytes);
             }
         depth_dirty = false;
@@ -434,6 +554,9 @@ class Vulkan final : public Gpu::Backend
         std::swap(color_initialized, spare.initialized);
         std::swap(dirty, spare.dirty);
         std::swap(staging_current, spare.staging_current);
+#ifdef __ANDROID__
+        std::swap(color_revision, spare.revision);
+#endif
     }
     bool SelectColor(const Gpu::Surface &surface)
     {
@@ -464,6 +587,10 @@ class Vulkan final : public Gpu::Backend
         SwapColor();
         Wait();
         DropSpare();
+#ifdef __ANDROID__
+        for (auto &image : snapshots) Drop(image);
+        snapshot_bytes = 0;
+#endif
         if (framebuffer)
             vkDestroyFramebuffer(device, framebuffer, nullptr);
         framebuffer = VK_NULL_HANDLE;
@@ -499,7 +626,7 @@ class Vulkan final : public Gpu::Backend
     bool MakeTarget(int w, int h)
     {
         DropTarget();
-        if (!MakeImage(depth_image, w, h, VK_FORMAT_D32_SFLOAT_S8_UINT,
+        if (!MakeImage(depth_image, w, h, depth_format,
                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                            VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                        VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT) ||
@@ -513,21 +640,43 @@ class Vulkan final : public Gpu::Backend
     }
     void RenderPass()
     {
+#ifdef __ANDROID__
+        // Also covers pass restarts after copies, uploads and snapshots.
+        draw_cache.Reset();
+#endif
         VkRenderPassBeginInfo render{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         render.renderPass = pass;
         render.framebuffer = framebuffer;
         render.renderArea.extent = {unsigned(width), unsigned(height)};
         vkCmdBeginRenderPass(command, &render, VK_SUBPASS_CONTENTS_INLINE);
     }
-    bool StartCommand()
+    void BindDraw(const DrawBindings &bindings, VkBuffer vertices)
     {
-        if (!Wait() || !Good(vkResetCommandBuffer(command, 0), "command reset") ||
-            !Good(vkResetFences(device, 1, &fence), "fence reset"))
+#ifdef __ANDROID__
+        if (!reuse_bindings) draw_cache.Reset();
+        draw_cache.Bind(command, layout, vertices, bindings);
+#else
+        bindings.Bind(command, layout, vertices);
+#endif
+    }
+    void BindIndex(VkBuffer index, VkIndexType type)
+    {
+#ifdef __ANDROID__
+        draw_cache.Index(command, index, type);
+#else
+        vkCmdBindIndexBuffer(command, index, 0, type);
+#endif
+    }
+    bool BeginBuffer(VkCommandBuffer buffer, VkFence done)
+    {
+        if (!Good(vkResetCommandBuffer(buffer, 0), "command reset") ||
+            !Good(vkResetFences(device, 1, &done), "fence reset"))
             return false;
         VkCommandBufferBeginInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        return Good(vkBeginCommandBuffer(command, &info), "command begin");
+        return Good(vkBeginCommandBuffer(buffer, &info), "command begin");
     }
+    bool StartCommand() { return Wait() && BeginBuffer(command, fence); }
     static VkCompareOp Compare(unsigned op)
     {
         return op >= 1 && op <= 8 ? VkCompareOp(op - 1) : VK_COMPARE_OP_ALWAYS;
@@ -593,7 +742,8 @@ class Vulkan final : public Gpu::Backend
         std::string source, error;
         std::vector<unsigned> words;
         VkShaderModule module = VK_NULL_HANDLE;
-        if (Program::Translate(shader.tokens, shader.count, pixel, wbuffer, source, error, flat) &&
+        if (Program::Translate(shader.tokens, shader.count, pixel, wbuffer, source, error, flat,
+                               !features.shaderClipDistance) &&
             Program::Compile(source, pixel, words, error))
         {
             VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -607,7 +757,8 @@ class Vulkan final : public Gpu::Backend
         programs.emplace(std::move(key), std::make_pair(module, id));
         return module;
     }
-    VkPipeline Pipeline(VkPrimitiveTopology topology, const Gpu::State &state, bool glide = false, bool packed = false)
+    VkPipeline Pipeline(VkPrimitiveTopology topology, const Gpu::State &state, bool glide = false,
+                        bool packed = false, [[maybe_unused]] const Gpu::Draw *raw = nullptr)
     {
         std::array<unsigned, 29 + FixedConstants> key = {unsigned(topology), unsigned(has_depth)};
         key[24] = glide;
@@ -615,6 +766,17 @@ class Vulkan final : public Gpu::Backend
         key[27] = flat;
         key[28 + FixedConstants] = packed;
         VkShaderModule vs = glide ? glide_vertex : packed ? clip_vertex : flat ? flat_vertex : vertex;
+#ifdef __ANDROID__
+        if (raw)
+        {
+            // The direct fixed-function path never binds guest shader tokens.
+            // Reuse their otherwise empty key slots for the input layout.
+            key[28 + FixedConstants] = 2;
+            key[25] = raw->fvf;
+            key[26] = raw->stride;
+            vs = raw_vertex;
+        }
+#endif
         VkShaderModule ps = glide                  ? glide_fragment
                             : state.render[7] == 2 ? (flat ? flat_w_fragment : w_fragment)
                                                    : (flat ? flat_fragment : fragment);
@@ -626,8 +788,19 @@ class Vulkan final : public Gpu::Backend
             return VK_NULL_HANDLE;
         constexpr unsigned states[] = {7,  8,  14, 19, 20, 22,  23,  27,  47,  52,  53,
                                        54, 55, 56, 58, 59, 168, 171, 206, 207, 208, 209};
-        for (unsigned i = 0; i < 22; ++i)
-            key[i + 2] = state.render[states[i]];
+        for (unsigned i = 0; i < std::size(states); ++i)
+        {
+            const auto id = states[i];
+            auto value = state.render[id];
+#ifdef __ANDROID__
+            // Like Metal, opaque draws share a pipeline even if a game sets
+            // new blend factors. Only bias enable is static, bias is dynamic.
+            if (!state.render[27] && (id == 19 || id == 20 || id == 171 || (id >= 206 && id <= 209)))
+                value = 0;
+            if (id == 47) value = value != 0;
+#endif
+            key[i + 2] = value;
+        }
         auto *fixed = key.data() + 28;
         const bool specialize = !glide && !state.pixel_shader.tokens;
         if (specialize)
@@ -695,6 +868,10 @@ class Vulkan final : public Gpu::Backend
         input.vertexBindingDescriptionCount = 1;
         input.pVertexBindingDescriptions = &binding;
         input.vertexAttributeDescriptionCount = packed ? 5 : programmable_vertex ? 16 : 14;
+#ifdef __ANDROID__
+        if (raw && !Raw::Layout(*raw, binding, attrs, input.vertexAttributeDescriptionCount))
+            return VK_NULL_HANDLE;
+#endif
         input.pVertexAttributeDescriptions = attrs;
         VkPipelineInputAssemblyStateCreateInfo assembly{
             VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
@@ -768,7 +945,15 @@ class Vulkan final : public Gpu::Backend
         info.layout = layout;
         info.renderPass = pass;
         VkPipeline result = VK_NULL_HANDLE;
-        if (!Good(vkCreateGraphicsPipelines(device, pipeline_cache, 1, &info, nullptr, &result), "pipeline"))
+        const VkResult built = vkCreateGraphicsPipelines(device, pipeline_cache, 1, &info, nullptr, &result);
+#ifdef __ANDROID__
+        if (raw && built != VK_SUCCESS)
+        {
+            raw_enabled = false;
+            return VK_NULL_HANDLE;
+        }
+#endif
+        if (!Good(built, "pipeline"))
             return VK_NULL_HANDLE;
         pipelines.emplace(key, result);
         ++pipeline_count;
@@ -816,6 +1001,26 @@ class Vulkan final : public Gpu::Backend
         samplers.emplace(key, result);
         return result;
     }
+#ifdef __ANDROID__
+    bool NativeTextureSupported(const Gpu::Surface &s, VkFormat format, unsigned layers, unsigned levels)
+    {
+        if (format == VK_FORMAT_UNDEFINED ||
+            (format != VK_FORMAT_B8G8R8A8_UNORM && (!native_bc || !features.textureCompressionBC)))
+            return false;
+        VkFormatProperties formats{};
+        vkGetPhysicalDeviceFormatProperties(physical, format, &formats);
+        const auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if ((formats.optimalTilingFeatures & required) != required)
+            return false;
+        VkImageFormatProperties limits{};
+        return vkGetPhysicalDeviceImageFormatProperties(physical, format,
+                    s.slices > 0 ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                    VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, 0, &limits) == VK_SUCCESS &&
+               unsigned(s.width) <= limits.maxExtent.width && unsigned(s.height) <= limits.maxExtent.height &&
+               unsigned(std::max(s.slices, 1)) <= limits.maxExtent.depth && levels <= limits.maxMipLevels &&
+               layers <= limits.maxArrayLayers && (limits.sampleCounts & VK_SAMPLE_COUNT_1_BIT);
+    }
+#endif
     CachedTexture *TextureImage(const Gpu::Surface &given)
     {
         RenderProfile::Scope profile(RenderProfile::GpuTextures);
@@ -847,30 +1052,77 @@ class Vulkan final : public Gpu::Backend
                      bool(entry->surface.faces) != bool(given.faces);
         if (!fresh && entry->current && entry->surface.generation == given.generation &&
             entry->surface.color_key == given.color_key && entry->surface.key_low == given.key_low &&
-            entry->surface.key_high == given.key_high)
+            entry->surface.key_high == given.key_high
+#ifdef __ANDROID__
+            && entry->surface.fourcc == given.fourcc && entry->surface.bit_count == given.bit_count &&
+            entry->surface.r_mask == given.r_mask && entry->surface.g_mask == given.g_mask &&
+            entry->surface.b_mask == given.b_mask && entry->surface.a_mask == given.a_mask &&
+            entry->surface.bump == given.bump && entry->surface.bump_luminance == given.bump_luminance &&
+            entry->surface.indexed == given.indexed && entry->surface.palette == given.palette &&
+            entry->surface.palette_alpha == given.palette_alpha && entry->surface.pitch == given.pitch &&
+            Upload::SameInputs(entry->inputs, given)
+#endif
+            )
+        {
+#ifdef __ANDROID__
+            ++texture_hits;
+#endif
             return entry;
-        std::vector<std::vector<unsigned char>> decoded(layers * levels);
-        for (unsigned layer = 0; layer < layers; ++layer)
-            for (unsigned level = 0; level < levels; ++level)
-            {
-                Gpu::Surface source = given.faces ? given.faces[layer] : given;
-                if (source.level_count + 1 < levels)
-                    return nullptr;
-                if (level)
+        }
+        VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+        bool native = false;
+#ifdef __ANDROID__
+        std::vector<Upload::Region> regions;
+        const VkFormat candidate = Upload::Format(given);
+        if (native_textures && NativeTextureSupported(given, candidate, layers, levels) &&
+            Upload::MakePlan(given, candidate, layers, levels, regions))
+        {
+            format = candidate;
+            native = true;
+        }
+#endif
+        std::vector<std::vector<unsigned char>> decoded;
+        auto decode = [&]() {
+            decoded.resize(layers * levels);
+            for (unsigned layer = 0; layer < layers; ++layer)
+                for (unsigned level = 0; level < levels; ++level)
                 {
-                    const auto &l = source.levels[level - 1];
-                    source.bits = l.bits;
-                    source.width = l.width;
-                    source.height = l.height;
-                    source.pitch = l.pitch;
-                    source.slices = l.slices;
+                    Gpu::Surface source = given.faces ? given.faces[layer] : given;
+                    if (source.level_count + 1 < levels)
+                        return false;
+                    if (level)
+                    {
+                        const auto &l = source.levels[level - 1];
+                        source.bits = l.bits;
+                        source.width = l.width;
+                        source.height = l.height;
+                        source.pitch = l.pitch;
+                        source.slices = l.slices;
+                    }
+                    if (source.width != std::max(given.width >> level, 1) ||
+                        source.height != std::max(given.height >> level, 1) ||
+                        (volume && source.slices != std::max(given.slices >> level, 1)) ||
+                        !Texture::DecodeVolume(source, decoded[layer * levels + level]))
+                        return false;
                 }
-                if (source.width != std::max(given.width >> level, 1) ||
-                    source.height != std::max(given.height >> level, 1) ||
-                    (volume && source.slices != std::max(given.slices >> level, 1)) ||
-                    !Texture::DecodeVolume(source, decoded[layer * levels + level]))
-                    return nullptr;
-            }
+            return true;
+        };
+        if (!native && !decode()) return nullptr;
+        const auto usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+#ifdef __ANDROID__
+        const bool geometry_changed = fresh;
+        fresh |= entry->format != format;
+        Image native_image;
+        if (fresh && native && !MakeImage(native_image, given.width, given.height, format, usage,
+                    VK_IMAGE_ASPECT_COLOR_BIT, layers, levels, true, volume ? unsigned(given.slices) : 0, true))
+        {
+            Drop(native_image);
+            native = false;
+            format = VK_FORMAT_R8G8B8A8_UNORM;
+            fresh = geometry_changed || entry->format != format;
+            if (!decode()) return nullptr;
+        }
+#endif
         if (fresh)
         {
             if (entry->image.image)
@@ -878,12 +1130,17 @@ class Vulkan final : public Gpu::Backend
                 retired.push_back(entry->image);
                 entry->image = {};
             }
-            if (!MakeImage(entry->image, given.width, given.height, VK_FORMAT_R8G8B8A8_UNORM,
-                           VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+#ifdef __ANDROID__
+            if (native)
+                entry->image = native_image;
+            else
+#endif
+            if (!MakeImage(entry->image, given.width, given.height, format, usage,
                            VK_IMAGE_ASPECT_COLOR_BIT, layers, levels, true,
                            volume ? unsigned(given.slices) : 0))
                 return nullptr;
         }
+        EmitTriangles();
         vkCmdEndRenderPass(command);
         Barrier(entry->image, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, layers, levels);
@@ -899,15 +1156,27 @@ class Vulkan final : public Gpu::Backend
                     source.height = l.height;
                     source.pitch = l.pitch;
                 }
-                const auto &converted = decoded[layer * levels + level];
+                const unsigned index = layer * levels + level;
+                size_t bytes;
+#ifdef __ANDROID__
+                if (native)
+                    bytes = regions[index].Bytes();
+                else
+#endif
+                    bytes = decoded[index].size();
                 Buffer *buffer =
-                    Acquire(uploads, upload_at, converted.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+                    Acquire(uploads, upload_at, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
                 if (!buffer)
                 {
                     RenderPass();
                     return nullptr;
                 }
-                memcpy(buffer->mapped, converted.data(), converted.size());
+#ifdef __ANDROID__
+                if (native)
+                    Upload::Copy(regions[index], buffer->mapped);
+                else
+#endif
+                    memcpy(buffer->mapped, decoded[index].data(), bytes);
                 VkBufferImageCopy copy = {};
                 copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, layer, 1};
                 copy.imageExtent = {unsigned(source.width), unsigned(source.height),
@@ -921,9 +1190,97 @@ class Vulkan final : public Gpu::Backend
         entry->surface = given;
         entry->current = true;
         ++texture_uploads;
+#ifdef __ANDROID__
+        entry->format = format;
+        Track(*entry, given);
+        if (!native) ++decoded_uploads;
+        else if (format == VK_FORMAT_B8G8R8A8_UNORM) ++native_bgra_uploads;
+        else ++native_bc_uploads;
+#endif
         return entry;
     }
-    VkDescriptorSet BindTextures(const Gpu::State &state, const GlideUniforms *glide = nullptr)
+#ifdef __ANDROID__
+    VkImageView SampleView(Image &image, bool alpha)
+    {
+        auto &view = image.arrays[alpha];
+        if (view) return view;
+        VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        info.image = image.image;
+        info.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        info.format = VK_FORMAT_R8G8B8A8_UNORM;
+        info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (!alpha) info.components.a = VK_COMPONENT_SWIZZLE_ONE;
+        VkImageView made = VK_NULL_HANDLE;
+        if (vkCreateImageView(device, &info, nullptr, &made) != VK_SUCCESS) return VK_NULL_HANDLE;
+        return view = made;
+    }
+    // When A is used to draw B, A can be sampled in place. When drawing
+    // back into A, take an ordered GPU snapshot at SetTexture, preserving
+    // the binding even if a later draw in the pass changes A again.
+    VkImageView SampleTarget(unsigned stage, const Gpu::Surface &s, bool self)
+    {
+        if (!sample_targets || !active || !recording || !Texture::PlainBGRA(s) ||
+            s.level_count || s.faces || s.slices || s.depth ||
+            s.width != width || s.height != height || target.bits == spare.surface.bits)
+            return VK_NULL_HANDLE;
+        const auto &src = self ? target : spare.surface;
+        if (!Texture::PlainBGRA(src) || s.bits != src.bits || src.pitch != s.pitch ||
+            src.a_mask != s.a_mask || src.owner != s.owner || src.handle != s.handle ||
+            src.generation != s.generation) return VK_NULL_HANDLE;
+        if (!self) {
+            if (!spare.initialized || spare.invalid) return VK_NULL_HANDLE;
+            return SampleView(spare.image, s.a_mask != 0);
+        }
+        if (!color_initialized || color_invalid) return VK_NULL_HANDLE;
+        auto &copy = snapshots[stage];
+        const bool fresh = !copy.image;
+        if (fresh) {
+            const size_t bytes = size_t(width) * height * 4;
+            if (snapshot_bytes + bytes > (64u << 20)) return VK_NULL_HANDLE;
+            if (!MakeImage(copy, width, height, VK_FORMAT_R8G8B8A8_UNORM,
+                           VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                           VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, false, 0, true)) {
+                Drop(copy);
+                return VK_NULL_HANDLE;
+            }
+            snapshot_bytes += bytes;
+        }
+        const auto view = SampleView(copy, s.a_mask != 0);
+        if (!view) {
+            if (fresh) {
+                Drop(copy);
+                snapshot_bytes -= size_t(width) * height * 4;
+            }
+            return VK_NULL_HANDLE;
+        }
+        EmitTriangles();
+        vkCmdEndRenderPass(command);
+        Barrier(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_IMAGE_ASPECT_COLOR_BIT);
+        Barrier(copy, fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
+        VkImageCopy region{};
+        region.srcSubresource = region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.extent = {unsigned(width), unsigned(height), 1};
+        vkCmdCopyImage(command, color.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                       copy.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        Barrier(copy, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                VK_IMAGE_ASPECT_COLOR_BIT);
+        Barrier(color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                VK_IMAGE_ASPECT_COLOR_BIT);
+        RenderPass();
+        return view;
+    }
+    void RestoreSpare()
+    {
+        if (!spare_sampled) return;
+        Barrier(spare.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                VK_IMAGE_ASPECT_COLOR_BIT);
+        spare_sampled = false;
+    }
+#endif
+    VkDescriptorSet BindTextures(const Gpu::State &state, const GlideUniforms *glide = nullptr,
+                                 const void *vertex_data = nullptr, size_t vertex_bytes = 0)
     {
         RenderProfile::Scope profile(RenderProfile::GpuBindings);
         static unsigned white = 0xffffffff;
@@ -964,10 +1321,26 @@ class Vulkan final : public Gpu::Backend
             Gpu::Surface source = textured[i] ? bound[i] : blank;
             source.color_key = source.color_key && state.render[41];
             const bool volume = source.slices > 0;
-            CachedTexture *texture = volume || !textured[i] ? white_texture : TextureImage(source);
-            if (!texture)
-                return VK_NULL_HANDLE;
-            images[i] = {Sampler(state, i), texture->image.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkImageView view = VK_NULL_HANDLE;
+#ifdef __ANDROID__
+            if (textured[i] && target_views[i]) {
+                view = target_views[i];
+                if (source.bits != target.bits && !spare_sampled) {
+                    EmitTriangles();
+                    vkCmdEndRenderPass(command);
+                    Barrier(spare.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
+                    RenderPass();
+                    spare_sampled = true;
+                }
+            }
+#endif
+            if (!view) {
+                CachedTexture *texture = volume || !textured[i] ? white_texture : TextureImage(source);
+                if (!texture) return VK_NULL_HANDLE;
+                view = texture->image.view;
+            }
+            images[i] = {Sampler(state, i), view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
             if (!images[i].sampler)
                 return VK_NULL_HANDLE;
             CachedTexture *volume_texture = volume ? TextureImage(source) : white_volume;
@@ -1009,7 +1382,7 @@ class Vulkan final : public Gpu::Backend
         std::string key;
         auto append = [&](const void *data, size_t size)
         { key.append(static_cast<const char *>(data), size); };
-        const unsigned kind[] = {unsigned(glide != nullptr), unsigned(state.vertex_shader.tokens != nullptr),
+        const unsigned kind[] = {unsigned(glide != nullptr), vertex_data ? 2u : unsigned(state.vertex_shader.tokens != nullptr),
                                  unsigned(state.pixel_shader.tokens != nullptr)};
         append(kind, sizeof kind);
         for (unsigned i = 0; i < 8; ++i)
@@ -1019,6 +1392,7 @@ class Vulkan final : public Gpu::Backend
             append(&volumes[i].imageView, sizeof volumes[i].imageView);
         }
         append(glide ? static_cast<const void *>(glide) : &u, uniform_size);
+        if (vertex_data) append(vertex_data, vertex_bytes);
         if (!glide && state.vertex_shader.tokens)
         {
             append(state.vs_constants, sizeof state.vs_constants);
@@ -1068,6 +1442,20 @@ class Vulkan final : public Gpu::Backend
         writes[2].descriptorCount = 8;
         writes[2].pImageInfo = volumes;
         vkUpdateDescriptorSets(device, 3, writes, 0, nullptr);
+        if (vertex_data)
+        {
+            Buffer *storage = Acquire(uploads, upload_at, vertex_bytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+            if (!storage) return VK_NULL_HANDLE;
+            memcpy(storage->mapped, vertex_data, vertex_bytes);
+            VkDescriptorBufferInfo info{storage->buffer, 0, vertex_bytes};
+            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            write.dstSet = set;
+            write.dstBinding = 2;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            write.descriptorCount = 1;
+            write.pBufferInfo = &info;
+            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+        }
         if (!glide && (state.vertex_shader.tokens || state.pixel_shader.tokens))
         {
             for (unsigned stage = 0; stage < 2; ++stage)
@@ -1109,15 +1497,44 @@ class Vulkan final : public Gpu::Backend
     }
 
   public:
+#ifdef __ANDROID__
+    void SavePipelines()
+    {
+        if (!pipeline_cache || failed) return;
+        auto &cache = WarmCache();
+        size_t bytes = 0;
+        if (vkGetPipelineCacheData(device, pipeline_cache, &bytes, nullptr) != VK_SUCCESS ||
+            bytes <= 32 || bytes > (16u << 20)) return;
+        std::vector<unsigned char> data(bytes);
+        if (vkGetPipelineCacheData(device, pipeline_cache, &bytes, data.data()) != VK_SUCCESS) return;
+        data.resize(bytes);
+        cache.data.swap(data);
+        cache.vendor = properties.vendorID;
+        cache.device = properties.deviceID;
+        memcpy(cache.uuid, properties.pipelineCacheUUID, sizeof cache.uuid);
+        if (getenv("NEO98_GPU_STATS")) fprintf(stderr, "VULKAN warm cache saved=%zu\n", bytes);
+    }
+#endif
     ~Vulkan() override
     {
+#ifdef __ANDROID__
+        // Submission uses only Vulkan allocations. Do not write the last
+        // cached pictures to guest addresses that might have been freed.
+        target = depth = spare.surface = {};
+        for (auto &s : bound) s = {};
+        dirty = depth_dirty = spare.dirty = false;
+#endif
         if (device)
         {
             Wait();
+#ifdef __ANDROID__
+            android.reset();
+#else
             desktop.reset();
             buffers.reset();
             Drop(indexed_image);
             Drop(indexed_upload);
+#endif
             DropTarget();
             for (auto &t : textures)
                 Drop(t->image);
@@ -1145,6 +1562,9 @@ class Vulkan final : public Gpu::Backend
             if (descriptors)
                 vkDestroyDescriptorSetLayout(device, descriptors, nullptr);
             if (clip_vertex) vkDestroyShaderModule(device, clip_vertex, nullptr);
+#ifdef __ANDROID__
+            if (raw_vertex) vkDestroyShaderModule(device, raw_vertex, nullptr);
+#endif
             if (vertex)
                 vkDestroyShaderModule(device, vertex, nullptr);
             if (fragment)
@@ -1194,14 +1614,21 @@ class Vulkan final : public Gpu::Backend
         auto extension = [&](const char *name) { return std::any_of(available.begin(), available.end(),
             [&](auto &e) { return !strcmp(e.extensionName, name); }); };
         std::vector<const char *> extensions;
-        if (extension(VK_KHR_SURFACE_EXTENSION_NAME) && extension(VK_KHR_XLIB_SURFACE_EXTENSION_NAME))
+#ifdef __ANDROID__
+        const char *platform_surface = VK_KHR_ANDROID_SURFACE_EXTENSION_NAME;
+#else
+        const char *platform_surface = VK_KHR_XLIB_SURFACE_EXTENSION_NAME;
+#endif
+        if (extension(VK_KHR_SURFACE_EXTENSION_NAME) && extension(platform_surface))
         {
-            extensions = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XLIB_SURFACE_EXTENSION_NAME};
+            extensions = {VK_KHR_SURFACE_EXTENSION_NAME, platform_surface};
             presentation_support = true;
         }
+#ifndef __ANDROID__
         buffer_support = std::all_of(std::begin(Presentation::Buffers::InstanceExtensions), std::end(Presentation::Buffers::InstanceExtensions), extension);
         if (buffer_support)
             extensions.insert(extensions.end(), std::begin(Presentation::Buffers::InstanceExtensions), std::end(Presentation::Buffers::InstanceExtensions));
+#endif
         const char *validation = "VK_LAYER_KHRONOS_validation";
         VkValidationFeatureEnableEXT synchronization =
             VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
@@ -1236,12 +1663,47 @@ class Vulkan final : public Gpu::Backend
         {
             VkPhysicalDeviceFeatures f;
             vkGetPhysicalDeviceFeatures(candidate, &f);
-            if (!f.shaderClipDistance)
-                continue;
+#ifndef __ANDROID__
+            if (!f.shaderClipDistance) continue;
             VkFormatProperties format;
-            vkGetPhysicalDeviceFormatProperties(candidate, VK_FORMAT_D32_SFLOAT_S8_UINT, &format);
+            vkGetPhysicalDeviceFormatProperties(candidate, depth_format, &format);
             if (!(format.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
                 continue;
+#else
+            // Android may expose only one of these combined depth/stencil
+            // formats. Check the actual attachment and copy usage together.
+            VkImageFormatProperties image_limits{};
+            const auto transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            const auto supports_depth = [&](VkFormat format) {
+                return vkGetPhysicalDeviceImageFormatProperties(candidate, format, VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_OPTIMAL, transfer | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                    0, &image_limits) == VK_SUCCESS;
+            };
+            depth_format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+            if (getenv("NEO98_VULKAN_D24") || !supports_depth(depth_format))
+            {
+                depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
+                if (!supports_depth(depth_format)) continue;
+            }
+            const auto depth_limit = std::min(image_limits.maxExtent.width, image_limits.maxExtent.height);
+            if (vkGetPhysicalDeviceImageFormatProperties(candidate, VK_FORMAT_R8G8B8A8_UNORM,
+                    VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                    transfer | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                    0, &image_limits) != VK_SUCCESS)
+                continue;
+            target_limit = std::min({4096u, depth_limit, image_limits.maxExtent.width, image_limits.maxExtent.height});
+            VkPhysicalDeviceMemoryProperties memory{};
+            vkGetPhysicalDeviceMemoryProperties(candidate, &memory);
+            bool coherent = false, local = false;
+            const auto host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            for (unsigned i = 0; i < memory.memoryTypeCount; ++i)
+            {
+                const auto flags = memory.memoryTypes[i].propertyFlags;
+                coherent |= (flags & host) == host;
+                local |= bool(flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            }
+            if (!coherent || !local) continue;
+#endif
             unsigned queues = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &queues, nullptr);
             std::vector<VkQueueFamilyProperties> families(queues);
@@ -1251,10 +1713,14 @@ class Vulkan final : public Gpu::Backend
                 {
                     physical = candidate;
                     family = i;
-                    features.shaderClipDistance = VK_TRUE;
+                    features.shaderClipDistance = f.shaderClipDistance;
                     features.fillModeNonSolid = f.fillModeNonSolid;
                     features.largePoints = f.largePoints;
                     features.samplerAnisotropy = f.samplerAnisotropy;
+#ifdef __ANDROID__
+                    if (getenv("NEO98_VULKAN_FRAGMENT_CLIP")) features.shaderClipDistance = VK_FALSE;
+                    features.textureCompressionBC = f.textureCompressionBC;
+#endif
                 }
             if (physical)
                 break;
@@ -1276,11 +1742,13 @@ class Vulkan final : public Gpu::Backend
         presentation_support &= extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         extensions.clear();
         if (presentation_support) extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+#ifndef __ANDROID__
         buffer_support &= std::all_of(std::begin(Presentation::Buffers::DeviceExtensions), std::end(Presentation::Buffers::DeviceExtensions), extension);
         foreign_support = buffer_support && extension(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
         if (buffer_support)
             extensions.insert(extensions.end(), std::begin(Presentation::Buffers::DeviceExtensions), std::end(Presentation::Buffers::DeviceExtensions));
         if (foreign_support) extensions.push_back(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+#endif
         di.enabledExtensionCount = unsigned(extensions.size());
         di.ppEnabledExtensionNames = extensions.data();
         if (!Good(vkCreateDevice(physical, &di, nullptr, &device), "device"))
@@ -1288,6 +1756,15 @@ class Vulkan final : public Gpu::Backend
         vkGetDeviceQueue(device, family, 0, &queue);
         vkGetPhysicalDeviceProperties(physical, &properties);
         snprintf(name, sizeof name, "Vulkan: %s", properties.deviceName);
+        cpu_clip_lists = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU &&
+                         strstr(properties.deviceName, "llvmpipe");
+#ifdef __ANDROID__
+        if (getenv("NEO98_VULKAN_CPU_CLIP_LISTS")) cpu_clip_lists = true;
+        if (getenv("NEO98_GPU_STATS"))
+            fprintf(stderr, "VULKAN clip=%s depth=%s cpu_clip_lists=%d\n",
+                    features.shaderClipDistance ? "hardware" : "fragment",
+                    depth_format == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8", int(cpu_clip_lists));
+#endif
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pi.queueFamilyIndex = family;
         pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -1303,42 +1780,74 @@ class Vulkan final : public Gpu::Backend
         if (!Good(vkCreateFence(device, &fi, nullptr, &fence), "fence"))
             return false;
         VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        if (!Good(vkCreatePipelineCache(device, &pci, nullptr, &pipeline_cache), "pipeline cache"))
+#ifdef __ANDROID__
+        const auto &cache = WarmCache();
+        if (!cache.data.empty() && cache.Matches(properties))
+        {
+            pci.initialDataSize = cache.data.size();
+            pci.pInitialData = cache.data.data();
+            if (vkCreatePipelineCache(device, &pci, nullptr, &pipeline_cache) != VK_SUCCESS)
+                pipeline_cache = VK_NULL_HANDLE;
+            else if (getenv("NEO98_GPU_STATS"))
+                fprintf(stderr, "VULKAN warm cache loaded=%zu\n", cache.data.size());
+            pci.initialDataSize = 0;
+            pci.pInitialData = nullptr;
+        }
+#endif
+        if (!pipeline_cache && !Good(vkCreatePipelineCache(device, &pci, nullptr, &pipeline_cache), "pipeline cache"))
             return false;
         VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        si.codeSize = sizeof Vulkan_clip_vert;
-        si.pCode = Vulkan_clip_vert;
+        auto code = [&](const auto &words) {
+            si.codeSize = sizeof words;
+            si.pCode = words;
+        };
+#ifdef __ANDROID__
+        // Clip distances are optional on Android. Select a matching pair
+        // for every draw path, including runtime-compiled D3D programs.
+#define N98_VK_CODE(stage) (features.shaderClipDistance ? code(Vulkan_##stage) : code(Vulkan_fragment_clip_##stage))
+#else
+#define N98_VK_CODE(stage) code(Vulkan_##stage)
+#endif
+        N98_VK_CODE(clip_vert);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &clip_vertex), "clip vertex shader")) return false;
-        si.codeSize = sizeof Vulkan_vert;
-        si.pCode = Vulkan_vert;
+#ifdef __ANDROID__
+        if (raw_enabled && properties.limits.maxUniformBufferRange >= sizeof(Raw::Uniforms))
+        {
+            for (const auto format : {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32G32B32_SFLOAT,
+                                      VK_FORMAT_R32G32B32A32_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM})
+            {
+                VkFormatProperties flags{};
+                vkGetPhysicalDeviceFormatProperties(physical, format, &flags);
+                if (!(flags.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) raw_enabled = false;
+            }
+            N98_VK_CODE(android_vertex);
+            if (raw_enabled && vkCreateShaderModule(device, &si, nullptr, &raw_vertex) != VK_SUCCESS)
+                raw_vertex = VK_NULL_HANDLE;
+        }
+#endif
+        N98_VK_CODE(vert);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &vertex), "vertex shader"))
             return false;
-        si.codeSize = sizeof Vulkan_frag;
-        si.pCode = Vulkan_frag;
+        N98_VK_CODE(frag);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &fragment), "fragment shader"))
             return false;
-        si.codeSize = sizeof Vulkan_w_frag;
-        si.pCode = Vulkan_w_frag;
+        N98_VK_CODE(w_frag);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &w_fragment), "W-buffer shader"))
             return false;
-        si.codeSize = sizeof Vulkan_flat_vert;
-        si.pCode = Vulkan_flat_vert;
+        N98_VK_CODE(flat_vert);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &flat_vertex), "flat vertex shader"))
             return false;
-        si.codeSize = sizeof Vulkan_flat_frag;
-        si.pCode = Vulkan_flat_frag;
+        N98_VK_CODE(flat_frag);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &flat_fragment), "flat fragment shader"))
             return false;
-        si.codeSize = sizeof Vulkan_flat_w_frag;
-        si.pCode = Vulkan_flat_w_frag;
+        N98_VK_CODE(flat_w_frag);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &flat_w_fragment), "flat W-buffer shader"))
             return false;
-        si.codeSize = sizeof Vulkan_glide_vert;
-        si.pCode = Vulkan_glide_vert;
+        N98_VK_CODE(glide_vert);
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &glide_vertex), "Glide vertex shader"))
             return false;
-        si.codeSize = sizeof Vulkan_glide_frag;
-        si.pCode = Vulkan_glide_frag;
+        N98_VK_CODE(glide_frag);
+#undef N98_VK_CODE
         if (!Good(vkCreateShaderModule(device, &si, nullptr, &glide_fragment), "Glide fragment shader"))
             return false;
         VkDescriptorSetLayoutBinding bindings[] = {
@@ -1374,7 +1883,7 @@ class Vulkan final : public Gpu::Backend
         }
         attachments[0].format = VK_FORMAT_R8G8B8A8_UNORM;
         attachments[0].initialLayout = attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        attachments[1].format = VK_FORMAT_D32_SFLOAT_S8_UINT;
+        attachments[1].format = depth_format;
         attachments[1].initialLayout = attachments[1].finalLayout =
             VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         attachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -1423,7 +1932,11 @@ class Vulkan final : public Gpu::Backend
     unsigned ViewportLimit() const override
     {
         const auto &l = properties.limits;
-        return std::min({4096u, l.maxImageDimension2D, l.maxFramebufferWidth, l.maxFramebufferHeight,
+        return std::min({4096u,
+#ifdef __ANDROID__
+                         target_limit,
+#endif
+                         l.maxImageDimension2D, l.maxFramebufferWidth, l.maxFramebufferHeight,
                          l.maxViewportDimensions[0], l.maxViewportDimensions[1]});
     }
   private:
@@ -1440,7 +1953,7 @@ class Vulkan final : public Gpu::Backend
     bool Begin(const Gpu::Surface &surface, const Gpu::Surface *z) override
     {
         if (active || failed || !surface.bits || surface.width <= 0 || surface.height <= 0 ||
-            surface.width > 4096 || surface.height > 4096 ||
+            unsigned(surface.width) > ViewportLimit() || unsigned(surface.height) > ViewportLimit() ||
             (surface.bit_count != 16 && surface.bit_count != 24 && surface.bit_count != 32) ||
             surface.pitch < surface.width * int((surface.bit_count + 7) / 8) || !surface.r_mask ||
             !surface.g_mask || !surface.b_mask)
@@ -1504,8 +2017,13 @@ class Vulkan final : public Gpu::Backend
                     unsigned value = 0;
                     if (memory_depth)
                         memcpy(&value, z->bits + y * z->pitch + x * bytes, bytes);
-                    depth_values[size_t(y) * width + x] = memory_depth ? float(double(value & mask) / double(mask)) : 1;
-                    stencil[size_t(y) * width + x] =
+                    const auto offset = size_t(y) * width + x;
+                    if (depth_format == VK_FORMAT_D24_UNORM_S8_UINT)
+                        static_cast<uint32_t *>(depth_pixels.mapped)[offset] =
+                            memory_depth ? Depth::To24(value, mask) : Depth::Max24;
+                    else
+                        depth_values[offset] = memory_depth ? float(double(value & mask) / double(mask)) : 1;
+                    stencil[offset] =
                         memory_depth && z->stencil_bits ? static_cast<unsigned char>(value >> zb) : 0;
                 }
         if (!StartCommand() || !Good(vkResetDescriptorPool(device, descriptor_pool, 0), "descriptor reset"))
@@ -1551,6 +2069,9 @@ class Vulkan final : public Gpu::Backend
         color_initialized = true;
         color_invalid = depth_invalid = false;
         recording = active = true;
+#ifdef __ANDROID__
+        color_revision = ++next_revision;
+#endif
         return true;
     }
     void Clear(unsigned flags, unsigned c, float z, unsigned stencil, const int *rects, unsigned count,
@@ -1559,6 +2080,7 @@ class Vulkan final : public Gpu::Backend
         if (!active)
             return;
         VkClearAttachment attachments[2] = {};
+        EmitTriangles();
         unsigned n = 0;
         if (flags & 1)
         {
@@ -1609,6 +2131,18 @@ class Vulkan final : public Gpu::Backend
             for (unsigned level = 0; level < std::min(image.level_count, Gpu::Surface::MaxLevels); ++level)
                 inspect(image.levels[level].bits);
         }
+#ifdef __ANDROID__
+        if (stage >= 8) return;
+        target_views[stage] = VK_NULL_HANDLE;
+        if (s && (read_target || read_spare)) {
+            target_views[stage] = SampleTarget(stage, *s, read_target);
+            if (target_views[stage]) {
+                bound[stage] = *s;
+                textured[stage] = true;
+                return;
+            }
+        }
+#endif
         if (read_target || read_spare)
         {
             const auto saved_target = target, saved_depth = depth;
@@ -1627,6 +2161,57 @@ class Vulkan final : public Gpu::Backend
                 bound[stage] = *s;
         }
     }
+#ifdef __ANDROID__
+    // Large, regular FVF streams stay in the guest's compact format. The
+    // shader performs the same viewport mapping and transform/lighting as
+    // Fixed::Convert. Never upload the whole stream for a bounded sub-draw.
+    bool DrawRaw(const Gpu::Draw &draw, const Gpu::State &state, const Gpu::VertexLayout &f,
+                 VkPrimitiveTopology topology, unsigned count)
+    {
+        if (!raw_enabled || !raw_vertex || count <= TriangleBatch::Small || f.clip_space ||
+            (cpu_clip_lists && topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) ||
+            state.render[9] == 1 || state.vertex_shader.tokens || state.pixel_shader.tokens ||
+            draw.shader_inputs || draw.vertex_count > 1000000 || draw.stride > 256 || (draw.stride & 3))
+            return false;
+        unsigned first = draw.first_vertex, length = count, minimum = 0;
+        if (draw.indices)
+        {
+            const auto mm = std::minmax_element(draw.indices, draw.indices + count);
+            minimum = *mm.first;
+            if (uint64_t(draw.base_vertex) + *mm.second >= draw.vertex_count) return false;
+            first = draw.base_vertex + minimum;
+            length = unsigned(*mm.second) - minimum + 1;
+            if (length > 4 * count) return false; // sparse: the remapping path transfers less
+        }
+        auto pipeline = Pipeline(topology, state, false, false, &draw);
+        if (!pipeline) return false;
+        Raw::Uniforms data{};
+        Raw::Fill(data, draw, state, width, height,
+                  features.largePoints ? properties.limits.pointSizeRange[0] : 1.f,
+                  features.largePoints ? properties.limits.pointSizeRange[1] : 1.f);
+        auto set = BindTextures(state, nullptr, &data, sizeof data);
+        if (!set) return false;
+        EmitTriangles();
+        const auto bytes = size_t(length) * draw.stride;
+        auto *vbo = Acquire(draws, draw_at, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        if (!vbo) return false;
+        memcpy(vbo->mapped, draw.vertices + size_t(first) * draw.stride, bytes);
+        BindDraw(DrawBindings(pipeline, set, state, width, height), vbo->buffer);
+        if (draw.indices)
+        {
+            auto *ibo = Acquire(draws, draw_at, count * 2, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+            if (!ibo) return false;
+            memcpy(ibo->mapped, draw.indices, count * 2);
+            BindIndex(ibo->buffer, VK_INDEX_TYPE_UINT16);
+            vkCmdDrawIndexed(command, count, 1, 0, -int(minimum), 0);
+        }
+        else vkCmdDraw(command, count, 1, 0, 0);
+        ++draw_count;
+        if (f.transformed) ++direct_screen;
+        else ++direct_tnl;
+        return true;
+    }
+#endif
     void Draw(const Gpu::Draw &draw, const Gpu::State &state) override
     {
         RenderProfile::Scope profile(RenderProfile::GpuDraw);
@@ -1684,6 +2269,9 @@ class Vulkan final : public Gpu::Backend
         default:
             return;
         }
+#ifdef __ANDROID__
+        if (DrawRaw(draw, state, f, topology, count) || failed) return;
+#endif
         const bool packed = draw.fvf == (0x4002 | 0x40 | 0x80 | 0x200 | (2u << 16) | (2u << 18)) &&
                             draw.stride == 56 && draw.vertex_count <= 1000000 && draw.vertex_count <= count * 4 &&
                             !programmable_vertex && !state.pixel_shader.tokens && state.render[9] != 1 &&
@@ -1814,6 +2402,22 @@ class Vulkan final : public Gpu::Backend
             return;
         RenderVertices(topology, state, indexed);
     }
+    void EmitTriangles()
+    {
+#ifdef __ANDROID__
+        if (!batch_bindings) return;
+        const auto bytes = triangles.vertices.size() * sizeof(Vertex);
+        auto *vbo = Acquire(draws, draw_at, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        if (vbo)
+        {
+            memcpy(vbo->mapped, triangles.vertices.data(), bytes);
+            BindDraw(*batch_bindings, vbo->buffer);
+            vkCmdDraw(command, unsigned(triangles.vertices.size()), 1, 0, 0);
+        }
+        triangles.vertices.clear();
+        batch_bindings.reset();
+#endif
+    }
     void RenderVertices(VkPrimitiveTopology topology, const Gpu::State &state, bool indexed = false,
                         bool glide = false, const GlideUniforms *uniforms = nullptr,
                         const Gpu::Draw *packed = nullptr, unsigned packed_count = 0)
@@ -1821,9 +2425,7 @@ class Vulkan final : public Gpu::Backend
         // Lavapipe can discard clipped triangle-list primitives and corrupt
         // their interpolants. Clip fixed-function lists on the CPU on that
         // driver; Metal and hardware Vulkan keep their native clipping path.
-        if (!glide && !packed && !state.vertex_shader.tokens &&
-            properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU &&
-            strstr(properties.deviceName, "llvmpipe") &&
+        if (cpu_clip_lists && !glide && !packed && !state.vertex_shader.tokens &&
             topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
             std::any_of(converted.begin(), converted.end(), [](const Vertex &v) {
                 const auto &p = v.position;
@@ -1888,12 +2490,37 @@ class Vulkan final : public Gpu::Backend
             indexed = false;
             if (converted.empty()) return;
         }
-        VkPipeline pipeline = Pipeline(topology, state, glide, packed != nullptr);
+        auto primitive = topology;
+#ifdef __ANDROID__
+        // Only lists passed through the software driver's clipping fix.
+        // Keep its native strip/fan topology instead of producing new lists.
+        const bool can_list = !cpu_clip_lists || topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        const auto count = merge_draws && can_list && !glide && !packed && !state.vertex_shader.tokens &&
+                           !state.pixel_shader.tokens ?
+            TriangleBatch::Count(topology, indexed ? index_data.size() : converted.size()) : 0;
+        if (count) primitive = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+#endif
+        VkPipeline pipeline = Pipeline(primitive, state, glide, packed != nullptr);
         if (!pipeline)
             return;
         VkDescriptorSet set = BindTextures(state, uniforms);
         if (!set)
             return;
+        const DrawBindings bindings(pipeline, set, state, width, height);
+#ifdef __ANDROID__
+        if (count)
+        {
+            if (batch_bindings && (!batch_bindings->Matches(bindings) ||
+                                   triangles.vertices.size() + count > TriangleBatch::Limit))
+                EmitTriangles();
+            if (batch_bindings) ++merged_draws;
+            else batch_bindings = bindings;
+            triangles.Append(topology, count, converted, indexed ? &index_data : nullptr);
+            ++draw_count;
+            return;
+        }
+        EmitTriangles();
+#endif
         const bool shader_input = !glide && state.vertex_shader.tokens;
         const size_t vertex_bytes = packed ? size_t(packed->vertex_count) * packed->stride
                                   : converted.size() * (shader_input ? sizeof(ShaderVertex) : sizeof(Vertex));
@@ -1916,33 +2543,9 @@ class Vulkan final : public Gpu::Backend
                    packed ? packed->index_count * 2 : index_data.size() * 4);
             index_buffer = indices->buffer;
         }
-        VkDeviceSize offset = 0;
-        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set, 0, nullptr);
-        vkCmdBindVertexBuffers(command, 0, 1, &vertex_buffer, &offset);
+        BindDraw(bindings, vertex_buffer);
         if (indexed)
-            vkCmdBindIndexBuffer(command, index_buffer, 0, packed ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
-        VkViewport viewport{float(state.viewport_x),
-                            float(state.viewport_y),
-                            float(state.viewport_width ? state.viewport_width : width),
-                            float(state.viewport_height ? state.viewport_height : height),
-                            state.z_min,
-                            state.z_max};
-        vkCmdSetViewport(command, 0, 1, &viewport);
-        int left = std::clamp(state.viewport_x, 0, width), top = std::clamp(state.viewport_y, 0, height),
-            right = std::clamp(state.viewport_x + int(viewport.width), left, width),
-            bottom = std::clamp(state.viewport_y + int(viewport.height), top, height);
-        if (state.render[174])
-        {
-            left = std::clamp(state.scissor[0], left, right);
-            top = std::clamp(state.scissor[1], top, bottom);
-            right = std::clamp(state.scissor[2], left, right);
-            bottom = std::clamp(state.scissor[3], top, bottom);
-        }
-        VkRect2D scissor{{left, top}, {unsigned(right - left), unsigned(bottom - top)}};
-        vkCmdSetScissor(command, 0, 1, &scissor);
-        vkCmdSetDepthBias(command, -float(int(state.render[47])), 0, 0);
-        vkCmdSetStencilReference(command, VK_STENCIL_FACE_FRONT_AND_BACK, state.render[57] & 255);
+            BindIndex(index_buffer, packed ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
         if (indexed)
             vkCmdDrawIndexed(command, packed ? packed->index_count : unsigned(index_data.size()), 1, 0, packed ? packed->base_vertex : 0, 0);
         else
@@ -1963,14 +2566,39 @@ class Vulkan final : public Gpu::Backend
         Submit();
         if (!Begin(saved_target, depth_present ? &saved_depth : nullptr))
             return false;
+#ifdef __ANDROID__
+        // This is a descriptor rollover, not a new guest SetTexture.
+        // In particular, do not refresh a feedback snapshot here.
+        memcpy(bound, saved_textures, sizeof bound);
+        memcpy(textured, saved_bound, sizeof textured);
+#else
         for (unsigned i = 0; i < 8; ++i)
             SetTexture(i, saved_bound[i] ? &saved_textures[i] : nullptr);
+#endif
         return true;
     }
     void End() override
     {
         active = false;
     }
+#ifdef __ANDROID__
+    bool HasPendingWork() const override { return recording; }
+    void Flush() override
+    {
+        if (!active) { Submit(); return; }
+        // An event query can flush before the logical End. Preserve all
+        // bindings so the caller may continue the same batch afterwards.
+        const auto saved_target = target, saved_depth = depth;
+        const bool saved_has_depth = has_depth;
+        Gpu::Surface saved_bound[8]; bool saved_textured[8];
+        memcpy(saved_bound, bound, sizeof bound); memcpy(saved_textured, textured, sizeof textured);
+        Submit();
+        if (Begin(saved_target, saved_has_depth ? &saved_depth : nullptr))
+        {
+            memcpy(bound, saved_bound, sizeof bound); memcpy(textured, saved_textured, sizeof textured);
+        }
+    }
+#endif
   private:
     void CopyColorToHost()
     {
@@ -1985,7 +2613,11 @@ class Vulkan final : public Gpu::Backend
         if (!recording)
             return;
         recording = active = false;
+        EmitTriangles();
         vkCmdEndRenderPass(command);
+#ifdef __ANDROID__
+        RestoreSpare();
+#endif
         Barrier(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 VK_IMAGE_ASPECT_COLOR_BIT);
         staging_current = readback;
@@ -1997,8 +2629,7 @@ class Vulkan final : public Gpu::Backend
     {
         dirty = true;
         depth_dirty = has_depth;
-        for (auto &t : textures)
-            if (t->surface.bits == target.bits) t->current = false;
+        InvalidateTextures(target.bits);
     }
     void HostReadBarrier()
     {
@@ -2008,23 +2639,29 @@ class Vulkan final : public Gpu::Backend
         vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
                              &barrier, 0, nullptr, 0, nullptr);
     }
-    bool FinishCommand(VkSemaphore available = VK_NULL_HANDLE, VkSemaphore finished = VK_NULL_HANDLE)
+    bool SubmitBuffer(VkCommandBuffer buffer, VkFence done, VkSemaphore available, VkSemaphore finished)
     {
-        if (!Good(vkEndCommandBuffer(command), "command end"))
+        if (!Good(vkEndCommandBuffer(buffer), "command end"))
             return false;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &command;
+        submit.pCommandBuffers = &buffer;
         VkPipelineStageFlags stage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
         if (available) { submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &available; submit.pWaitDstStageMask = &stage; }
         if (finished) { submit.signalSemaphoreCount = 1; submit.pSignalSemaphores = &finished; }
-        if (!Good(vkQueueSubmit(queue, 1, &submit, fence), "submit"))
+        if (!Good(vkQueueSubmit(queue, 1, &submit, done), "submit"))
             return false;
-        pending = true;
         ++submitted;
         return true;
     }
+    bool FinishCommand(VkSemaphore available = VK_NULL_HANDLE, VkSemaphore finished = VK_NULL_HANDLE)
+    {
+        if (!SubmitBuffer(command, fence, available, finished)) return false;
+        pending = true;
+        return true;
+    }
   public:
+#ifndef __ANDROID__
     bool AttachX11(void *display, unsigned long window)
     {
         if (!presentation_support || failed) return false;
@@ -2094,8 +2731,39 @@ class Vulkan final : public Gpu::Backend
         desktop->Record(command, indexed_image.view, cw, ch, format);
         return FinishCommand(desktop->Available(), desktop->Finished()) && desktop->Present();
     }
+#else
+    bool AttachX11(void *, unsigned long) { return false; }
+    bool AttachScreen(unsigned, unsigned, const std::vector<uint64_t> &) { return false; }
+    void Detach() { InvalidateAndroid(); }
+    bool CanPresentIndexed(int, int, int) const { return false; }
+    bool PresentIndexed(const unsigned char *, int, int, int, const unsigned *, int, int, int, int) { return false; }
+#endif
+#ifdef __ANDROID__
+    static bool ResidentColor(const unsigned char *bits, const Gpu::Surface &s,
+                              bool invalid, bool initialized, bool newer)
+    {
+        return bits && s.bits == bits && s.session_scanout && !invalid && initialized && newer &&
+            ((s.bit_count == 32 && s.r_mask == 0xff0000 && s.g_mask == 0xff00 && s.b_mask == 0xff) ||
+             (s.bit_count == 16 && s.r_mask == 0x7c00 && s.g_mask == 0x3e0 && s.b_mask == 0x1f && !s.a_mask));
+    }
+    bool ResidentTarget(const unsigned char *bits) const
+    {
+        return ResidentColor(bits, target, color_invalid, color_initialized, dirty || recording);
+    }
+    bool ResidentSpare(const unsigned char *bits) const
+    {
+        return ResidentColor(bits, spare.surface, spare.invalid, spare.initialized, spare.dirty);
+    }
+    bool ShowSpare(const unsigned char *bits) const
+    {
+        return ResidentSpare(bits) && (!ResidentTarget(bits) || spare.revision > color_revision);
+    }
+#endif
     bool CanScanout(const unsigned char *bits) const override
     {
+#ifdef __ANDROID__
+        return CanPresentAndroid() && (ResidentTarget(bits) || ResidentSpare(bits));
+#else
         auto usable = [&](const Gpu::Surface &s, bool invalid, bool initialized) {
             return s.bits && s.bits == bits && !invalid && initialized &&
                 ((s.bit_count == 16 && s.r_mask == 0x7c00 && s.g_mask == 0x3e0 && s.b_mask == 0x1f) ||
@@ -2103,6 +2771,7 @@ class Vulkan final : public Gpu::Backend
         };
         return (desktop || buffers) && !failed && (usable(target, color_invalid, color_initialized) ||
             usable(spare.surface, spare.invalid, spare.initialized));
+#endif
     }
     // Draws the picture at `bits` with `record`, behind the commands that are
     // still being recorded, and submits both.
@@ -2113,14 +2782,27 @@ class Vulkan final : public Gpu::Backend
         if (append)
         {
             recording = active = false;
+            EmitTriangles();
             vkCmdEndRenderPass(command);
+#ifdef __ANDROID__
+            RestoreSpare();
+#endif
             Barrier(color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     VK_IMAGE_ASPECT_COLOR_BIT);
             staging_current = false;
             MarkRendered();
         }
         else if (!StartCommand()) return false;
+#ifdef __ANDROID__
+        if (!bits)
+        {
+            record(VK_NULL_HANDLE, nullptr);
+            return FinishCommand(available, finished);
+        }
+        const bool cached = ShowSpare(bits);
+#else
         const bool cached = bits == spare.surface.bits;
+#endif
         const auto &s = cached ? spare.surface : target;
         auto &image = cached ? spare.image : color;
         Barrier(image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
@@ -2131,6 +2813,7 @@ class Vulkan final : public Gpu::Backend
         Barrier(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
         return FinishCommand(available, finished);
     }
+#ifndef __ANDROID__
     bool Present(const unsigned char *bits, int w, int h, int canvas_width, int canvas_height)
     {
         if (!desktop || !CanScanout(bits)) return false;
@@ -2156,6 +2839,96 @@ class Vulkan final : public Gpu::Backend
             }, VK_NULL_HANDLE, buffers->Finished()) || !buffers->Take(shown, fenced)) return false;
         return fenced || Wait();
     }
+#else
+    bool Present(const unsigned char *, int, int, int, int) { return false; }
+    bool Draw(const unsigned char *, const ScreenArea &, int, int, ScreenBuffer &) { return false; }
+    bool CanPresentAndroid() const { return presentation_support && !failed; }
+    void InvalidateAndroid()
+    {
+        // A native window has only one producer: release the WSI connection
+        // before Android's CPU buffer lock can take over.
+        if (android) android->Detach();
+    }
+    AndroidStats Statistics() const
+    {
+        return {submitted, draw_count, pipeline_count, texture_uploads, readbacks, descriptor_count,
+                blit_count, present_count, resident_count, ram_count, skipped_count,
+                native_bgra_uploads, native_bc_uploads, decoded_uploads, texture_hits, merged_draws,
+                direct_tnl, direct_screen, android ? android->PipelineBuilds() : 0, alternate_count,
+                android ? android->ExtraRamBytes() : 0, draw_cache.writes, draw_cache.skipped};
+    }
+    N98Display::Result PresentAndroid(const N98Display::Frame &frame, ANativeWindow *window)
+    {
+        // A permanent error can leave an acquire semaphore unconsumed or
+        // only part of the presenter initialized. Discard it entirely.
+        const auto fallback = [&]() { android.reset(); return N98Display::Fallback; };
+        if (!CanPresentAndroid() || !window || !frame.Valid() || active) return fallback();
+        uint64_t revision = 0;
+        const auto *bits = frame.surface.bits;
+        if (frame.resident)
+        {
+            if (!CanScanout(bits)) return fallback();
+            const bool cached = ShowSpare(bits);
+            const auto &s = cached ? spare.surface : target;
+            if (s.width != frame.surface.width || s.height != frame.surface.height ||
+                s.pitch != frame.surface.stride || s.bit_count != unsigned(frame.surface.depth))
+                return fallback();
+            revision = cached ? spare.revision : color_revision;
+        }
+#ifdef NEO98_ANDROID_TRIAL
+        trialGpu.begin();
+#endif
+        const bool append = recording;
+        if (!android)
+        {
+            android = std::make_unique<Presentation::Android>();
+            if (!android->Open(instance, physical, device, queue, family, pipeline_cache)) return fallback();
+        }
+        if (!android->SelectSlot(frame, !append && pending, pool)) return fallback();
+        if (!append && !android->Extra() && !Wait()) return fallback();
+#ifdef NEO98_ANDROID_TRIAL
+        trialGpu.mark(TrialGpu::Wait);
+#endif
+        const auto acquired = android->Acquire(window, frame, revision);
+        if (acquired == N98Display::Unchanged)
+        {
+            ++skipped_count;
+            return acquired;
+        }
+        if (acquired == N98Display::Retry) return acquired;
+        if (acquired != N98Display::Ready) return fallback();
+#ifdef NEO98_ANDROID_TRIAL
+        trialGpu.mark(TrialGpu::Window);
+#endif
+        // Append the display pass to a retained renderer command, if any.
+        // A RAM frame samples the presenter's own uploads instead of a target.
+        if (android->Extra()) {
+            auto buffer = android->ExtraCommand();
+            const auto done = android->ExtraFence();
+            if (!BeginBuffer(buffer, done)) return fallback();
+            android->Record(buffer, VK_NULL_HANDLE);
+            if (!SubmitBuffer(buffer, done, android->Available(), android->Finished())) return fallback();
+            android->SubmittedExtra();
+        }
+        else if (!Show(frame.resident ? bits : nullptr, append, 0, 0, [&](VkImageView view, unsigned *) {
+                android->Record(command, view);
+            }, android->Available(), android->Finished())) return fallback();
+#ifdef NEO98_ANDROID_TRIAL
+        trialGpu.mark(TrialGpu::Commands);
+#endif
+        const auto presented = android->Present();
+#ifdef NEO98_ANDROID_TRIAL
+        trialGpu.mark(TrialGpu::Present);
+#endif
+        if (presented == N98Display::Retry) return presented;
+        if (presented != N98Display::Ready) return fallback();
+        ++present_count;
+        if (android->Extra()) ++alternate_count;
+        if (frame.resident) ++resident_count;
+        else ++ram_count;
+        return N98Display::Ready;
+    }
+#endif
     bool CopyColor(const Gpu::Surface &src, const Gpu::Surface &dst) override
     {
         // OpenGL advertises PFD_SWAP_COPY. Keep the back buffer for the
@@ -2183,11 +2956,21 @@ class Vulkan final : public Gpu::Backend
         target = dst;
         color_invalid = staging_current = false;
         color_initialized = dirty = true;
-        for (auto &t : textures)
-            if (t->surface.bits == dst.bits) t->current = false;
+#ifdef __ANDROID__
+        color_revision = ++next_revision;
+#endif
+        InvalidateTextures(dst.bits);
         SwapColor();
         ++blit_count;
         return true;
+    }
+    bool HasPresentation() const
+    {
+#ifdef __ANDROID__
+        return CanPresentAndroid();
+#else
+        return desktop || buffers;
+#endif
     }
     bool BlitColor(const Gpu::Surface &dst, const int *d, const Gpu::Surface *src, const int *s,
                    unsigned fill, bool flip_buffer) override
@@ -2205,7 +2988,7 @@ class Vulkan final : public Gpu::Backend
         if (!blits_enabled || failed || active || !valid(dst, d)) return false;
         if (flip_buffer)
         {
-            if ((!desktop && !buffers) || !src || !valid(*src, s) || src->bit_count != dst.bit_count ||
+            if (!HasPresentation() || !src || !valid(*src, s) || src->bit_count != dst.bit_count ||
                 src->a_mask != dst.a_mask ||
                 src->bits == dst.bits || recording || !Begin(dst, nullptr)) return false;
             End();
@@ -2233,7 +3016,7 @@ class Vulkan final : public Gpu::Backend
             using Presentation::Painter;
             if (blit_descriptors || !Painter::ImageLayout(device, blit_descriptors, blit_layout) ||
                 !Painter::ImagePipeline(device, pass, blit_layout, Vulkan_blit_frag, sizeof Vulkan_blit_frag,
-                                        blit_pipeline)) return false;
+                                        blit_pipeline, pipeline_cache)) return false;
         }
         auto *texture = TextureImage(*src);
         VkSampler sampler = Sampler({}, 0);
@@ -2253,6 +3036,10 @@ class Vulkan final : public Gpu::Backend
         write.pImageInfo = &image;
         vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
         const int rects[] = {d[0], d[1], d[2] - d[0], d[3] - d[1], s[0], s[1], s[2] - s[0], s[3] - s[1]};
+        EmitTriangles(); // a cached blit source may not have ended the pass
+#ifdef __ANDROID__
+        draw_cache.Reset(); // the blit owns its pipeline, layout, viewport and scissor
+#endif
         VkRect2D scissor{{d[0], d[1]}, {unsigned(rects[2]), unsigned(rects[3])}};
         VkViewport viewport{float(d[0]), float(d[1]), float(rects[2]), float(rects[3]), 0, 1};
         vkCmdSetViewport(command, 0, 1, &viewport);
@@ -2288,16 +3075,28 @@ class Vulkan final : public Gpu::Backend
             if (will_write)
                 depth_invalid = true;
         }
-        if (will_write)
-            for (auto &t : textures)
-                if (t->surface.bits == surface.bits)
-                    t->current = false;
+        if (will_write) InvalidateTextures(surface.bits);
     }
     void CpuAccess(const unsigned char *bits, bool write) override
     {
+#ifdef __ANDROID__
+        if (!bits) return;
+        // A bottom-up GDI DC may start on an interior row of a surface.
+        // Pass the allocation base to Sync, including for the inactive image.
+        for (const auto *image : {&target, &spare.surface, &depth}) {
+            if (!image->bits || image->gpu_only_depth || uintptr_t(bits) < uintptr_t(image->bits)) continue;
+            if (uintptr_t(bits) - uintptr_t(image->bits) < size_t(image->pitch) * image->height) {
+                const auto surface = *image;
+                Sync(surface, write);
+                return;
+            }
+        }
+        if (write) InvalidateTextures(bits);
+#else
         if (!bits || (bits != target.bits && bits != spare.surface.bits && bits != depth.bits)) return;
         Gpu::Surface surface; surface.bits = const_cast<unsigned char *>(bits);
         Sync(surface, write);
+#endif
     }
     void SyncDepth(const Gpu::Surface &s) override
     {
@@ -2314,8 +3113,17 @@ class Vulkan final : public Gpu::Backend
             End();
         Wait();
         for (auto &t : textures)
-            if (t->surface.owner == owner && t->surface.handle == handle)
+            if ((t->surface.owner == owner && t->surface.handle == handle)
+#ifdef __ANDROID__
+                || std::any_of(t->inputs.begin(), t->inputs.end(), [&](const auto &input) {
+                    return input.owner == owner && input.handle == handle;
+                })
+#endif
+            )
             {
+#ifdef __ANDROID__
+                Untrack(*t);
+#endif
                 Drop(t->image);
                 t->current = false;
             }
@@ -2343,22 +3151,39 @@ class Vulkan final : public Gpu::Backend
         Wait();
         auto contains = [&](const unsigned char *p)
         { return uintptr_t(p) >= uintptr_t(bits) && uintptr_t(p) - uintptr_t(bits) < bytes; };
-        if (contains(target.bits))
+        auto overlaps = [&](const Gpu::Surface &s) {
+#ifdef __ANDROID__
+            if (!s.bits || !bytes) return false;
+            if (!s.gpu_only_depth && uintptr_t(s.bits) < uintptr_t(bits))
+                return uintptr_t(bits) - uintptr_t(s.bits) < size_t(s.pitch) * s.height;
+#endif
+            return contains(s.bits);
+        };
+        if (overlaps(target))
         {
             dirty = false;
             target.bits = nullptr;
             color_invalid = true;
         }
-        if (contains(depth.bits))
+        if (overlaps(depth))
         {
             depth_dirty = false;
             depth_invalid = true;
         }
-        if (contains(spare.surface.bits))
+        if (overlaps(spare.surface))
             DropSpare();
         for (auto &t : textures)
-            if (contains(t->surface.bits))
+            if (contains(t->surface.bits)
+#ifdef __ANDROID__
+                || std::any_of(t->inputs.begin(), t->inputs.end(), [&](const auto &input) {
+                    return input.Overlaps(bits, bytes);
+                })
+#endif
+            )
             {
+#ifdef __ANDROID__
+                Untrack(*t);
+#endif
                 Drop(t->image);
                 t->current = false;
             }
@@ -2510,11 +3335,27 @@ class Vulkan final : public Gpu::Backend
     std::vector<unsigned> vertex_remap, index_data;
 };
 Vulkan *installed = nullptr;
+#ifdef __ANDROID__
+std::unique_ptr<Vulkan> &AndroidBackend()
+{
+    static std::unique_ptr<Vulkan> backend;
+    return backend;
+}
+#endif
 } // namespace
 Gpu::Backend *Install()
 {
     // Register our destructor after the loader/layers initialized their globals.
     // Otherwise RADV's mapping support can shut down before vkUnmapMemory.
+#ifdef __ANDROID__
+    if (installed) return installed;
+    auto value = std::make_unique<Vulkan>();
+    if (!value->Open()) return nullptr;
+    // As on Linux, initialize the owning static only after the driver.
+    // Explicit EndSession frees it, and the next guest can install anew.
+    auto &backend = AndroidBackend();
+    backend = std::move(value);
+#else
     static std::unique_ptr<Vulkan> backend = []
     {
         auto value = std::make_unique<Vulkan>();
@@ -2522,6 +3363,7 @@ Gpu::Backend *Install()
             value.reset();
         return value;
     }();
+#endif
     installed = backend.get();
     return installed;
 }
@@ -2562,4 +3404,21 @@ void ReadScanout(const unsigned char *bits)
     if (auto *b = installed)
     { Gpu::Surface s; s.bits = const_cast<unsigned char *>(bits); b->Sync(s, false); }
 }
+#ifdef __ANDROID__
+AndroidStats Statistics() { return installed ? installed->Statistics() : AndroidStats{}; }
+const char *DeviceName() { return installed ? installed->Name() : ""; }
+bool CanPresentAndroid() { return installed && installed->CanPresentAndroid(); }
+N98Display::Result PresentAndroid(const N98Display::Frame &frame, ANativeWindow *window)
+{
+    return installed ? installed->PresentAndroid(frame, window) : N98Display::Fallback;
+}
+void InvalidateAndroid() { if (installed) installed->InvalidateAndroid(); }
+void EndSession()
+{
+    if (!installed) return;
+    installed->SavePipelines();
+    installed = nullptr;
+    AndroidBackend().reset();
+}
+#endif
 } // namespace HostVulkan

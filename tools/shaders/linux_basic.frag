@@ -9,6 +9,10 @@ layout(location = 1) COLOR_QUALIFIER in vec4 specular;
 layout(location = 2) in vec4 texcoord[8];
 layout(location = 10) in float depth;
 layout(location = 11) in float eye_w;
+#ifdef NEO98_FRAGMENT_CLIP
+layout(location = 12) in vec4 clip_distance0;
+layout(location = 13) in vec2 clip_distance1;
+#endif
 layout(binding=0) uniform sampler2DArray images[8];
 layout(binding=4) uniform sampler3D volumes[8];
 layout(std140,binding=1) uniform Uniforms {
@@ -176,6 +180,9 @@ bool compare_alpha(uint fn,float a,float b) {
     switch(fn){case 1u:return false;case 2u:return a<b;case 3u:return a==b;case 4u:return a<=b;case 5u:return a>b;case 6u:return a!=b;case 7u:return a>=b;default:return true;}
 }
 vec4 finish_color(vec4 current) {
+#ifdef NEO98_FRAGMENT_CLIP
+    if(any(lessThan(clip_distance0,vec4(0.0)))||any(lessThan(clip_distance1,vec2(0.0))))discard;
+#endif
     if(ALPHA_ENABLE!=0u&&!compare_alpha(ALPHA_FUNCTION,current.a,float(u.tests.y)/255))discard;
     if(SPECULAR_ENABLE!=0u)current.rgb=clamp(current.rgb+specular.rgb,0,1);
     if(FOG_ENABLE!=0u){float f=specular.a;uint mode=FOG_MODE;float d=abs(depth);

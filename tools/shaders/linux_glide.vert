@@ -10,7 +10,13 @@ layout(location = 0) noperspective out vec4 diffuse;
 layout(location = 1) noperspective out vec4 specular;
 layout(location = 2) noperspective out vec4 texcoord[8];
 layout(location = 10) out float depth;
+#ifdef NEO98_FRAGMENT_CLIP
+layout(location = 12) out vec4 clip_distance0;
+layout(location = 13) out vec2 clip_distance1;
+out gl_PerVertex { vec4 gl_Position; float gl_PointSize; };
+#else
 out gl_PerVertex { vec4 gl_Position; float gl_PointSize; float gl_ClipDistance[6]; };
+#endif
 void main() {
     gl_Position = position;
     gl_PointSize = extra.y;
@@ -18,6 +24,11 @@ void main() {
     specular = secondary;
     for (int i=0;i<8;++i)texcoord[i]=coords[i];
     depth=extra.x;
+#ifdef NEO98_FRAGMENT_CLIP
+    clip_distance0=clip0;
+    clip_distance1=clip1;
+#else
     for(int i=0;i<4;++i)gl_ClipDistance[i]=clip0[i];
     gl_ClipDistance[4]=clip1[0];gl_ClipDistance[5]=clip1[1];
+#endif
 }

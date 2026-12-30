@@ -14,6 +14,10 @@ PAGE_SIZE = 16 * 1024
 REQUIRED_LIBS = {"libneo98.so", "libapp.so", "libflutter.so"}
 FORBIDDEN_MARKERS = (
     b"Neo98Trial",
+    b"Neo98GfxTrial",
+    b"N98GFX.EXE",
+    b"N98palette",
+    b"trial_dp2_read",
     b"Neo98Probe",
     b"Neo98Proc",
     b"Neo98Video",
@@ -99,7 +103,7 @@ def local_data_offset(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> int:
     return info.header_offset + 30 + name_len + extra_len
 
 
-def check_apk(path: Path, engine: str | None) -> tuple[int, int, int]:
+def check_apk(path: Path, engine: str | None, vulkan=False) -> tuple[int, int, int]:
     try:
         archive = zipfile.ZipFile(path, "r")
     except (OSError, zipfile.BadZipFile) as exc:
@@ -146,6 +150,10 @@ def check_apk(path: Path, engine: str | None) -> tuple[int, int, int]:
             elf_load_segments(data, entry.filename)
             elf_count += 1
             if entry.filename.rsplit("/", 1)[-1] == "libneo98.so":
+                if vulkan:
+                    for symbol in (b"vkCreateAndroidSurfaceKHR", b"vkQueuePresentKHR", b"vkCmdDrawIndexed"):
+                        if symbol not in data:
+                            fail(f"Missing Android Vulkan entry point: {symbol.decode()}")
                 count = sum(marker in data for marker in FEX_MARKERS)
                 if 0 < count < len(FEX_MARKERS):
                     fail("libneo98.so: inconsistent FEX provider markers")
@@ -167,9 +175,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path, help="APK file to inspect")
     parser.add_argument("--engine", choices=("fex", "reuse"), help="check the explicit FEX build marker")
+    parser.add_argument("--vulkan", action="store_true", help="require Android Vulkan renderer and presentation")
     args = parser.parse_args(argv)
     try:
-        native_count, elf_count, direct_count = check_apk(args.apk, args.engine)
+        native_count, elf_count, direct_count = check_apk(args.apk, args.engine, args.vulkan)
     except (CheckError, OSError, zipfile.BadZipFile) as exc:
         print(f"APK check failed: {exc}", file=sys.stderr)
         return 1

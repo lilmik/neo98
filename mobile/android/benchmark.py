@@ -55,10 +55,12 @@ def offline_page() -> str:
     return textwrap.dedent(page)
 
 
-def check_build(path: Path, engine: str) -> None:
+def check_build(path: Path, engine: str, *, graphics=False) -> None:
     with zipfile.ZipFile(path) as archive:
         lib = archive.read('lib/arm64-v8a/libneo98.so')
         required = (b'Neo98Trial', b'Neo98-Tablet-Trial', b'N98done_', b'"boot_trace"', b'boot-only')
+        if graphics:
+            required += (b'Neo98GfxTrial', b'"guest_frames"')
         if any(marker not in lib for marker in required):
             raise ValueError(f'Expected a dedicated tablet trial build: {path.name}')
         if (b'NEO98_FEX_CRC_MIXED' in lib) != (engine == 'fex'):
@@ -94,9 +96,11 @@ class Tablet:
     def stop(self):
         self.run('shell', 'am', 'force-stop', PACKAGE)
 
-    def trial(self, path: Path, screenshot: Path, boot_only=False) -> dict:
+    def trial(self, path: Path, screenshot: Path, boot_only=False, *, graphics='', fixture=None,
+              install=True) -> dict:
         self.stop()
-        self.run('install', '-r', str(path))
+        if install:
+            self.run('install', '-r', str(path))
         try:
             if boot_only:
                 prepare = 'printf "%s\\nboot-only\\n" "$sid" > "$dst/.ready"\n'
@@ -104,7 +108,15 @@ class Tablet:
                 page = shlex.quote(offline_page())
                 prepare = (f'printf "%s" {page} > "$dst/C/N98CPU.HTM"\n'
                            'echo "$sid" > "$dst/.ready"\n')
+            if graphics:
+                prepare += f'printf "%s" {shlex.quote(graphics)} > "$dst/.graphics"\n'
             self.private(CLEAN + COPY + prepare)
+            if fixture:
+                # Only populate the just-created private scratch drive.
+                import base64
+                payload = base64.b64encode(fixture.read_bytes()).decode('ascii')
+                self.private('test ! -e "$dst/C/N98GFX.EXE"\n'
+                             f'echo {payload} | base64 -d > "$dst/C/N98GFX.EXE"\n')
             self.run('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.MainActivity')
             time.sleep(3)
             windows = self.run('shell', 'dumpsys', 'window')
@@ -115,15 +127,23 @@ class Tablet:
             if not pid.isdigit():
                 raise RuntimeError('Expected a single Neo98 process')
             self.run('shell', 'input', 'tap', '740', '1104')  # Start the only system.
-            deadline = time.monotonic() + 200
+            gpu = bool(graphics) and not graphics.startswith('browser ')
+            tag = 'Neo98GfxTrial' if gpu else 'Neo98Trial'
+            deadline = time.monotonic() + (105 + int(graphics.split()[3]) if gpu else 200)
             while time.monotonic() < deadline:
                 time.sleep(2)
-                log = self.run('logcat', '--pid=' + pid, '-d', '-v', 'raw', '-s', 'Neo98Trial:I')
+                log = self.run('logcat', '--pid=' + pid, '-d', '-v', 'raw', '-s', tag + ':I', 'Neo98GPU:I')
                 records = [json.loads(line) for line in log.splitlines() if line.startswith('{"status"')]
                 if records:
                     if len(records) != 1:
                         raise RuntimeError('Ambiguous trial log')
-                    return records[0]
+                    row = records[0]
+                    if graphics:
+                        row['renderer'] = next((line for line in log.splitlines()
+                                                if line.startswith('Renderer ')), '')
+                        row['presentation_fallback'] = any(
+                            'Using synchronized CPU presentation' in line for line in log.splitlines())
+                    return row
                 if self.run('shell', 'pidof', PACKAGE) != pid:
                     raise RuntimeError('Neo98 exited during the trial')
             raise TimeoutError('No complete tablet trial')

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "TabletBootTrace.h"
+#include "TrialSurface.h"
+#include "host_vulkan.h"
 #include "../../../core/Session.h"
 #include "../../../core/Runtime.h"
 #include "../../../../ios/runtime/Mobile.h"
@@ -37,11 +39,20 @@ public:
         return dir + "/C";
     }
 
-    TabletTrial(N98Session *session, bool bootOnly)
+    TabletTrial(N98Session *session, bool bootOnly, bool graphics = false)
         : session_(session), bootOnly_(bootOnly), start_(Clock::now()), engine_(engineName()), cpuStart_(processCpuMs()),
-          bootTrace_(start_), deadline_(start_ + std::chrono::seconds(60)) {}
+          bootTrace_(start_), deadline_(start_ + std::chrono::seconds(60)) {
+        if (graphics) stage_ = Stage::Done;
+    }
 
     TabletBootTrace &bootTrace() { return bootTrace_; }
+    void presented(int result, double elapsed) {
+        if (stage_ == Stage::Done) return;
+        frames_ += result == N98DisplayReady || result == N98DisplayCopied;
+        copied_ += result == N98DisplayCopied;
+        retries_ += result == N98DisplayRetry;
+        submitUs_ += static_cast<long long>(elapsed * 1000000);
+    }
 
     TabletTrial(const TabletTrial &) = delete;
     TabletTrial &operator=(const TabletTrial &) = delete;
@@ -254,15 +265,20 @@ private:
         // __android_log_print has a smaller formatting buffer than logd's
         // record size. Build the JSON here before writing one complete line.
         char record[3072];
+        const auto stats = HostVulkan::Statistics();
         const int length = std::snprintf(record, sizeof(record),
             "{\"status\":\"%s\",\"engine\":\"%s\",\"shell_ms\":%lld,\"boot_ms\":%lld,"
             "\"title_ms\":%lld,\"home_ms\":%lld,\"desktop\":[%d,%d],\"home\":[%d,%d],"
             "\"page_ms\":%lld,\"js_ms\":%d,\"layout_ms\":%d,\"scroll_ms\":%d,"
             "\"checksum\":%d,\"scroll_y\":%d,\"boot_cpu_ms\":%lld,\"home_cpu_ms\":%lld,\"page_cpu_ms\":%lld,"
-            "\"boot_trace\":%s}",
+            "\"resident\":%llu,\"ram\":%llu,\"draws\":%llu,\"readbacks\":%llu,"
+            "\"frames\":%u,\"copied\":%u,\"retries\":%u,\"path\":\"%s\",\"submit_us\":%lld,\"boot_trace\":%s}",
             status, engine_, shellMs_, bootMs_, titleMs_, homeMs_,
             desktopWidth_, desktopHeight_, homeWidth_, homeHeight_,
-            pageMs_, jsMs_, layoutMs_, scrollMs_, checksum_, scrollY_, bootCpuMs_, homeCpuMs_, pageCpuMs_, trace);
+            pageMs_, jsMs_, layoutMs_, scrollMs_, checksum_, scrollY_, bootCpuMs_, homeCpuMs_, pageCpuMs_,
+            stats.resident, stats.ram, stats.draws, stats.readbacks, frames_, copied_, retries_,
+            trialPath == TrialSurface::Software ? "software" :
+            trialPath == TrialSurface::Readback ? "readback" : "direct", submitUs_, trace);
         __android_log_write(ANDROID_LOG_INFO, "Neo98Trial",
             length > 0 && size_t(length) < sizeof(record) ? record : "{\"status\":\"trace-overflow\"}");
     }
@@ -281,4 +297,6 @@ private:
     long long homeCpuStart_ = 0, pageCpuStart_ = 0;
     int jsMs_ = 0, layoutMs_ = 0, scrollMs_ = 0, checksum_ = 0, scrollY_ = 0;
     int desktopWidth_ = 0, desktopHeight_ = 0, homeWidth_ = 0, homeHeight_ = 0;
+    unsigned frames_ = 0, copied_ = 0, retries_ = 0;
+    long long submitUs_ = 0;
 };

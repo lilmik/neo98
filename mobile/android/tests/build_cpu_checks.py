@@ -36,7 +36,7 @@ CHECKS = (
     'code-release', 'image-data', 'self-patch', 'reserved-opcodes',
     'segment-load', 'bound', 'nested-run',
 )
-FIXTURES = ('host-pages', 'fallback', *CHECKS)
+FIXTURES = ('host-pages', 'fallback', 'video-mapping', *CHECKS)
 
 
 def binary_name(check: str) -> str:
@@ -91,7 +91,8 @@ def build(check: str, tools: Path) -> None:
         flags.extend(['-DNEO98_RUNTIME_CONTENT', '-DNEO98_NO_REGISTRY_IMAGE', '-DNEO98_MOBILE',
                       '-Wl,--wrap=getauxval,--wrap=mmap'])
     else:
-        source = ROOT / 'tools' / f'test_cpu_{check.replace("-", "_")}.cpp'
+        source = (HERE / 'test_video_mapping.cpp' if check == 'video-mapping' else
+                  ROOT / 'tools' / f'test_cpu_{check.replace("-", "_")}.cpp')
         flags.extend(['-DNEO98_RUNTIME_CONTENT', '-DNEO98_NO_REGISTRY_IMAGE', '-DNEO98_MOBILE',
                       '-include', str(HERE / 'cpu_check_android.h')])
         if check == 'image-data':

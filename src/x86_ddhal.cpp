@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#ifdef NEO98_ANDROID_TRIAL
+namespace X86 {
+unsigned long long trial_dp2_read = 0, trial_dp2_reused = 0;
+bool trial_read_full = false;
+}
+#endif
 // The DirectDraw HAL and the Direct3D HAL of the NEO98 display driver.
 // With a rasterizer installed (Application::SetGpuBackend, on macOS the
 // Metal provider in tools/host_metal.mm) the display driver stops refusing
@@ -2047,8 +2053,13 @@ bool Application::HalSurfaceView(unsigned lcl, Gpu::Surface &view)
     if (!view.bits) return false;
 #if defined(NEO98_MOBILE)
     constexpr unsigned chain = H::DDSCAPS_PRIMARYSURFACE | H::DDSCAPS_FLIP | H::DDSCAPS_FRONTBUFFER | H::DDSCAPS_BACKBUFFER;
+    bool scanout_format = view.bit_count == 32;
+#ifdef __ANDROID__
+    scanout_format |= view.bit_count == 16 && view.r_mask == 0x7c00 && view.g_mask == 0x3e0 &&
+                      view.b_mask == 0x1f && !view.a_mask;
+#endif
     if (ddhal && (caps & chain) && !(caps & H::DDSCAPS_TEXTURE) && !view.fourcc && !view.slices &&
-        view.bit_count == 32 && !view.depth && unsigned(view.pitch) <= ~0u / unsigned(view.height))
+        scanout_format && !view.depth && unsigned(view.pitch) <= ~0u / unsigned(view.height))
     {
         const auto &heap = ddhal->heap;
         view.session_scanout = (User::ScreenGuestAddress() && view.bits == User::ScreenBits() &&
@@ -3657,15 +3668,36 @@ unsigned Application::HalDrawPrimitives2(unsigned data)
     // when a primitive actually refers to it.
     unsigned vertex_count = 0;
     bool vertices_loaded = false;
+#ifdef __ANDROID__
+    unsigned reusable_vertex_bytes = 0;
+#endif
     auto read_vertices = [&](unsigned needed) {
         if (vertices_loaded && needed <= vertex_count) return true;
         if (!vertex_base || !needed || needed > vertex_length) return false;
         const unsigned long long wide_bytes = (unsigned long long)needed * stride;
         if (wide_bytes > ~0u - 64) return false;
         const unsigned bytes = (unsigned)wide_bytes;
+#ifdef __ANDROID__
+        // The legacy DP2 scratch keeps its prefix, even when Grow reallocates.
+        // Check the entire address range for wrap before reading its new suffix.
+        if (bytes && bytes - 1 > ~0u - vertex_base) return false;
+#ifdef NEO98_ANDROID_TRIAL
+        const unsigned prefix = trial_read_full ? 0 : reusable_vertex_bytes;
+        trial_dp2_reused += prefix;
+        trial_dp2_read += bytes - prefix;
+#else
+        const unsigned prefix = reusable_vertex_bytes;
+#endif
+        if (!virtual_memory.Access(vertex_base + prefix, bytes - prefix, false) ||
+            !Grow(h.vertices, h.vertex_capacity, bytes + 64) ||
+            !Read(vertex_base + prefix, h.vertices + prefix, bytes - prefix))
+            return false;
+        reusable_vertex_bytes = bytes;
+#else
         if (!virtual_memory.Access(vertex_base, bytes, false) ||
             !Grow(h.vertices, h.vertex_capacity, bytes + 64) || !Read(vertex_base, h.vertices, bytes))
             return false;
+#endif
         vertex_count = needed;
         vertices_loaded = true;
         return true;
@@ -3888,6 +3920,47 @@ unsigned Application::HalDrawPrimitives2(unsigned data)
     {
         const unsigned op = cmd[at], count = word(at + 2), start = at;
         at += 4;
+#ifdef __ANDROID__
+        // Draws and state changes between draws can retain the submitted
+        // vertex bytes. Blits, target changes and runtime callbacks may write
+        // guest memory; after those, the next growing draw reads the full
+        // range again. The existing cache-hit behavior is independent.
+        switch (op)
+        {
+        case H::DP2::TriangleList:
+        case H::DP2::TriangleStrip:
+        case H::DP2::TriangleFan:
+        case H::DP2::LineList:
+        case H::DP2::LineStrip:
+        case H::DP2::Points:
+        case H::DP2::IndexedTriangleList:
+        case H::DP2::IndexedTriangleList2:
+        case H::DP2::IndexedLineList2:
+        case H::DP2::IndexedLineList:
+        case H::DP2::IndexedTriangleStrip:
+        case H::DP2::IndexedTriangleFan:
+        case H::DP2::IndexedLineStrip:
+        case H::DP2::TriangleFanImm:
+        case H::DP2::LineListImm:
+        case H::DP2::DrawPrimitive:
+        case H::DP2::DrawPrimitive2:
+        case H::DP2::DrawIndexedPrimitive:
+        case H::DP2::DrawIndexedPrimitive2:
+        case H::DP2::TextureStageState:
+            break;
+        case H::DP2::RenderState:
+        case H::DP2::StateSet:
+            // The runtime can also ask the driver to write its state array.
+            if (!rstates || (rstates <= ~0u - Gpu::State::RenderStates * 4 &&
+                ((unsigned long long)rstates >= (unsigned long long)vertex_base + reusable_vertex_bytes ||
+                 rstates + Gpu::State::RenderStates * 4 <= vertex_base)))
+                break;
+            [[fallthrough]];
+        default:
+            reusable_vertex_bytes = 0;
+            break;
+        }
+#endif
         if (log && trace_calls)
         {
             char text[200];

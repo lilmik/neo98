@@ -58,7 +58,9 @@ ctest --test-dir build/mobile-core --output-on-failure
 3. 对于 `resident` 帧，在渲染队列有序读取 GPU 图像，或显式同步后读取。纹理查找失败要返回 `Fallback`，由共用层锁定输出、同步源画面并写入不透明像素。`Mapping::order` 默认为 BGRA，Android 的 RGBA 窗口在写入时直接完成通道转换。抓帧接口仍输出 BGRA。CPU 路径必须遵守两端行距，允许同一缓冲原位处理。输出暂不可用时保留上一帧并重试。
 4. 返回 `Submitted` 时保留原生目标，完成回调恰好调用一次，可能早于提交函数返回。其他状态均不调用回调。没有回调时必须同步完成。关闭时先解除 USER 屏幕映射，再关闭来宾句柄、解除渲染器、等待 GPU 完成并清除所有来宾引用。相同设备可保留已编译管线。
 
-安卓或鸿蒙的 Vulkan 适配可从 [Vulkan 渲染器](../tools/host_vulkan.cpp) 中复用绘制逻辑。[桌面呈现代码](../tools/vulkan_present.h) 依赖 X11 和 Linux 缓冲接口，需要为移动平台提供原生图像、同步和 Flutter 纹理交付。编译引擎时保留 `NEO98_MOBILE`，以启用移动版表面管理和纹理更新优化。
+Android 和 Linux 共用 [Vulkan 渲染器](../tools/host_vulkan.cpp)，各自管理[安卓窗口](../tools/vulkan_android.h)和[桌面窗口](../tools/vulkan_present.h)。Android 通过同一个图形队列向 Flutter 的 SurfaceProducer 交付帧。[Android 图形说明](android/VULKAN.md)记录了直接呈现、软件回退和画面验证。新平台保留 `NEO98_MOBILE`，以启用移动版表面管理和纹理更新优化。
+
+支持把显示命令接在同一批渲染命令后的后端，可实现 `CanAppendToFlip()`。仅在已翻页、目标仍在 GPU 且有待提交命令时延后刷新。窗口暂时失效时，下一轮调度会排空这批命令。其他后端沿用原有的提交时序。
 
 ### 音频
 

@@ -800,24 +800,37 @@ class FexCpu final : public Cpu
         }
         return true;
     }
-    bool BackShared(uint64_t h, uint64_t source)
+    bool BackShared(uint64_t first, uint64_t source, uint64_t count = 1)
     {
-        if (!Alias(WindowHost(h), reinterpret_cast<uint8_t *>(source), HostPageBytes()) ||
-            !Alias(DirectHost(h), reinterpret_cast<uint8_t *>(source), HostPageBytes()))
+        const auto bytes = count << host_page_bits;
+        if (!Alias(WindowHost(first), reinterpret_cast<uint8_t *>(source), bytes))
             return false;
-        mprotect(DirectHost(h), HostPageBytes(), PROT_READ | PROT_WRITE);
-        host_backed[h] = 1;
-        host_prot[h] = PROT_READ | PROT_WRITE;
-        shared_source[h] = source;
+        if (!Alias(DirectHost(first), reinterpret_cast<uint8_t *>(source), bytes))
+        {
+            if (!host_backed[first])
+                mmap(WindowHost(first), bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+            return false;
+        }
+        mprotect(DirectHost(first), bytes, PROT_READ | PROT_WRITE);
+        for (uint64_t h = first; h < first + count; ++h)
+        {
+            host_backed[h] = 1;
+            host_prot[h] = PROT_READ | PROT_WRITE;
+            shared_source[h] = source + ((h - first) << host_page_bits);
+        }
         return true;
     }
-    void Release(uint64_t h)
+    void Release(uint64_t first, uint64_t count = 1)
     {
-        mmap(WindowHost(h), HostPageBytes(), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
-        mmap(DirectHost(h), HostPageBytes(), PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
-        host_backed[h] = 0;
-        host_prot[h] = 0;
-        shared_source.erase(h);
+        const uint64_t bytes = count << host_page_bits;
+        mmap(WindowHost(first), bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+        mmap(DirectHost(first), bytes, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_FIXED | MAP_NORESERVE, -1, 0);
+        for (uint64_t h = first; h < first + count; ++h)
+        {
+            host_backed[h] = 0;
+            host_prot[h] = 0;
+            shared_source.erase(h);
+        }
     }
     void FreeSide(unsigned page)
     {
@@ -1012,6 +1025,28 @@ class FexCpu final : public Cpu
             const uint64_t page_source = (source - address + (h << host_page_bits));
             if (host_backed[h] && shared_source.count(h))
                 continue;
+#ifdef __ANDROID__
+            // Android need not merge adjacent ASharedMemory mappings. Mapping
+            // each 4 KiB page of a DirectDraw heap twice, in every process,
+            // exhausted the process VMA limit before the first 3D draw.
+            // Batch only unused pages belonging to one allocation. Keep the
+            // existing per-page logic for mixed pages and separate allocations.
+            if (!host_backed[h] && h < last)
+            {
+                int fd;
+                uint64_t offset, available;
+                if (LinuxSharedMemory::Find(reinterpret_cast<void *>(page_source), HostPageBytes(),
+                                            fd, offset, &available))
+                {
+                    const auto limit = std::min(last + 1, h + (available >> host_page_bits));
+                    uint64_t end = h + 1;
+                    while (end < limit && !host_backed[end]) ++end;
+                    if (!BackShared(h, page_source, end - h)) return CpuError::Map;
+                    h = end - 1;
+                    continue;
+                }
+            }
+#endif
             if (host_backed[h])
             {
                 // Private guest pages already live in this host page (a
@@ -1048,7 +1083,9 @@ class FexCpu final : public Cpu
         }
         for (uint64_t h = first; h <= last; ++h)
         {
+#ifndef __ANDROID__
             host_prot[h] = 0xff;
+#endif
             ApplyHost(h);
         }
         ForgetFailedFetches(address, size);
@@ -1067,8 +1104,24 @@ class FexCpu final : public Cpu
             pages[p] = 0;
             FreeSide((unsigned)p);
         }
-        for (uint64_t h = (uint64_t)address >> host_page_bits; h <= ((uint64_t)address + size - 1) >> host_page_bits; ++h)
+        const uint64_t last = ((uint64_t)address + size - 1) >> host_page_bits;
+        for (uint64_t h = (uint64_t)address >> host_page_bits; h <= last; ++h)
         {
+#ifdef __ANDROID__
+            // Undo a complete run with two mappings as well. Boundary pages
+            // with private neighbours still go through Privatize/ApplyHost.
+            if (h < last && !AnyMapped(h))
+            {
+                uint64_t end = h + 1;
+                while (end <= last && !AnyMapped(end)) ++end;
+                Release(h, end - h);
+                for (uint64_t i = h; i < end; ++i) has_side[i] = 0;
+                memset(read_ok + h * PerHost(), 0, (end - h) * PerHost());
+                memset(write_ok + h * PerHost(), 0, (end - h) * PerHost());
+                h = end - 1;
+                continue;
+            }
+#endif
             UpdateSide(h);
             if (!Privatize(h))
                 return CpuError::NoMemory;

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../../runtime/Outputs.h"
 #include "../../core/Runtime.h"
+#include "host_vulkan.h"
 #ifdef NEO98_ANDROID_TRIAL
 #include "tests/TrialSurface.h"
 #endif
 #include <aaudio/AAudio.h>
+#include <android/log.h>
 #include <android/native_window.h>
 #include <algorithm>
 #include <atomic>
@@ -18,12 +20,79 @@
 namespace {
 class AndroidDisplay final : public N98Display::Backend {
     ANativeWindow_Buffer buffer{};
+    bool native = false;
+    bool restoreFormat = false;
 
 public:
+    Gpu::Backend *Install() override {
+#ifdef NEO98_ANDROID_TRIAL
+        if (trialPath == TrialSurface::Software) return nullptr;
+#endif
+        auto *gpu = HostVulkan::Install();
+        __android_log_print(gpu ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, "Neo98GPU",
+            "Renderer %s, Android presentation %s", gpu ? HostVulkan::DeviceName() : "Windows software",
+            gpu && HostVulkan::CanPresentAndroid() ? "available" : "CPU");
+        return gpu;
+    }
+
+    bool Prepare() override {
+#ifdef NEO98_ANDROID_TRIAL
+        if (trialPath == TrialSurface::Readback) return false;
+#endif
+        native = HostVulkan::CanPresentAndroid();
+        return native;
+    }
+    bool CanAppendToFlip() const override { return native; }
+
+    N98Display::Result Present(const N98Display::Frame &frame, void *target,
+                               void *, N98Display::Completion) override {
+        if (!native || !frame.Valid()) return N98Display::Fallback;
+        const auto result = HostVulkan::PresentAndroid(frame, static_cast<ANativeWindow *>(target));
+        if (result == N98Display::Fallback) {
+            // ANativeWindow_lock connects the CPU producer until this Surface
+            // is destroyed. Never keep trying Vulkan on a CPU-owned queue.
+            __android_log_print(ANDROID_LOG_WARN, "Neo98GPU", "Using synchronized CPU presentation");
+        }
+        return result;
+    }
+
+    void Invalidate() override {
+        if (!native) return;
+        HostVulkan::InvalidateAndroid();
+        native = false;
+        restoreFormat = true;
+        N98Media::SuspendDirectPresentation();
+    }
+
+    void EndSession() override {
+        // Aggregate only, once per Windows session. This also lets a local
+        // release build confirm actual GPU work without the QA harness.
+        const auto stats = HostVulkan::Statistics();
+        if (stats.batches || stats.presents) LogStatistics();
+        native = false;
+        restoreFormat = false;
+        HostVulkan::EndSession();
+    }
+
+    unsigned long long RenderPasses() const override { return HostVulkan::Statistics().batches; }
+    void LogStatistics() const override {
+        const auto s = HostVulkan::Statistics();
+        __android_log_print(ANDROID_LOG_INFO, "Neo98GPU",
+            "draws=%llu batches=%llu pipelines=%llu textures=%llu readbacks=%llu resident=%llu ram=%llu skipped=%llu merged=%llu tnl=%llu",
+            s.draws, s.batches, s.pipelines, s.uploads, s.readbacks, s.resident, s.ram, s.skipped,
+            s.merged_draws, s.direct_tnl);
+    }
+
     bool Map(void *target, N98Display::Mapping &map) override {
         auto *window = static_cast<ANativeWindow *>(target);
         int width, height;
         neo98_extent(&width, &height);
+        // A retiring swapchain may have negotiated BGRA. CPU output always
+        // writes RGBA, and must reconnect only after Vulkan has detached.
+        if (restoreFormat) {
+            if (ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888)) return false;
+            restoreFormat = false;
+        }
 #ifdef NEO98_ANDROID_TRIAL
         const auto before = TrialSurface::Clock::now();
 #endif

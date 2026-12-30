@@ -217,6 +217,12 @@ static int mountDrive(const char *drive) {
     return 1;
 }
 
+#ifdef NEO98_ANDROID_TRIAL
+static std::string trialCommand;
+void neo98_trial_command(const char *command) { trialCommand = command; }
+unsigned neo98_trial_flips() { return guestSession ? guestSession->HalPresents() : 0; }
+#endif
+
 int neo98_start(const char *drive, const char *path, int width, int height) {
     if (guestSession) return fail("Windows 已在运行。");
     error.clear();
@@ -291,6 +297,9 @@ int neo98_start(const char *drive, const char *path, int width, int height) {
     // Match Explorer's exefile open verb. MFC interprets an unquoted
     // remainder of a program path as a document to open at startup.
     if (!bootDos && program.find(' ') != std::string::npos) command = "\"" + program + "\"";
+#ifdef NEO98_ANDROID_TRIAL
+    if (!bootDos && !trialCommand.empty()) command = trialCommand;
+#endif
 #ifdef NEO98_DEVICE_TESTING
     // Fixed workload shared with the host interpreter profiling harness.
     if (MobileProfile::log && program == "C:\\N98TEST\\DEMO3D.EXE") {

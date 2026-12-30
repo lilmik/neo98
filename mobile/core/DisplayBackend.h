@@ -24,6 +24,9 @@ public:
     virtual ~Backend() = default;
     virtual Gpu::Backend *Install() { return nullptr; }
     virtual bool Prepare() { return false; }
+    // A synchronous producer on the renderer's own queue may append the
+    // presentation pass to the last batch of a paced flip.
+    virtual bool CanAppendToFlip() const { return false; }
     // Sample resident textures on the rendering queue or synchronize with it.
     // Finish reading all borrowed RAM and pointer planes before returning.
     // Only a retained GPU resource may outlive the call, via Submitted.

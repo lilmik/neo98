@@ -7,7 +7,9 @@
 
 namespace N98Display {
 using Completion = void (*)(void *, int);
-enum Result { Fallback = -1, Unchanged = 0, Ready = 1, Submitted = 2 };
+// A temporarily unavailable native queue must not be acquired by the CPU.
+// Fallback, in contrast, authorizes Map on this target immediately.
+enum Result { Retry = -2, Fallback = -1, Unchanged = 0, Ready = 1, Submitted = 2 };
 
 struct Pointer {
     int x = 0, y = 0;
@@ -35,7 +37,7 @@ struct Pointer {
 struct Frame {
     Win98DisplayModes::Surface surface{};
     Pointer pointer{};
-    bool resident = false;  // Only a live 32-bit DirectDraw scanout.
+    bool resident = false;  // A live DirectDraw scanout, BGRA32 or X1RGB555.
     bool screen = false;    // USER calls ReleaseScreen before freeing this allocation.
     struct { int left = 0, top = 0, right = 0, bottom = 0; } systemDialog;
 
@@ -44,7 +46,7 @@ struct Frame {
         const auto &p = pointer;
         return s.bits && s.width >= 1 && s.width <= 4096 && s.height >= 1 && s.height <= 4096 &&
                (s.depth == 8 || s.depth == 16 || s.depth == 24 || s.depth == 32) &&
-               (!resident || s.depth == 32) && s.stride >= s.width * (s.depth / 8) &&
+               (!resident || s.depth == 32 || s.depth == 16) && s.stride >= s.width * (s.depth / 8) &&
                uint64_t(s.stride) * s.height <= UINT32_MAX &&
                p.width <= 128 && p.height <= 128 && (!p.width || !p.height || (p.mask && p.color));
     }
@@ -84,17 +86,18 @@ static_assert(sizeof(int) == 4 && sizeof(Layout) == 286 * 4 &&
 // Keep only geometry here. Never retain guest pointers or a second palette.
 struct TextureKey {
     uint64_t revision = 0;
-    int width = 0, height = 0;
+    int width = 0, height = 0, depth = 0;
     int x = 0, y = 0;
     unsigned cursorWidth = 0, cursorHeight = 0;
 
     TextureKey() = default;
     TextureKey(const Frame &f, uint64_t serial)
         : revision(f.resident ? serial : 0), width(f.surface.width), height(f.surface.height),
-          x(f.pointer.x), y(f.pointer.y), cursorWidth(f.pointer.width), cursorHeight(f.pointer.height) {}
+          depth(f.surface.depth), x(f.pointer.x), y(f.pointer.y), cursorWidth(f.pointer.width), cursorHeight(f.pointer.height) {}
     bool Reuses(const TextureKey &previous, bool sameCursor) const {
         return revision && revision == previous.revision && sameCursor &&
-               width == previous.width && height == previous.height && x == previous.x && y == previous.y &&
+               width == previous.width && height == previous.height && depth == previous.depth &&
+               x == previous.x && y == previous.y &&
                cursorWidth == previous.cursorWidth && cursorHeight == previous.cursorHeight;
     }
 };

@@ -60,6 +60,12 @@ int main() {
     assert(!TextureKey(frame, 7).Reuses(TextureKey(frame, 7), true));
     frame.resident = true;
     assert(!TextureKey(frame, 0).Reuses(TextureKey(frame, 0), true));
+    const TextureKey fullColor(frame, 7);
+    frame.surface.depth = 16;
+    assert(frame.Valid() && !TextureKey(frame, 7).Reuses(fullColor, true));
+    frame.surface.depth = 24;
+    assert(!frame.Valid());
+    frame.surface.depth = 32;
     assert(frame.pointer.Matches(nullptr, 0));
     unsigned mask[] = {0, 0xffffff, 0xffffff, 0, 0xffffff, 0};
     unsigned color[] = {0x123456, 0, 0xffffff, 0xabcd, 0, 0xef};

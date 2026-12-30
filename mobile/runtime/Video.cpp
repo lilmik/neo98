@@ -17,7 +17,7 @@ namespace {
 using App = X86::Application;
 N98Display::Backend *display;
 Gpu::Backend *gpu;
-bool direct;
+bool direct, awaitingFlip;
 using Clock = std::chrono::steady_clock;
 Clock::time_point deadline;
 unsigned presented;
@@ -42,7 +42,7 @@ bool readFrame(N98Display::Frame &frame) {
         if (User::IndexedSystemDialog(dialog))
             frame.systemDialog = {dialog.left, dialog.top, dialog.right, dialog.bottom};
         frame.screen = gpu && s.bits == User::ScreenBits() && s.stride == User::ScreenStride();
-        frame.resident = s.depth == 32 && gpu && gpu->CanScanout(s.bits);
+        frame.resident = (s.depth == 32 || s.depth == 16) && gpu && gpu->CanScanout(s.bits);
         if (gpu && !frame.resident) {
             Gpu::Surface surface;
             surface.bits = const_cast<unsigned char *>(s.bits);
@@ -92,6 +92,7 @@ N98Display::Backend *Display() { return display; }
 void StartVideo(N98Display::Backend &provider) {
     deadline = {};
     presented = 0;
+    awaitingFlip = false;
     display = &provider;
     gpu = display->Install();
     App::SetGpuBackend(gpu);
@@ -120,11 +121,26 @@ void FlushVideoIfDue(App &guest) {
     if (!gpu) return;
     const auto frame = App::PacedFrameSerial();
     const auto now = Clock::now();
-    if (frame != presented || now >= deadline || (gpu->HasPendingWork() && !guest.SystemRunnable())) {
-        gpu->Flush();
+    if (awaitingFlip || frame != presented || now >= deadline ||
+        (gpu->HasPendingWork() && !guest.SystemRunnable())) {
+        // The session captures every paced flip immediately after the pump.
+        // Keep the completed draw and native presentation in one submission
+        // when both use the same queue. Idle/timeout flushes are unchanged.
+        const bool append = !awaitingFlip && frame != presented && direct && display->CanAppendToFlip() &&
+                            gpu->HasPendingWork() && User::PresentationSurface() &&
+                            gpu->CanScanout(User::ScanoutBits());
+        if (!append) gpu->Flush();
+        // A producer can disappear between this pump and presentation. If
+        // delivery never happens, drain the batch on the very next pump.
+        awaitingFlip = append;
         presented = frame;
         deadline = now + std::chrono::microseconds(16667);
     }
+}
+
+void SuspendDirectPresentation() {
+    direct = false;
+    User::SetHostDirectPresentation(false);
 }
 
 void DetachVideo() {
@@ -164,8 +180,10 @@ int neo98_present(void *target, void *context, Neo98FrameCompletion completion) 
     MobileProfile::Scope time(MobileProfile::display);
 #endif
     N98Display::Frame frame;
-    return display->Deliver(direct && readFrame(frame) ? &frame : nullptr, target, context,
-                            completion, copyFrame);
+    const int result = display->Deliver(direct && readFrame(frame) ? &frame : nullptr, target, context,
+                                        completion, copyFrame);
+    if (result == N98DisplayReady || result == N98DisplayCopied) awaitingFlip = false;
+    return result;
 }
 int neo98_copy_frame(uint8_t *output, int outputPitch, int width, int height) {
     return copyFrame(output, outputPitch, width, height, N98Display::PixelOrder::BGRA);
