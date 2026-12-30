@@ -683,7 +683,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                         child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                                '${Resolution.dimensions(output)}    ·    $gestures    双指缩放与平移',
+                                '${Resolution.dimensions(output)}    ·    $gestures',
                                 style: const TextStyle(
                                     color: Color(0xffbdd1d6), fontSize: 12)))),
                 ]);
@@ -774,10 +774,9 @@ class GuestSurface extends StatefulWidget {
 }
 
 class _GuestSurfaceState extends State<GuestSurface> {
-  final Map<int, Offset> _touches = {};
+  final Set<int> _touches = {};
   Size _area = Size.zero, _picture = Size.zero;
-  double _zoom = 1, _baseZoom = 1, _distance = 0;
-  Offset _offset = Offset.zero, _anchor = Offset.zero, _start = Offset.zero;
+  Offset _start = Offset.zero;
   bool _drag = false, _multi = false, _right = false;
   int _contactButton = kPrimaryMouseButton;
   int? _mouse;
@@ -817,24 +816,22 @@ class _GuestSurfaceState extends State<GuestSurface> {
     }
   }
 
-  Rect get _fitted {
+  Rect get rect {
     final fit =
         math.min(_area.width / _picture.width, _area.height / _picture.height);
-    final size = _picture * (fit * _zoom);
+    final size = _picture * fit;
     final align = widget.alignTop && size.height <= _area.height
         ? Alignment.topCenter
         : Alignment.center;
     return align.inscribe(size, Offset.zero & _area);
   }
 
-  Rect get rect => _fitted.shift(_offset);
-
   void _send(Offset pos, int mask) {
     if (_area.isEmpty || _picture.isEmpty) return;
     final box = rect;
     final p = pos - box.topLeft;
     // Fractional viewport heights can put an exact pixel boundary a few
-    // floating-point steps below its integer coordinate after a pinch.
+    // floating-point steps below its integer coordinate.
     const epsilon = 1e-9;
     widget.model.pointer((p.dx * _picture.width / box.width + epsilon).floor(),
         (p.dy * _picture.height / box.height + epsilon).floor(), mask);
@@ -945,7 +942,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
     }
     if (_mouse != null) return;
     _up();
-    _touches[e.pointer] = e.localPosition;
+    _touches.add(e.pointer);
     _hold?.cancel();
     if (_touches.length == 1) {
       _start = e.localPosition;
@@ -972,12 +969,11 @@ class _GuestSurfaceState extends State<GuestSurface> {
           _click(kSecondaryMouseButton);
         });
       }
-    } else if (_touches.length == 2) {
+    } else {
+      // The first contact has been released above. Ignore every remaining
+      // contact until all fingers lift, including the last finger's tap.
       _multi = true;
-      final p = _touches.values.toList();
-      _distance = math.max(1.0, (p.first - p.last).distance);
-      _baseZoom = _zoom;
-      _anchor = ((p.first + p.last) / 2 - rect.center) / _zoom;
+      _panelTouch = null;
     }
   }
 
@@ -986,22 +982,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
       if (!widget.model.pointerLocked) _send(e.localPosition, e.buttons & 7);
       return;
     }
-    if (!_touches.containsKey(e.pointer)) return;
-    _touches[e.pointer] = e.localPosition;
-    if (_multi) {
-      if (_touches.length != 2) return;
-      final p = _touches.values.toList();
-      setState(() {
-        _zoom = (_baseZoom * (p.first - p.last).distance / _distance)
-            .clamp(1, 5)
-            .toDouble();
-        final delta = (p.first + p.last) / 2 - _fitted.center - _anchor * _zoom;
-        final dx = math.max(0.0, (rect.width - _area.width) / 2);
-        final dy = math.max(0.0, (rect.height - _area.height) / 2);
-        _offset = Offset(delta.dx.clamp(-dx, dx), delta.dy.clamp(-dy, dy));
-      });
-      return;
-    }
+    if (_multi || !_touches.contains(e.pointer)) return;
     if (_right || !rect.contains(_start)) return;
     if (!_drag && (e.localPosition - _start).distance > 5) {
       _hold?.cancel();
@@ -1018,7 +999,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
       _pressed = null;
       return;
     }
-    if (_touches.remove(e.pointer) == null) return;
+    if (!_touches.remove(e.pointer)) return;
     _hold?.cancel();
     if (_multi || _right) return;
     if (_drag) {
@@ -1050,11 +1031,8 @@ class _GuestSurfaceState extends State<GuestSurface> {
           _pressed = null;
           _area = constraints.biggest;
           _picture = widget.model.frame;
-          _zoom = 1;
-          _offset = Offset.zero;
         }
         if (_area.isEmpty) return const SizedBox.shrink();
-        final zoomPercent = (_zoom * 100).round();
         return Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: _down,
@@ -1084,8 +1062,7 @@ class _GuestSurfaceState extends State<GuestSurface> {
                 child: Semantics(
                   identifier: 'desktop.screen',
                   image: true,
-                  label: 'Windows 98 桌面，${Resolution.dimensions(_picture)}'
-                      '${zoomPercent > 100 ? '，缩放 $zoomPercent%' : ''}',
+                  label: 'Windows 98 桌面，${Resolution.dimensions(_picture)}',
                   value: widget.model.window,
                   child: widget.model.screenPlane
                       ? UiKitView(

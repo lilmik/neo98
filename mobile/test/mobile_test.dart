@@ -110,6 +110,25 @@ Future<void> relay(WidgetTester t, FakePort port, int phase, Offset point,
   ]);
 }
 
+Future<void> expectFixedScreen(
+    WidgetTester t, FakePort port, Finder screen) async {
+  final rect = t.getRect(screen);
+  final start = port.args('pointer').length;
+  final first = await t.startGesture(rect.center - const Offset(60, 0));
+  final second = await t.startGesture(rect.center + const Offset(60, 0));
+  await first.moveBy(const Offset(-60, 30));
+  await second.moveBy(const Offset(60, 30));
+  await t.pump(const Duration(seconds: 1));
+  expect(t.getRect(screen), rect);
+  await first.up();
+  await second.moveBy(const Offset(0, 50));
+  await second.up();
+  await t.pump(const Duration(milliseconds: 100));
+  expect(t.getRect(screen), rect);
+  expect(
+      port.args('pointer').sublist(start).cast<List>().map((e) => e.last), [0]);
+}
+
 void main() {
   test('half-width input supports DOS paths, redirection and formulas', () {
     expect(halfWidthInput('ｄｉｒ　Ｃ：、目录、文件。txt》Ｃ：、a。txt'),
@@ -831,6 +850,7 @@ void main() {
     await port.callback!('frame', {'width': 800, 'height': 1200});
     await t.pumpAndSettle();
     expect(t.getRect(picture), Offset.zero & size);
+    await expectFixedScreen(t, port, picture);
     expect(find.byKey(const ValueKey('trackpad')), findsNothing);
     for (final x in [0, 799]) {
       for (final y in [0, 1199]) {
@@ -916,29 +936,16 @@ void main() {
         of: find.byType(GuestSurface), matching: find.byType(UiKitView));
     final rect = t.getRect(plane);
     expect(find.bySemanticsLabel(screenLabel), findsOneWidget);
-    final first =
-        await t.startGesture(rect.center - const Offset(60, 0), pointer: 1);
-    final second =
-        await t.startGesture(rect.center + const Offset(60, 0), pointer: 2);
-    await first.moveBy(const Offset(-60, 0));
-    await second.moveBy(const Offset(60, 0));
-    await t.pump();
-    final zoomed = t.getRect(plane);
-    expect(zoomed.width, closeTo(rect.width * 2, .01));
-    final zoomPercent = (zoomed.width / rect.width * 100).round();
-    final zoomedLabel = '$screenLabel，缩放 $zoomPercent%';
-    expect(find.bySemanticsLabel(zoomedLabel), findsOneWidget);
-    await first.up();
-    await second.up();
-    expect(port.args('pointer').map((e) => (e as List).last), everyElement(0));
+    await expectFixedScreen(t, port, plane);
+    expect(find.bySemanticsLabel(screenLabel), findsOneWidget);
 
     await port.callback!('textureFallback', null);
     await t.pumpAndSettle();
     expect(model.screenPlane, isFalse);
     expect(find.byType(UiKitView), findsNothing);
     expect(t.widget<Texture>(find.byType(Texture)).textureId, textureId);
-    expect(t.getRect(find.byType(Texture)), zoomed);
-    expect(find.bySemanticsLabel(zoomedLabel), findsOneWidget);
+    expect(t.getRect(find.byType(Texture)), rect);
+    expect(find.bySemanticsLabel(screenLabel), findsOneWidget);
     expect(port.args('start'), hasLength(2));
     expect(t.takeException(), isNull);
   });
@@ -2007,16 +2014,8 @@ void main() {
     fake.state['touchAsMouse'] = true;
     final port = await show(t, desktop: true, fake: fake);
     final picture = find.byType(Texture);
-    final center = t.getCenter(picture), width = t.getSize(picture).width;
-    final a = await t.startGesture(center - const Offset(50, 0), pointer: 1);
-    final b = await t.startGesture(center + const Offset(50, 0), pointer: 2);
-    await a.moveBy(const Offset(-50, 0));
-    await b.moveBy(const Offset(50, 0));
-    await t.pump(const Duration(seconds: 1));
-    expect(t.getSize(picture).width, closeTo(width * 2, .01));
-    await a.up();
-    await b.up();
-    expect(port.args('pointer').map((e) => (e as List).last), everyElement(0));
+    final center = t.getCenter(picture);
+    await expectFixedScreen(t, port, picture);
     final mouse = await t.createGesture(
         kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
     await mouse.addPointer(location: center);
@@ -2210,6 +2209,31 @@ void main() {
     expect(port.args('pointer'), hasLength(n));
   });
 
+  testWidgets('second touch releases a drag until every finger lifts',
+      (t) async {
+    final port = await show(t, desktop: true);
+    final center = t.getCenter(find.byType(Texture));
+    final first = await t.startGesture(center);
+    await first.moveBy(const Offset(40, 0));
+    expect((port.args('pointer').last as List).last, 1);
+    final second = await t.startGesture(center - const Offset(60, 0));
+    expect((port.args('pointer').last as List).last, 0);
+    final released = port.args('pointer').length;
+    await second.up();
+    await first.moveBy(const Offset(40, 0));
+    await t.pump(const Duration(seconds: 1));
+    await first.up();
+    expect(port.args('pointer'), hasLength(released));
+
+    await t.tapAt(center);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(port.args('pointer').sublist(released), [
+      [400, 300, 0],
+      [400, 300, 1],
+      [400, 300, 0]
+    ]);
+  });
+
   testWidgets('letterboxing, tap, right click, drag, pinch and DOS mode switch',
       (t) async {
     final port = await show(t, desktop: true);
@@ -2233,16 +2257,7 @@ void main() {
     ]);
     await t.dragFrom(rect.center, const Offset(100, 50));
     expect((port.args('pointer').last as List).last, 0);
-    final first =
-        await t.startGesture(rect.center - const Offset(60, 0), pointer: 1);
-    final second =
-        await t.startGesture(rect.center + const Offset(60, 0), pointer: 2);
-    await first.moveBy(const Offset(-60, 0));
-    await second.moveBy(const Offset(60, 0));
-    await t.pump();
-    expect(t.getSize(texture).width, closeTo(rect.width * 2, .01));
-    await first.up();
-    await second.up();
+    await expectFixedScreen(t, port, texture);
     await port.callback!(
         'frame', {'width': 640, 'height': 400, 'window': 'tty|0|0|DOS'});
     await t.pump();

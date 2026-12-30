@@ -1027,19 +1027,13 @@ final class Neo98UITests: XCTestCase {
             guard frame.count == 4, let left = Int(frame[1]), let top = Int(frame[2]) else { return false }
             return CGFloat(left) > x + 40 && CGFloat(top) > y + 25
         }
-        let resolution = "800 × 600"
-        XCTAssertTrue(display.label.contains(resolution))
-        XCTAssertFalse(display.label.contains("，缩放 "))
+        let bounds = display.frame
+        let label = display.label
         capture("Drag" + screenshotSuffix)
         display.pinch(withScale: 1.8, velocity: 1.5)
-        wait(display, for: "zoomed desktop") { item in
-            let prefix = "Windows 98 桌面，" + resolution + "，缩放 "
-            let label = item.label
-            guard label.hasPrefix(prefix), label.hasSuffix("%"),
-                  let zoom = Int(label.dropFirst(prefix.count).dropLast()) else { return false }
-            return zoom > 108
-        }
-        capture("Zoom" + screenshotSuffix)
+        XCTAssertEqual(display.frame, bounds)
+        XCTAssertEqual(display.label, label)
+        capture("FixedDesktop" + screenshotSuffix)
     }
 
     func testNotepadSave() {

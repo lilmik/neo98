@@ -14,7 +14,7 @@ flutter analyze
 flutter test --reporter expanded
 ```
 
-[main.dart](lib/main.dart) 负责启动和主题。[library.dart](lib/library.dart) 展示系统库和显示设置。[desktop.dart](lib/desktop.dart) 将平台纹理放入 Flutter 布局，处理鼠标、触摸、缩放与文字输入。[runtime.dart](lib/runtime.dart) 定义运行状态、程序相对路径和平台接口。`mobile/ios/Flutter/AppFrameworkInfo.plist` 是 Flutter 构建输入，运行项目位于 [ios/Neo98.xcodeproj](../ios/Neo98.xcodeproj)。
+[main.dart](lib/main.dart) 负责启动和主题。[library.dart](lib/library.dart) 展示系统库和显示设置。[desktop.dart](lib/desktop.dart) 将平台纹理放入 Flutter 布局，处理鼠标、触摸与键盘输入。双指操作不会缩放或平移桌面。[runtime.dart](lib/runtime.dart) 定义运行状态、程序相对路径和平台接口。`mobile/ios/Flutter/AppFrameworkInfo.plist` 是 Flutter 构建输入，运行项目位于 [ios/Neo98.xcodeproj](../ios/Neo98.xcodeproj)。
 
 ## 单独构建运行层
 
