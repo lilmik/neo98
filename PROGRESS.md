@@ -1,8 +1,14 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-30 22:24（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-30 22:35（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **平板 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## iPad 与 Mac 同步
+
+已交接。第十代 iPad 已从第 12 版升级到 0.1.3（16），独立导入 Win98SE-DX9-Games。导入报告为 imported，原两套系统目录均保留，新增一套。已覆盖安装常规 Release 并启动。设备测试工具对 iPadOS 16 旋转接口增加了版本判断。
+
+Mac 已备份旧应用，签名校验通过，安装并重新启动。SDL 主窗口启用 Retina 输出，桌面放大改用最近邻采样，缩小与视频沿用原过滤。未改来宾分辨率。待用户体验非整数放大时的图标、文字和鼠标定位，未追加游戏测试。
 
 ## DirectX 运行环境复核
 

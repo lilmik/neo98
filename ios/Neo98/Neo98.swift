@@ -39,7 +39,7 @@ import Metal
         host.connect(window)
         window.makeKeyAndVisible()
         #if (DEBUG && targetEnvironment(simulator)) || NEO98_DEVICE_TESTING
-        if ProcessInfo.processInfo.arguments.contains("--test-mark") {
+        if #available(iOS 16.0, *), ProcessInfo.processInfo.arguments.contains("--test-mark") {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeLeft))
         }
         #endif

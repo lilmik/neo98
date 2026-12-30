@@ -2357,6 +2357,9 @@ int main(int real_argc, char **real_argv)
                                                                        : HostGameMachine::Leaf(game_machine_folder);
     SDL_Window *window = SDL_CreateWindow(window_name.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           800 * scale, 600 * scale,
+#ifdef __APPLE__
+                                          SDL_WINDOW_ALLOW_HIGHDPI |
+#endif
                                           SDL_WINDOW_HIDDEN | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     // NEO98_UNCAPPED (benchmarks): the guest runs on this thread, so a present
     // that waits for the display would hold the program back as well.
@@ -6891,14 +6894,16 @@ int main(int real_argc, char **real_argv)
                 }
                 if (full && overlay) SDL_RenderCopy(renderer, overlay, nullptr, &screen);
                 else {
-                    // Whole device pixels per guest pixel stay sharp (nearest);
-                    // a fitted or stretched picture is smoothed.
-                    SDL_SetTextureScaleMode(texture, screen.w % frame_w == 0 && screen.h % frame_h == 0
-                                                         ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
                     const SDL_Rect part{canvas_crop_x, canvas_crop_y, canvas_w, canvas_h};
                     const bool crop = canvas_crop && part.x + part.w <= frame_w && part.y + part.h <= frame_h;
-                    if (crop) SDL_SetTextureScaleMode(texture, screen.w % part.w == 0 && screen.h % part.h == 0
-                                                                   ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
+                    const int source_w = crop ? part.w : frame_w, source_h = crop ? part.h : frame_h;
+#ifdef __APPLE__
+                    // Use the backing pixels directly when enlarging the guest desktop.
+                    const bool sharp = screen.w >= source_w && screen.h >= source_h;
+#else
+                    const bool sharp = screen.w % source_w == 0 && screen.h % source_h == 0;
+#endif
+                    SDL_SetTextureScaleMode(texture, sharp ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
                     for (const auto &a : video_areas) {
                         if (crop) break;
                         // The area in renderer pixels, black, and Kodi's
