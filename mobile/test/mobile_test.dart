@@ -376,6 +376,7 @@ void main() {
     await t.tap(find.byTooltip('全屏'));
     await t.pumpAndSettle();
     expect(t.getSize(find.byType(Texture)), const Size(1180, 820));
+    expect(find.text('Ctrl+Alt+Del'), findsNothing);
     final restore = find.byTooltip('退出全屏');
     final before = t.getCenter(restore);
     await t.drag(restore, const Offset(-160, 100));
@@ -384,6 +385,7 @@ void main() {
     expect(port.args('pointer'), isEmpty);
     await t.tap(find.byTooltip('退出全屏'));
     await t.pumpAndSettle();
+    expect(find.text('Ctrl+Alt+Del'), findsOneWidget);
     expect(find.byTooltip('键盘'), findsOneWidget);
   });
 
@@ -960,6 +962,11 @@ void main() {
     final viewport = find.byKey(const ValueKey('desktop.viewport'));
     final bounds = t.getRect(viewport);
     final toggle = find.byTooltip('系统快捷键');
+    expect(find.text('Ctrl+Alt+Del'), findsOneWidget);
+    await t.tap(toggle);
+    await t.pumpAndSettle();
+    expect(find.text('Ctrl+Alt+Del'), findsNothing);
+    expect(t.getRect(viewport), bounds);
     await t.tap(toggle);
     await t.pumpAndSettle();
     expect(t.getRect(viewport), bounds);
@@ -1021,8 +1028,7 @@ void main() {
       'shortcut scrolling does not send a chord and pause hides shortcuts',
       (t) async {
     final port = await show(t, desktop: true, size: const Size(390, 844));
-    await t.tap(find.byTooltip('系统快捷键'));
-    await t.pumpAndSettle();
+    expect(find.text('Ctrl+Alt+Del'), findsOneWidget);
     await t.drag(find.text('Alt+Tab'), const Offset(-280, 0));
     await t.pumpAndSettle();
     expect(port.args('key'), isEmpty);
@@ -1310,7 +1316,7 @@ void main() {
     final letter = await t.startGesture(t.getCenter(find.text('C')));
     await letter.up();
     await ctrl.up();
-    await t.tap(find.text('Win'));
+    await t.tap(find.bySemanticsIdentifier('desktop.key.91'));
     await t.tap(find.text('Caps'));
     await t.pump();
     expect(port.args('key'), [
@@ -1632,6 +1638,8 @@ void main() {
     fake.state['supportsPointerLock'] = false;
     fake.state['touchAsMouse'] = true;
     final port = await show(t, desktop: true, fake: fake);
+    await t.tap(find.byTooltip('系统快捷键'));
+    await t.pumpAndSettle();
     expect(find.textContaining('长按右键'), findsNothing);
     final center = t.getCenter(find.byType(Texture));
     final press = await t.startGesture(center);
@@ -1766,6 +1774,8 @@ void main() {
     fake.state['simulatorCalibration'] = true;
     fake.state['test'] = ['--test-touchscreen'];
     final port = await show(t, desktop: true, fake: fake);
+    await t.tap(find.byTooltip('系统快捷键'));
+    await t.pumpAndSettle();
     expect(find.textContaining('长按右键'), findsOneWidget);
     final center = t.getCenter(find.byType(Texture));
     await relay(t, port, 1, center);

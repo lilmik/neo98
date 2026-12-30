@@ -1,8 +1,14 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 00:51（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 00:56（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.3) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 **公开平板版 0.1.3（16）**　OPPO 已用原证书原位升级。系统库保留两套 Win98，安装后启动到新增的 840 × 630 桌面并交还用户。iPadOS 未签名 IPA 已留存。停止连续真机测试，由用户自行体验。
+
+## 快捷键栏默认展开
+
+OPPO 已同签名原位升级至 Android 0.1.3（22），启动到 Neo98 前台后交给用户。进入桌面时默认展开快捷键栏，可手动收起，暂停和全屏时隐藏。保留游戏快捷方向键，并修正缩放后像素边界取整偏差。
+
+Flutter 测试 81/81、静态分析、iOS 界面测试源码语法检查通过。FEX、Vulkan、16 KB 对齐和签名校验通过。未更新 iPad，OPPO 实际使用交由用户验证。
 
 ## Android 侧滑返回保护
 

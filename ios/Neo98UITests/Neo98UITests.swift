@@ -917,7 +917,6 @@ final class Neo98UITests: XCTestCase {
         }
         win.tap()
         checkStart("VirtualWin")
-        element("desktop.shortcuts").tap()
         element("desktop.shortcut.2.27").tap()
         checkStart("VirtualControlEscape")
         element("desktop.shortcuts").tap()

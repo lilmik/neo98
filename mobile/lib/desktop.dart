@@ -54,7 +54,7 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
   PhysicalKeyboardKey? _soloWin;
   bool _hostTab = false;
   bool _keyboard = false, _ctrl = false, _alt = false, _full = false;
-  bool _shortcuts = false;
+  bool _shortcuts = true;
   bool? _forceHalfWidth;
   Alignment _exitPosition = Alignment.centerRight;
   bool get _halfWidth => _forceHalfWidth ?? model.halfWidth;
@@ -796,10 +796,10 @@ class _DesktopState extends State<Desktop> with WidgetsBindingObserver {
                                 ? const SizedBox.shrink()
                                 : PortraitControls(
                                     model: model, shortcuts: _shortcuts))
-                      else if (!_full && _shortcuts && !blocked)
-                        const SizedBox.shrink()
                       else if (!_full && model.startupProgram == 'elemarts')
                         _gameKeys(!blocked)
+                      else if (!_full && _shortcuts && !blocked)
+                        const SizedBox.shrink()
                       else if (!_full)
                         Padding(
                             padding: const EdgeInsets.symmetric(
@@ -957,8 +957,11 @@ class _GuestSurfaceState extends State<GuestSurface> {
     if (_area.isEmpty || _picture.isEmpty) return;
     final box = rect;
     final p = pos - box.topLeft;
-    widget.model.pointer((p.dx * _picture.width / box.width).floor(),
-        (p.dy * _picture.height / box.height).floor(), mask);
+    // Fractional viewport heights can put an exact pixel boundary a few
+    // floating-point steps below its integer coordinate after a pinch.
+    const epsilon = 1e-9;
+    widget.model.pointer((p.dx * _picture.width / box.width + epsilon).floor(),
+        (p.dy * _picture.height / box.height + epsilon).floor(), mask);
     _pressed = mask != 0 ? pos : null;
   }
 
