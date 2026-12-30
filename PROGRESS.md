@@ -1,6 +1,6 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 07:34（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.4) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 07:36（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.4) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 ## 平板版 0.1.4（38） · [开发交接表](mobile/HANDOFF.md)
 
@@ -9,6 +9,7 @@
 | 同步 | 完成 | 基于第 37 版，保留全屏分辨率调整、任务管理、DOS 输入与两端渲染后端。双指滚动独立传递，避免捕获实体鼠标时被过滤 |
 | 回归 | 通过 | Flutter 96 项、静态分析、CTest 14 项、Android 键盘 9 个场景。iPad 模拟器 Debug 使用独立副本进入 Win98 桌面，快捷栏和键盘可见 |
 | 发行构建 | 通过 | 0.1.4（38）正式签名 APK 通过 FEX、Vulkan、16 KiB 对齐检查。未签名 IPA 最低 iPadOS 15。两个包均通过 check_tablet_release.py |
+| 发布与交接 | 已公开 | [tablet-0.1.4](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.4) 对应 `84e9162`。APK、IPA、项目源码、依赖源码和 SHA256SUMS 五个附件均已核对 GitHub 文件大小与 SHA-256。下一轮按[交接表](mobile/HANDOFF.md)的 P0 项开始 |
 | 真机 | 待验证 | OPPO 上次安装为第 37 版。本轮未覆盖真机。优先同签名升级、核对系统库和存档，复测全屏键盘和鼠标锁定时双指滚轮 |
 
 ## 第 37 版 · 竖屏全屏键盘
