@@ -1,10 +1,10 @@
 # Neo98 进度一览 · iPadOS、iOS 和 Android
 
-更新于 2026-12-31 07:53（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.4) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
+更新于 2026-12-31 08:03（北京时间）｜`ipad` 分支｜[平板版下载](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.4) · [安装与校验](mobile/RELEASE.md) · [TUNED 原始基线](https://github.com/lilmik/neo98/commit/bede788) · [首批核心改动](https://github.com/lilmik/neo98/commit/1d06ac3)
 
 ## 系统库入口整理（0.1.4 后）
 
-Android 和 iPad 共用的系统卡片已移除单独的“启动魔法少年”按钮，保留 Win98 内快捷方式及程序菜单。Flutter 97 项和静态分析通过，含带游戏系统的普通启动与测试模式恢复。尚未重新打包或部署。
+Android 和 iPad 共用的系统卡片已移除单独的“启动魔法少年”按钮，保留 Win98 内快捷方式及程序菜单。Flutter 97 项和静态分析通过，含带游戏系统的普通启动与测试模式恢复。Android 0.1.5（39）已构建，原签名、16 KiB 对齐、FEX、Vulkan 和内容校验均通过，iPad 保持 0.1.4（38）。
 
 ## 平板版 0.1.4（38） · [开发交接表](mobile/HANDOFF.md)
 

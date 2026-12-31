@@ -1,6 +1,6 @@
 # Neo98 · Android 平板
 
-适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），此前测试基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。公开版为 0.1.4，可在 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/tablet-0.1.4) 下载 ARM64 APK。参见[平板版发布说明](../RELEASE.md)及[第三方组件](../THIRD_PARTY.md)。历史测试记录见[图形加速](VULKAN.md)和[执行引擎](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
+适配目标是 ARM64 平板，清单声明最小宽度 600 dp。最低 Android 9（API 28），此前测试基准为 Android 15。手机界面和其他 ABI 不在本轮范围内。Android 独立发行版为 0.1.5（39），可在 [GitHub Releases](https://github.com/lilmik/neo98/releases/tag/android-0.1.5) 下载 ARM64 APK。系统库中的卡片统一启动 Windows，并保留游戏快捷方式。参见[平板版发布说明](../RELEASE.md)及[第三方组件](../THIRD_PARTY.md)。历史测试记录见[图形加速](VULKAN.md)和[执行引擎](VALIDATION.md)，跨平台进度见[项目总览](../../PROGRESS.md)。
 
 ## 使用
 
